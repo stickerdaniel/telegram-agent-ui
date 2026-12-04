@@ -192,6 +192,24 @@ test('a passed deadline closes the question and prints a denial, and a tap after
 	expect(closed && 'answer' in closed ? closed.answer : undefined).toBeUndefined();
 });
 
+test('a close that fails at the deadline still denies, and the listener closes the question and its buttons once the store frees up', async () => {
+	const at = await machine();
+	await listener(at);
+	const waiting = hook(at, 'claude', CLAUDE_INPUT, 4);
+	const asked = await question(at);
+	let release = () => {};
+	const held = fileStore(paths(at.env).store(222)).lock(`q:${asked.ref}`, () => new Promise<void>((resolve) => (release = resolve)));
+	const result = await waiting.result();
+	expect(decision(result.out)).toEqual(denied(/deadline/));
+	expect(await stored(at, asked.ref)).toMatchObject({ status: 'open' });
+	expect(at.server.messages.get(asked.id)?.reply_markup).toBeDefined();
+	release();
+	await held;
+	await until(async () => (await stored(at, asked.ref))?.status === 'closed' && at.server.messages.get(asked.id)?.reply_markup === undefined, 'the listener to close the question');
+	expect(await stored(at, asked.ref)).toMatchObject({ status: 'closed', resolved: { blocks: [{ type: 'paragraph', text: defaultLabels.expired }] } });
+	expect(at.server.messages.get(asked.id)?.rich_message).toMatchObject({ blocks: [{ type: 'paragraph', text: defaultLabels.expired }, { type: 'details' }] });
+});
+
 test('a killed hook prints nothing, and a later hook never takes the answer of its question', async () => {
 	const at = await machine();
 	await listener(at);
