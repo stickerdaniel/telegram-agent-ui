@@ -126,7 +126,7 @@ async function readCapped(request: Request, limit: number): Promise<Uint8Array |
 	return bytes;
 }
 
-const UPLOAD_LIMIT = VIEW_LIMITS.viewBytes + 64 * 1024;
+const UPLOAD_LIMIT = VIEW_LIMITS.valueBytes;
 const CONTEXT_LIMIT = 256 * 1024;
 const OPTION = /^[0-7]$/;
 
@@ -262,8 +262,8 @@ export function createViewHandler(config: ViewHandlerConfig): (request: Request)
 		if (!/^\d{1,15}$/.test(e) || expiresAt <= now || expiresAt > now + VIEW_LIMITS.ahead) return refuse(400, `e is the expiry in ms, within the next ${VIEW_LIMITS.ahead / 86_400_000} days`);
 		const declared = (request.headers.get('Content-Type') ?? '').split(';')[0]?.trim().toLowerCase();
 		if (!isMediaType(declared)) return refuse(415, 'Content-Type is image/png, image/jpeg, image/webp, image/gif or video/mp4');
-		const bytes = await readCapped(request, VIEW_LIMITS.mediaBytes);
-		if (!bytes) return refuse(413, `a media file has at most ${VIEW_LIMITS.mediaBytes} bytes`);
+		const bytes = await readCapped(request, VIEW_LIMITS.valueBytes);
+		if (!bytes) return refuse(413, `a media file has at most ${VIEW_LIMITS.valueBytes} bytes`);
 		if (bytes.byteLength === 0) return refuse(400, 'a media file has 1 byte or more');
 		if (sniff(bytes) !== declared) return refuse(415, `the bytes are no ${declared}`);
 		await storage.put(keys.media(id, generation, Number(index)), bytes, { expiresAt, type: declared });
