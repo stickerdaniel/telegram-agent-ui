@@ -83,7 +83,7 @@ const TABS = {
 	many: true,
 	required: true,
 	description:
-		'The tabs in order, 1 to 8, each { label, file, caption? }: a label of 1 to 54 characters, and a file below the roots, as an absolute path for an MCP client. A .md, .diff, .patch or .html file is a tab of its own. A png, jpg, jpeg, webp, gif or mp4 file is one picture of a gallery tab: the entries of one label form one gallery in order, and caption is the text below its picture.',
+		'The tabs in order, each { label, file, caption? }: a file below the roots, as an absolute path for an MCP client. A .md, .diff, .patch or .html file is a tab of its own. A png, jpg, jpeg, webp, gif or mp4 file is one picture of a gallery tab: the entries of one label form one gallery in order, and caption is the text below its picture.',
 	schema: { type: 'object', properties: { label: { type: 'string' }, file: { type: 'string' }, caption: { type: 'string' } }, required: ['label', 'file'], additionalProperties: false },
 	cli: { flag: 'tab', pair: ['label', 'file'], more: true },
 } as const;

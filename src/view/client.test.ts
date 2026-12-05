@@ -185,23 +185,25 @@ test('a page publishes the images of quoted, unquoted and entity-encoded src and
 	expect(await prepareView({ tabs: [{ label: 'A', content: { page: '<img srcset="shots/a.png 1x, shots/b.jpg 2x">', base: at.dir } }] }, { roots })).toMatchObject({ kind: 'refused', code: 'shape', reason: expect.stringContaining('srcset') });
 });
 
-test('prepareView refuses media that each pass 20 MiB and together exceed 50 MiB, before any upload', async () => {
+test('prepareView takes media of one 25 MiB KV value each and refuses a file 1 byte larger, before any upload', async () => {
 	const at = project();
-	const paths = ['one', 'two', 'three'].map((name) => {
+	const shot = (name: string, size: number) => {
 		const path = join(at.dir, 'shots', `${name}.png`);
 		writeFileSync(path, MEDIA.png);
-		truncateSync(path, 18 * 1024 * 1024);
+		truncateSync(path, size);
 		return path;
-	});
-	const gallery = (count: number) => ({ tabs: [{ label: 'Shots', content: { gallery: paths.slice(0, count).map((path) => ({ path })) } }] });
-	expect(await prepareView(gallery(3), { roots: at.roots })).toMatchObject({ kind: 'refused', code: 'shape', reason: expect.stringContaining(String(50 * 1024 * 1024)) });
-	expect((await prepareView(gallery(2), { roots: at.roots })).kind).toBe('ok');
+	};
+	const paths = [shot('one', 25 * 1024 * 1024), shot('two', 25 * 1024 * 1024)];
+	const gallery = (path: string) => ({ tabs: [{ label: 'Shots', content: { gallery: [{ path }] } }] });
+	expect((await prepareView({ tabs: [{ label: 'Shots', content: { gallery: paths.map((path) => ({ path })) } }] }, { roots: at.roots })).kind).toBe('ok');
+	expect(await prepareView(gallery(shot('over', 25 * 1024 * 1024 + 1)), { roots: at.roots })).toMatchObject({ kind: 'refused', code: 'shape', reason: expect.stringContaining('more than 26214400') });
 });
 
-test('prepareView refuses a view of more than 6 MiB without its media before any upload, and takes one of a review label of 48 characters', async () => {
+test('prepareView refuses a view that fills no 25 MiB KV value before any upload, and takes 24 MiB in 100 tabs with labels of 1,000 characters', async () => {
 	const at = project();
-	expect(await prepareView({ tabs: [{ label: 'A', content: { markdown: 'x'.repeat(6 * 1024 * 1024) } }] }, { roots: at.roots })).toMatchObject({ kind: 'refused', code: 'shape', reason: expect.stringContaining('6291456') });
-	expect((await prepareView({ tabs: [{ label: `Review: ${'o'.repeat(19)}/${'r'.repeat(18)}#1`, content: { markdown: 'x'.repeat(5 * 1024 * 1024) } }] }, { roots: at.roots })).kind).toBe('ok');
+	expect(await prepareView({ tabs: [{ label: 'A', content: { diff: 'x'.repeat(25 * 1024 * 1024) } }] }, { roots: at.roots })).toMatchObject({ kind: 'refused', code: 'shape', reason: expect.stringContaining('without its media has at most') });
+	const tabs = Array.from({ length: 100 }, (_, index) => ({ label: `${index}`.padEnd(1000, 'l'), content: { diff: 'x'.repeat(240 * 1024) } }));
+	expect((await prepareView({ tabs }, { roots: at.roots })).kind).toBe('ok');
 });
 
 test('prepareView refuses a path outside the roots, a secret, a link that leaves the roots, a script and broken tabs', async () => {
@@ -218,7 +220,7 @@ test('prepareView refuses a path outside the roots, a secret, a link that leaves
 		[{ tabs: [{ label: 'A', content: { markdown: '![x](notes.txt)', base: at.dir } }] }, 'shape'],
 		[{ tabs: [] }, 'shape'],
 		[{ tabs: [{ label: 'A', content: { diff: '' } }, { label: 'A', content: { diff: '' } }] }, 'shape'],
-		[{ tabs: [{ label: 'x'.repeat(55), content: { diff: '' } }] }, 'shape'],
+		[{ tabs: [{ label: '', content: { diff: '' } }] }, 'shape'],
 	];
 	at.file('notes.txt', 'not an image');
 	for (const [input, code] of cases) expect(await prepareView(input, { roots }), JSON.stringify(input)).toMatchObject({ kind: 'refused', code });

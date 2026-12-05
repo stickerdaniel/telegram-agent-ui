@@ -156,7 +156,7 @@ test('the view answers 401 without launch data, for another user, for older than
 	expect((await getView(at, `v=${ID}`, await launch({ userId: 112 }))).status).toBe(200);
 });
 
-test('a view and its media may expire 3650 days ahead and not 1 ms later, and a tab label has up to 54 characters', async () => {
+test('a view and its media may expire 3650 days ahead and not 1 ms later', async () => {
 	const now = 1_800_000_000_000;
 	setSystemTime(new Date(now));
 	const at = host();
@@ -167,6 +167,30 @@ test('a view and its media may expire 3650 days ahead and not 1 ms later, and a 
 	expect((await putView(at, { generation: 'g1', expiresAt: last + 1, media, view })).status).toBe(400);
 	expect((await putMedia(at, 'g1', 0, MEDIA.png, 'image/png', last)).status).toBe(200);
 	expect((await putView(at, { generation: 'g1', expiresAt: last, media, view })).status).toBe(200);
+});
+
+test('a view record and a media file each fill one 25 MiB KV value, with 997 media and any tabs, and not 1 byte more', async () => {
+	setSystemTime(new Date(1_800_000_000_000));
+	const at = host();
+	const KV_VALUE = 25 * 1024 * 1024;
+	const generation = 'g'.repeat(32);
+	const expiresAt = Date.now() + DAY;
+	const media = Array.from({ length: 997 }, () => ({ type: 'image/png', size: KV_VALUE }));
+	const tabs = Array.from({ length: 100 }, (_, index) => ({ label: `${index}`.padEnd(1000, 'l'), content: { markdown: '' } }));
+	const record = (pad: number) => ({ v: 1, generation, expiresAt, media, view: { v: 1, tabs: [...tabs.slice(1), { label: 'pad', content: { markdown: 'x'.repeat(pad) } }] } });
+	const fill = KV_VALUE - JSON.stringify(record(0)).length;
+	const upload = (pad: number) => {
+		const { v: _, ...rest } = record(pad);
+		return rest;
+	};
+	expect((await putView(at, upload(fill + 1))).status).toBe(400);
+	expect((await putView(at, upload(fill))).status).toBe(200);
+	expect(at.entries.get(`v:${ID}`)?.value.byteLength).toBe(KV_VALUE);
+	const png = new Uint8Array(KV_VALUE + 1);
+	png.set(MEDIA.png);
+	expect((await putMedia(at, generation, 996, png, 'image/png', expiresAt)).status).toBe(413);
+	expect((await putMedia(at, generation, 996, png.subarray(0, KV_VALUE), 'image/png', expiresAt)).status).toBe(200);
+	expect(at.entries.get(`m:${ID}:${generation}:996`)?.value.byteLength).toBe(KV_VALUE);
 });
 
 test('an opened view has no-store, its stored view and one signed URL per media', async () => {
@@ -192,14 +216,11 @@ test('an upload without the key, over a limit or of a wrong type is refused and 
 	const refused: [string, Promise<Response>, number][] = [
 		['no key', at.handle(raw(`PUT /api/view/${ID} HTTP/1.1\nHost: views.example.com\n\n${JSON.stringify(upload)}`)), 401],
 		['a wrong key', putView(at, upload, 'upload-key-0123456789abcdeX'), 401],
-		['9 tabs', putView(at, { ...upload, view: { v: 1, tabs: Array.from({ length: 9 }, (_, index) => tab(`t${index}`)) } }), 400],
-		['a label of 55 characters', putView(at, { ...upload, view: { v: 1, tabs: [tab('x'.repeat(55))] } }), 400],
 		['a label twice', putView(at, { ...upload, view: { v: 1, tabs: [tab('a'), tab('a')] } }), 400],
 		['a page with a script', putView(at, { ...upload, view: { v: 1, tabs: [tab('p', { page: '<p>x</p><SCRIPT>1</SCRIPT>' })] } }), 400],
-		['a view over 6 MiB', putView(at, { ...upload, view: { v: 1, tabs: [tab('big', { markdown: 'x'.repeat(6 * 1024 * 1024) })] } }), 400],
-		['a body over the upload limit', putView(at, { ...upload, view: { v: 1, tabs: [tab('big', { markdown: 'x'.repeat(7 * 1024 * 1024) })] } }), 413],
-		['21 media', putView(at, { ...upload, media: Array.from({ length: 21 }, () => media[0]) }), 400],
-		['media of 51 MiB', putView(at, { ...upload, media: [0, 1, 2].map(() => ({ type: 'video/mp4', size: 17 * 1024 * 1024 })) }), 400],
+		['a body over one 25 MiB KV value', putView(at, { ...upload, view: { v: 1, tabs: [tab('big', { markdown: 'x'.repeat(25 * 1024 * 1024) })] } }), 413],
+		['998 media', putView(at, { ...upload, media: Array.from({ length: 998 }, () => media[0]) }), 400],
+		['a media entry over 25 MiB', putView(at, { ...upload, media: [{ type: 'video/mp4', size: 25 * 1024 * 1024 + 1 }] }), 400],
 		['a media type outside the list', putView(at, { ...upload, media: [{ type: 'image/svg+xml', size: 10 }] }), 400],
 		['a gallery of another type than its media', putView(at, { ...upload, view: { v: 1, tabs: [tab('g', { gallery: [{ media: 0, type: 'video/mp4' }] })] } }), 400],
 		['a Markdown image of a media index the view lacks', putView(at, { ...upload, view: { v: 1, tabs: [tab('m', { markdown: '![a](a.png)', media: { 'a.png': 1 } })] } }), 400],
@@ -211,8 +232,8 @@ test('an upload without the key, over a limit or of a wrong type is refused and 
 		['a view format of another release', putView(at, { ...upload, view: { ...VIEW, v: 2 } }), 409],
 		['media of a declared type with other bytes', putMedia(at, 'g1', 0, MEDIA.jpeg, 'image/png'), 415],
 		['media of a type outside the list', putMedia(at, 'g1', 0, new TextEncoder().encode('<svg onload=x>'), 'image/svg+xml'), 415],
-		['media over 20 MiB', putMedia(at, 'g1', 0, new Uint8Array(20 * 1024 * 1024 + 1), 'image/png'), 413],
-		['media index 20', putMedia(at, 'g1', 20, MEDIA.png, 'image/png'), 400],
+		['media over 25 MiB', putMedia(at, 'g1', 0, new Uint8Array(25 * 1024 * 1024 + 1), 'image/png'), 413],
+		['media index 997', putMedia(at, 'g1', 997, MEDIA.png, 'image/png'), 400],
 		['media expiring past 3650 days', putMedia(at, 'g1', 0, MEDIA.png, 'image/png', Date.now() + 3651 * DAY), 400],
 	];
 	for (const [name, response, status] of refused) expect((await response).status, name).toBe(status);

@@ -42,12 +42,11 @@ function inputIssue(value: unknown): string | undefined {
 	if (!isRecord(value) || Object.keys(value).some((key) => key !== 'title' && key !== 'tabs')) return 'a view is { title?, tabs }';
 	if (value.title !== undefined && !isString(value.title)) return 'title is text';
 	const { tabs } = value;
-	const [least, most] = VIEW_LIMITS.tabs;
-	if (!Array.isArray(tabs) || tabs.length < least || tabs.length > most) return `a view has ${least} to ${most} tabs`;
+	if (!Array.isArray(tabs) || tabs.length < 1) return 'a view has 1 tab or more';
 	const labels = new Set<string>();
 	for (const tab of tabs) {
 		if (!isRecord(tab) || Object.keys(tab).some((key) => key !== 'label' && key !== 'content') || !isString(tab.label)) return 'a tab is { label, content }';
-		if (tab.label.length < 1 || tab.label.length > VIEW_LIMITS.label) return `a tab label has 1 to ${VIEW_LIMITS.label} characters: "${tab.label}"`;
+		if (tab.label.length < 1) return 'a tab label has 1 character or more';
 		if (labels.has(tab.label)) return `the tab label "${tab.label}" is used twice`;
 		labels.add(tab.label);
 		const issue = contentIssue(tab.content);
@@ -100,7 +99,7 @@ export async function prepareView(input: ViewInput, options: { roots: string[]; 
 	}
 
 	async function readText(path: string): Promise<{ text: string } | FileRefusal> {
-		const got = await read(path, VIEW_LIMITS.viewBytes);
+		const got = await read(path, VIEW_LIMITS.valueBytes);
 		if ('kind' in got) return got;
 		files.push({ path: got.file.path, bytes: got.bytes.length });
 		try {
@@ -113,7 +112,7 @@ export async function prepareView(input: ViewInput, options: { roots: string[]; 
 	async function mediaOf(path: string): Promise<number | FileRefusal> {
 		const known = indexes.get(path);
 		if (known !== undefined) return known;
-		const got = await read(path, VIEW_LIMITS.mediaBytes);
+		const got = await read(path, VIEW_LIMITS.valueBytes);
 		if ('kind' in got) return got;
 		const type = typeOf(path);
 		if (!isMediaType(type)) return refused(`${path} is no png, jpg, jpeg, webp, gif or mp4 file`);

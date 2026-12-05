@@ -10,14 +10,15 @@ export const CHOICE_LIMITS = { perRef: 32, life: 86_400_000 } as const;
 
 const MIB = 1024 * 1024;
 const DAY = 86_400_000;
-export const VIEW_LIMITS = { tabs: [1, 8], label: 54, viewBytes: 6 * MIB, mediaBytes: 20 * MIB, media: 20, totalBytes: 50 * MIB, ahead: 3650 * DAY } as const;
+const KV_OPERATIONS = 1000;
+export const VIEW_LIMITS = { valueBytes: 25 * MIB, media: KV_OPERATIONS - 3, ahead: 3650 * DAY } as const;
 
 export const MEDIA_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif', 'video/mp4'] as const;
 export type MediaType = (typeof MEDIA_TYPES)[number];
 export const isMediaType = (value: unknown): value is MediaType => MEDIA_TYPES.some((type) => type === value);
 
 export const GENERATION = /^[A-Za-z0-9_-]{1,32}$/;
-export const INDEX = /^(0|[1-9]\d?)$/;
+export const INDEX = /^(0|[1-9]\d{0,2})$/;
 
 export const keys = {
 	view: (id: string) => `v:${id}`,
@@ -55,9 +56,7 @@ const isMediaEntry = (value: unknown): value is MediaEntry => isRecord(value) &&
 export function mediaIssue(media: unknown): string | undefined {
 	if (!arrayOf(isMediaEntry)(media)) return `media is a list of { type, size } with a type of ${MEDIA_TYPES.join(', ')}`;
 	if (media.length > VIEW_LIMITS.media) return `a view has at most ${VIEW_LIMITS.media} media, this one ${media.length}`;
-	if (media.some((entry) => entry.size < 1 || entry.size > VIEW_LIMITS.mediaBytes)) return `a media file has 1 byte to ${VIEW_LIMITS.mediaBytes} bytes`;
-	const total = media.reduce((sum, entry) => sum + entry.size, 0);
-	if (total > VIEW_LIMITS.totalBytes) return `the media of a view have at most ${VIEW_LIMITS.totalBytes} bytes, these ${total}`;
+	if (media.some((entry) => entry.size < 1 || entry.size > VIEW_LIMITS.valueBytes)) return `a media file has 1 byte to ${VIEW_LIMITS.valueBytes} bytes`;
 	return undefined;
 }
 
@@ -95,23 +94,28 @@ function contentIssue(content: unknown, media: readonly MediaEntry[]): string | 
 	return undefined;
 }
 
+const LONGEST_RECORD = { generation: '-'.repeat(32), expiresAt: 9_999_999_999_999 };
+
+const viewBytes = (media: readonly MediaEntry[]) => VIEW_LIMITS.valueBytes - encode({ v: 1, ...LONGEST_RECORD, media, view: 0 }).length + 1;
+
 export function viewIssue(view: unknown, media: readonly MediaEntry[]): string | undefined {
 	if (!isRecord(view) || !storable(view)) return 'the view is no JSON object';
 	if (Object.keys(view).some((key) => key !== 'v' && key !== 'title' && key !== 'tabs')) return 'a view is { v, title?, tabs }';
 	if (!optional(isString)(view.title)) return 'title is text';
 	const { tabs } = view;
-	if (!Array.isArray(tabs) || tabs.length < VIEW_LIMITS.tabs[0] || tabs.length > VIEW_LIMITS.tabs[1]) return `a view has ${VIEW_LIMITS.tabs[0]} to ${VIEW_LIMITS.tabs[1]} tabs`;
+	if (!Array.isArray(tabs) || tabs.length < 1) return 'a view has 1 tab or more';
 	const labels = new Set<string>();
 	for (const tab of tabs) {
 		if (!isRecord(tab) || Object.keys(tab).length !== 2 || !isString(tab.label)) return 'a tab is { label, content }';
-		if (tab.label.length < 1 || tab.label.length > VIEW_LIMITS.label) return `a tab label has 1 to ${VIEW_LIMITS.label} characters: "${tab.label}"`;
+		if (tab.label.length < 1) return 'a tab label has 1 character or more';
 		if (labels.has(tab.label)) return `the tab label "${tab.label}" is used twice`;
 		labels.add(tab.label);
 		const issue = contentIssue(tab.content, media);
 		if (issue) return issue;
 	}
 	const bytes = new TextEncoder().encode(JSON.stringify(view)).length;
-	if (bytes > VIEW_LIMITS.viewBytes) return `a view without its media has at most ${VIEW_LIMITS.viewBytes} bytes as JSON, this one ${bytes}`;
+	const most = viewBytes(media);
+	if (bytes > most) return `a view without its media has at most ${most} bytes as JSON next to ${media.length} media, this one ${bytes}`;
 	return undefined;
 }
 
