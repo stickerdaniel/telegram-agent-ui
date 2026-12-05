@@ -699,3 +699,21 @@ test('a storage read that starts before the media deadline and rejects after it 
 		process.off('unhandledRejection', watch);
 	}
 });
+
+test('a media read the host abandons cancels the opened media stream', async () => {
+	for (const [manifest, status] of [[() => Promise.reject(new Error('KV failed')), 500], [() => new Promise<undefined>(() => {}), 200]] as const) {
+		let cancelled = 0;
+		const storage = {
+			get: manifest,
+			open: async () => ({ type: 'image/png', size: 1, range: () => new Blob(['x']).stream(), cancel: async () => void cancelled++ }),
+			put: async () => {},
+			delete: async () => {},
+			list: async () => [],
+		};
+		const handler = createViewHandler({ storage, botId: BOT, allowedUsers: [USER], uploadKey: UPLOAD_KEY, mediaKey: MEDIA_KEY });
+		const path = await mediaPath(MEDIA_KEY, { id: ID, generation: 'g1', index: 0, expires: Date.now() + HOUR });
+		expect((await handler(new Request(ORIGIN + path))).status).toBe(status);
+		await Bun.sleep(0);
+		expect(cancelled).toBe(1);
+	}
+});

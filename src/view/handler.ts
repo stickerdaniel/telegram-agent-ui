@@ -177,10 +177,14 @@ export function createViewHandler(config: ViewHandlerConfig): (request: Request)
 	async function committedMedia(id: string, generation: string, index: number, until: number, signal: AbortSignal) {
 		for (;;) {
 			if (signal.aborted || Date.now() >= until) return undefined;
-			const reading = Promise.all([storage.get(keys.manifest(id, generation)), storage.open(keys.media(id, generation, index))]);
-			const read = await bounded(reading, until - Date.now(), signal);
+			const opening = storage.open(keys.media(id, generation, index));
+			const drop = () => void opening.then((late) => late?.cancel()).catch(() => undefined);
+			const read = await bounded(Promise.all([storage.get(keys.manifest(id, generation)), opening]), until - Date.now(), signal).catch((error: unknown) => {
+				drop();
+				throw error;
+			});
 			if (!read) {
-				reading.then(([, late]) => late?.cancel(), () => undefined).catch(() => undefined);
+				drop();
 				return undefined;
 			}
 			const [manifestValue, object] = read;
@@ -244,7 +248,10 @@ export function createViewHandler(config: ViewHandlerConfig): (request: Request)
 		if (expires <= started) return refuse(403, 'the media URL expired');
 		const found = await committedMedia(id, generation, media.index, Math.min(started + MEDIA_WAIT.window, expires), request.signal);
 		const now = Date.now();
-		if (expires <= now) return refuse(403, 'the media URL expired');
+		if (expires <= now) {
+			await found?.object.cancel();
+			return refuse(403, 'the media URL expired');
+		}
 		if (!found) return new Response(PLACEHOLDER_SVG, { headers: { 'Content-Type': 'image/svg+xml', 'Cache-Control': 'no-store', 'Content-Security-Policy': "default-src 'none'" } });
 		const { entry, object } = found;
 		const { size } = entry;
