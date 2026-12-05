@@ -11,7 +11,7 @@ import { fileStore } from '../store/file.ts';
 import { type Download, fetchCall, fileDownload, scrubber, type Transport } from '../telegram/fetch.ts';
 import { isUpdate } from '../telegram/listen.ts';
 import { viewClient } from '../view/client.ts';
-import { createViewHandler, type ViewStorage } from '../view/handler.ts';
+import { bytesMedia, createViewHandler, type ViewStorage } from '../view/handler.ts';
 import { apiUrlOf, type Config, type Env, FILE_LIMITS, findSecret, findToken, KEY_NAMES, originOf, paths, readConfig } from './config.ts';
 import { Failed, type Failure } from './result.ts';
 
@@ -85,11 +85,16 @@ function recorder(log: string, store: Store, scenario: Scenario | undefined, com
 }
 
 function storeStorage(store: Store): ViewStorage {
+	async function get(key: string) {
+		const stored = await store.get(key);
+		if (!isRecord(stored) || !isString(stored.value)) return undefined;
+		return { value: Uint8Array.from(Buffer.from(stored.value, 'base64')), ...(isString(stored.type) ? { type: stored.type } : {}) };
+	}
 	return {
-		async get(key) {
-			const stored = await store.get(key);
-			if (!isRecord(stored) || !isString(stored.value)) return undefined;
-			return { value: Uint8Array.from(Buffer.from(stored.value, 'base64')), ...(isString(stored.type) ? { type: stored.type } : {}) };
+		get,
+		async open(key) {
+			const stored = await get(key);
+			return stored && bytesMedia(stored.value, stored.type);
 		},
 		put: (key, value, { expiresAt, type }) => store.set(key, { value: Buffer.from(value).toString('base64'), expiresAt, ...(type !== undefined ? { type } : {}) }),
 		delete: (key) => store.delete(key),

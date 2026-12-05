@@ -579,6 +579,25 @@ test('HEAD reports the tab labels, DELETE removes the view and its media', async
 	expect((await at.handle(raw(`DELETE /api/view/${ID} HTTP/1.1\nHost: views.example.com\nAuthorization: Bearer ${UPLOAD_KEY}`))).status).toBe(404);
 });
 
+test('a DELETE cut off after any number of removals finishes when it runs again', async () => {
+	const remove = (at: Host) => at.handle(raw(`DELETE /api/view/${ID} HTTP/1.1\nHost: views.example.com\nAuthorization: Bearer ${UPLOAD_KEY}`));
+	for (const done of [0, 1, 2, 3]) {
+		const at = host();
+		await publish(at);
+		expect(at.entries.size).toBe(4);
+		const { delete: removeKey } = at.storage;
+		let count = 0;
+		at.storage.delete = async (key) => {
+			if (++count > done) throw new Error('the Worker stopped');
+			await removeKey(key);
+		};
+		expect((await remove(at)).status, String(done)).toBe(500);
+		at.storage.delete = removeKey;
+		expect((await remove(at)).status, String(done)).toBe(200);
+		expect([...at.entries.keys()], String(done)).toEqual([]);
+	}
+});
+
 test('a replaced view keeps the media of its earlier generation, and an object unlike its committed entry is not served', async () => {
 	const at = host();
 	await publish(at, 'g1');
@@ -665,6 +684,7 @@ test('a storage read that starts before the media deadline and rejects after it 
 				}
 				return undefined;
 			},
+			open: async () => undefined,
 			put: async () => {},
 			delete: async () => {},
 			list: async () => [],
@@ -677,5 +697,23 @@ test('a storage read that starts before the media deadline and rejects after it 
 		expect(escaped).toEqual([]);
 	} finally {
 		process.off('unhandledRejection', watch);
+	}
+});
+
+test('a media read the host abandons cancels the opened media stream', async () => {
+	for (const [manifest, status] of [[() => Promise.reject(new Error('KV failed')), 500], [() => new Promise<undefined>(() => {}), 200]] as const) {
+		let cancelled = 0;
+		const storage = {
+			get: manifest,
+			open: async () => ({ type: 'image/png', size: 1, range: () => new Blob(['x']).stream(), cancel: async () => void cancelled++ }),
+			put: async () => {},
+			delete: async () => {},
+			list: async () => [],
+		};
+		const handler = createViewHandler({ storage, botId: BOT, allowedUsers: [USER], uploadKey: UPLOAD_KEY, mediaKey: MEDIA_KEY });
+		const path = await mediaPath(MEDIA_KEY, { id: ID, generation: 'g1', index: 0, expires: Date.now() + HOUR });
+		expect((await handler(new Request(ORIGIN + path))).status).toBe(status);
+		await Bun.sleep(0);
+		expect(cancelled).toBe(1);
 	}
 });

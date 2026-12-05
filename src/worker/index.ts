@@ -1,24 +1,63 @@
-import { arrayOf, isInt, isRecord, isString } from '../core/check.ts';
+import { arrayOf, isInt, isNat, isRecord, isString } from '../core/check.ts';
 import { parseLabels } from '../core/labels.ts';
 import { createViewHandler, parseTheme, type ViewStorage } from '../view/handler.ts';
 
+declare class FixedLengthStream extends TransformStream<Uint8Array, Uint8Array> {
+	constructor(length: number);
+}
+
 type Kv = {
-	getWithMetadata(key: string, type: 'arrayBuffer'): Promise<{ value: ArrayBuffer | null; metadata: unknown }>;
-	put(key: string, value: Uint8Array, options: { expiration: number; metadata?: { type: string } }): Promise<void>;
+	getWithMetadata(key: string, type: 'stream'): Promise<{ value: ReadableStream<Uint8Array> | null; metadata: unknown }>;
+	put(key: string, value: Uint8Array, options: { expiration: number; metadata?: { type: string; size: number } }): Promise<void>;
 	delete(key: string): Promise<void>;
 	list(options: { prefix: string; cursor?: string }): Promise<{ keys: { name: string }[]; list_complete: boolean; cursor?: string }>;
 };
 
 export type Env = { VIEWS: Kv; BOT_ID: string; ALLOWED_USERS: string; UPLOAD_KEY: string; MEDIA_KEY: string; LABELS?: string; THEME?: string; PUBLIC_KEY?: string };
 
+export function sliced(body: ReadableStream<Uint8Array>, start: number, end: number): ReadableStream<Uint8Array> {
+	const reader = body.getReader();
+	let offset = 0;
+	return new ReadableStream({
+		async pull(controller) {
+			for (;;) {
+				const { done, value } = await reader.read();
+				if (done) return controller.close();
+				const from = offset;
+				offset += value.byteLength;
+				if (offset <= start) continue;
+				controller.enqueue(value.subarray(Math.max(0, start - from), Math.min(value.byteLength, end + 1 - from)));
+				if (offset > end) {
+					controller.close();
+					await reader.cancel();
+				}
+				return;
+			}
+		},
+		cancel: (reason) => reader.cancel(reason),
+	});
+}
+
+const typeOf = (metadata: unknown) => (isRecord(metadata) && isString(metadata.type) ? { type: metadata.type } : {});
+
 const kvStorage = (kv: Kv): ViewStorage => ({
 	async get(key) {
-		const { value, metadata } = await kv.getWithMetadata(key, 'arrayBuffer');
+		const { value, metadata } = await kv.getWithMetadata(key, 'stream');
 		if (value === null) return undefined;
-		const type = isRecord(metadata) && isString(metadata.type) ? metadata.type : undefined;
-		return { value: new Uint8Array(value), ...(type !== undefined ? { type } : {}) };
+		return { value: new Uint8Array(await new Response(value).arrayBuffer()), ...typeOf(metadata) };
 	},
-	put: (key, value, { expiresAt, type }) => kv.put(key, value, { expiration: Math.max(Math.ceil(expiresAt / 1000), Math.ceil(Date.now() / 1000) + 60), ...(type !== undefined ? { metadata: { type } } : {}) }),
+	async open(key) {
+		const { value, metadata } = await kv.getWithMetadata(key, 'stream');
+		if (value === null) return undefined;
+		return {
+			...typeOf(metadata),
+			...(isRecord(metadata) && isNat(metadata.size) ? { size: metadata.size } : {}),
+			range: (start, end) => sliced(value, start, end).pipeThrough(new FixedLengthStream(end - start + 1)),
+			cancel: () => value.cancel(),
+		};
+	},
+	put: (key, value, { expiresAt, type }) =>
+		kv.put(key, value, { expiration: Math.max(Math.ceil(expiresAt / 1000), Math.ceil(Date.now() / 1000) + 60), ...(type !== undefined ? { metadata: { type, size: value.byteLength } } : {}) }),
 	delete: (key) => kv.delete(key),
 	async list(prefix) {
 		const names: string[] = [];
