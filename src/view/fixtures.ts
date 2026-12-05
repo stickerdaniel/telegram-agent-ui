@@ -1,4 +1,4 @@
-import type { ViewStorage } from './handler.ts';
+import { bytesMedia, type ViewStorage } from './handler.ts';
 
 export const ORIGIN = 'https://views.example.com';
 export const BOT = '222';
@@ -14,18 +14,24 @@ export function memoryStorage(options: { hidden?: (key: string, read: number) =>
 	const reads = new Map<string, number>();
 	const writes: string[] = [];
 	let lists = 0;
+	async function read(key: string) {
+		const count = (reads.get(key) ?? 0) + 1;
+		reads.set(key, count);
+		if (options.latency) await new Promise((resolve) => setTimeout(resolve, options.latency));
+		return options.hidden?.(key, count) ? undefined : entries.get(key);
+	}
 	const storage: ViewStorage = {
 		async list(prefix) {
 			const count = ++lists;
 			return [...entries.keys()].filter((key) => key.startsWith(prefix) && !options.unlisted?.(key, count)).sort();
 		},
 		async get(key) {
-			const count = (reads.get(key) ?? 0) + 1;
-			reads.set(key, count);
-			if (options.latency) await new Promise((resolve) => setTimeout(resolve, options.latency));
-			if (options.hidden?.(key, count)) return undefined;
-			const entry = entries.get(key);
+			const entry = await read(key);
 			return entry && { value: entry.value.slice(), ...(entry.type !== undefined ? { type: entry.type } : {}) };
+		},
+		async open(key) {
+			const entry = await read(key);
+			return entry && bytesMedia(entry.value.slice(), entry.type);
 		},
 		async put(key, value, { expiresAt, type }) {
 			writes.push(`put ${key}`);

@@ -579,6 +579,25 @@ test('HEAD reports the tab labels, DELETE removes the view and its media', async
 	expect((await at.handle(raw(`DELETE /api/view/${ID} HTTP/1.1\nHost: views.example.com\nAuthorization: Bearer ${UPLOAD_KEY}`))).status).toBe(404);
 });
 
+test('a DELETE cut off after any number of removals finishes when it runs again', async () => {
+	const remove = (at: Host) => at.handle(raw(`DELETE /api/view/${ID} HTTP/1.1\nHost: views.example.com\nAuthorization: Bearer ${UPLOAD_KEY}`));
+	for (const done of [0, 1, 2, 3]) {
+		const at = host();
+		await publish(at);
+		expect(at.entries.size).toBe(4);
+		const { delete: removeKey } = at.storage;
+		let count = 0;
+		at.storage.delete = async (key) => {
+			if (++count > done) throw new Error('the Worker stopped');
+			await removeKey(key);
+		};
+		expect((await remove(at)).status, String(done)).toBe(500);
+		at.storage.delete = removeKey;
+		expect((await remove(at)).status, String(done)).toBe(200);
+		expect([...at.entries.keys()], String(done)).toEqual([]);
+	}
+});
+
 test('a replaced view keeps the media of its earlier generation, and an object unlike its committed entry is not served', async () => {
 	const at = host();
 	await publish(at, 'g1');
@@ -665,6 +684,7 @@ test('a storage read that starts before the media deadline and rejects after it 
 				}
 				return undefined;
 			},
+			open: async () => undefined,
 			put: async () => {},
 			delete: async () => {},
 			list: async () => [],

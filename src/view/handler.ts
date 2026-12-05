@@ -39,8 +39,16 @@ export { type LaunchVerdict, TELEGRAM_PUBLIC_KEY, verifyLaunchData } from './lau
 export { SHELL_SCRIPT, shellScriptHash } from './shell.ts';
 export { type CssVars, parseTheme, themeIssue } from './theme.ts';
 
+export type StoredMedia = {
+	type?: string;
+	size?: number;
+	range(start: number, end: number): ReadableStream<Uint8Array>;
+	cancel(): Promise<void>;
+};
+
 export type ViewStorage = {
 	get(key: string): Promise<{ value: Uint8Array; type?: string } | undefined>;
+	open(key: string): Promise<StoredMedia | undefined>;
 	put(key: string, value: Uint8Array, options: { expiresAt: number; type?: string }): Promise<void>;
 	delete(key: string): Promise<void>;
 	list(prefix: string): Promise<string[]>;
@@ -61,6 +69,13 @@ type Status = 400 | 401 | 403 | 404 | 409 | 410 | 413 | 415 | 416 | 429 | 500;
 
 const SECURITY = { 'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff' } as const;
 const JSON_TYPE = 'application/json; charset=utf-8';
+
+export const bytesMedia = (value: Uint8Array, type?: string): StoredMedia => ({
+	...(type !== undefined ? { type } : {}),
+	size: value.byteLength,
+	range: (start, end) => new Blob([value.slice(start, end + 1)]).stream(),
+	cancel: async () => {},
+});
 
 const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status, headers: { 'Content-Type': JSON_TYPE, 'Cache-Control': 'no-store' } });
 const refuse = (status: Status, reason: string) => json({ error: reason }, status);
@@ -162,14 +177,18 @@ export function createViewHandler(config: ViewHandlerConfig): (request: Request)
 	async function committedMedia(id: string, generation: string, index: number, until: number, signal: AbortSignal) {
 		for (;;) {
 			if (signal.aborted || Date.now() >= until) return undefined;
-			const read = await bounded(Promise.all([storage.get(keys.manifest(id, generation)), storage.get(keys.media(id, generation, index))]), until - Date.now(), signal);
-			if (!read) return undefined;
+			const reading = Promise.all([storage.get(keys.manifest(id, generation)), storage.open(keys.media(id, generation, index))]);
+			const read = await bounded(reading, until - Date.now(), signal);
+			if (!read) {
+				reading.then(([, late]) => late?.cancel(), () => undefined).catch(() => undefined);
+				return undefined;
+			}
 			const [manifestValue, object] = read;
 			const manifest = manifestValue ? parseManifest(decode(manifestValue.value)) : undefined;
-			if (manifest && manifest.expiresAt <= Date.now()) return undefined;
 			const entry = manifest?.media[index];
-			if (manifest && !entry) return undefined;
-			if (entry && object) return object.value.byteLength === entry.size && object.type === entry.type ? { entry, object } : undefined;
+			if (entry && object && manifest && manifest.expiresAt > Date.now() && object.type === entry.type && (object.size === undefined || object.size === entry.size)) return { entry, object };
+			await object?.cancel();
+			if (manifest && (manifest.expiresAt <= Date.now() || !entry || object)) return undefined;
 			const left = until - Date.now();
 			const paused = new Promise<boolean>((resolve) => setTimeout(() => resolve(true), Math.min(MEDIA_WAIT.pause, left)));
 			if (!(await bounded(paused, left, signal))) return undefined;
@@ -228,17 +247,22 @@ export function createViewHandler(config: ViewHandlerConfig): (request: Request)
 		if (expires <= now) return refuse(403, 'the media URL expired');
 		if (!found) return new Response(PLACEHOLDER_SVG, { headers: { 'Content-Type': 'image/svg+xml', 'Cache-Control': 'no-store', 'Content-Security-Policy': "default-src 'none'" } });
 		const { entry, object } = found;
-		const size = object.value.byteLength;
+		const { size } = entry;
 		const headers: Record<string, string> = {
 			'Content-Type': entry.type,
 			'Accept-Ranges': 'bytes',
 			'Cache-Control': `private, max-age=${Math.floor((expires - now) / 1000)}`,
 		};
 		const range = parseRange(request.headers.get('Range'), size);
-		if (range.kind === 'unsatisfiable') return new Response(null, { status: 416, headers: { ...headers, 'Content-Range': `bytes */${size}` } });
-		if (range.kind === 'full') return new Response(object.value.slice(), { headers: { ...headers, 'Content-Length': String(size) } });
-		const part = object.value.slice(range.start, range.end + 1);
-		return new Response(part, { status: 206, headers: { ...headers, 'Content-Range': `bytes ${range.start}-${range.end}/${size}`, 'Content-Length': String(part.byteLength) } });
+		if (range.kind === 'unsatisfiable') {
+			await object.cancel();
+			return new Response(null, { status: 416, headers: { ...headers, 'Content-Range': `bytes */${size}` } });
+		}
+		const { start, end } = range.kind === 'full' ? { start: 0, end: size - 1 } : range;
+		const body = object.range(start, end);
+		const length = String(end - start + 1);
+		if (range.kind === 'full') return new Response(body, { headers: { ...headers, 'Content-Length': length } });
+		return new Response(body, { status: 206, headers: { ...headers, 'Content-Range': `bytes ${start}-${end}/${size}`, 'Content-Length': length } });
 	}
 
 	async function putView(request: Request, id: string): Promise<Response> {
@@ -350,9 +374,9 @@ export function createViewHandler(config: ViewHandlerConfig): (request: Request)
 	async function deleteView(id: string): Promise<Response> {
 		const record = await viewOf(id);
 		if (!record) return refuse(404, 'no such view');
-		await storage.delete(keys.view(id));
+		await Promise.all(record.media.map((_entry, index) => storage.delete(keys.media(id, record.generation, index))));
 		await storage.delete(keys.manifest(id, record.generation));
-		for (const [index] of record.media.entries()) await storage.delete(keys.media(id, record.generation, index));
+		await storage.delete(keys.view(id));
 		return json({ id, deleted: true });
 	}
 
