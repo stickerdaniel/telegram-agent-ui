@@ -105,6 +105,21 @@ test('a choice made in the view is applied with the mark on the view button and 
 	expect(w.breaches).toEqual([]);
 });
 
+test('a Desk choice stays for the next listener until its own delivery command succeeds', async () => {
+	const w = await world();
+	const ref = 'desk';
+	expect(await w.views.context(w.view.id, ref, BODY, {
+		desk: true, once: false, options: [{ index: 12, label: TABS[1]!, tab: TABS[1]! }],
+	})).toEqual({ kind: 'ok' });
+	expect((await w.post(ref, 12, cid(1))).status).toBe(200);
+	expect(await w.pass()).toEqual({ answered: 0, removed: 0, left: 1 });
+	expect(await applyChoices({ chat: w.chat, views: w.views, onViewChoice: async () => { throw new Error('Desk is busy'); } })).toEqual({ answered: 0, removed: 0, left: 1 });
+	const delivered: unknown[] = [];
+	expect(await applyChoices({ chat: w.chat, views: w.views, onViewChoice: async (picked) => void delivered.push(picked) })).toEqual({ answered: 0, removed: 1, left: 0 });
+	expect(delivered).toMatchObject([{ desk: true, ref, index: 12, user: { id: USER } }]);
+	expect(w.choiceKeys()).toEqual([]);
+});
+
 test('a pass that dies after the store and before the delete applies nothing twice, and a restart applies the stored choices', async () => {
 	const w = await world();
 	await w.chat.send(w.spec(), { ref: 'layout' });

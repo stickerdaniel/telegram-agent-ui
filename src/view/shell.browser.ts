@@ -95,6 +95,23 @@ for (const engine of [chromium, webkit])
 			return { page: tab, requests };
 		}
 
+		test('the open tab is filled and the blue badge stays on the recommended tab', async () => {
+			const { page: view } = await open(stacked([120, 120, 120]), { device: 'phone', query: [['r', 'A'], ['c', 'C']] });
+			const tabs = view.getByRole('tablist').getByRole('tab');
+			const state = () => tabs.evaluateAll((buttons) => buttons.map((button) => ({
+				fill: getComputedStyle(button).backgroundColor,
+				badge: getComputedStyle(button.querySelector('b')!).backgroundColor,
+			})));
+			const transparent = 'rgba(0, 0, 0, 0)';
+			const initial = await state();
+			expect(initial.map(({ fill }) => fill === transparent)).toEqual([true, true, false]);
+			expect(initial[0]?.badge).toBe('rgb(25, 118, 201)');
+			expect(initial[1]?.badge).toBe(initial[2]?.badge);
+			await tabs.nth(1).tap();
+			expect((await state()).map(({ fill }) => fill === transparent)).toEqual([true, false, true]);
+			expect((await state()).map(({ badge }) => badge)).toEqual(initial.map(({ badge }) => badge));
+		});
+
 		const frameSelector = (index: number) => `#panels > section:nth-child(${index + 1}) iframe`;
 		const position = (tab: Page) => tab.locator('#panels').evaluate((strip: HTMLElement) => Math.round(strip.scrollLeft / strip.clientWidth));
 		async function preview(tab: Page, index?: number): Promise<Frame> {

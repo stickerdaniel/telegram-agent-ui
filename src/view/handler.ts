@@ -17,6 +17,7 @@ import {
 	HOST_FORMATS,
 	INDEX,
 	isBinding,
+	isChoiceComment,
 	isMediaType,
 	isRef,
 	isViewId,
@@ -143,7 +144,7 @@ async function readCapped(request: Request, limit: number): Promise<Uint8Array |
 
 const UPLOAD_LIMIT = VIEW_LIMITS.valueBytes;
 const CONTEXT_LIMIT = 256 * 1024;
-const OPTION = /^[0-7]$/;
+const OPTION = /^(?:[0-9]|[1-7][0-9])$/;
 
 function configIssue(config: ViewHandlerConfig): string | undefined {
 	if (!/^\d{1,20}$/.test(config.botId)) return 'botId is the numeric id of the bot';
@@ -326,9 +327,8 @@ export function createViewHandler(config: ViewHandlerConfig): (request: Request)
 		const query = (name: string) => url.searchParams.get(name) ?? '';
 		const [id, ref, n, c] = [query('v'), query('q'), query('n'), query('c')] as const;
 		if (!isViewId(id) || !isRef(ref) || !OPTION.test(n) || !CHOICE_ID.test(c)) {
-			return refuse(400, 'the query is v=<view id>&q=<ref>&n=<option index 0 to 7>&c=<choice id of 22 base64url characters>');
+			return refuse(400, 'the query is v=<view id>&q=<ref>&n=<option index 0 to 79>&c=<choice id of 22 base64url characters>');
 		}
-		if (!(await readCapped(request, 0))) return refuse(413, 'a choice has an empty body');
 		const record = await viewOf(id);
 		if (!record) return refuse(404, 'no such view');
 		const now = Date.now();
@@ -337,13 +337,17 @@ export function createViewHandler(config: ViewHandlerConfig): (request: Request)
 		const index = Number(n);
 		if (!binding.options.some((option) => option.index === index)) return refuse(400, `question ${ref} has no option ${index}`);
 		if (binding.closed === true || (binding.expiresAt !== undefined && now >= binding.expiresAt)) return refuse(410, `question ${ref} is closed`);
+		const bytes = await readCapped(request, binding.desk ? CHOICE_LIMITS.comment * 4 : 0);
+		if (!bytes) return refuse(413, binding.desk ? 'the comment is too long' : 'a choice has an empty body');
+		const comment = bytes.length ? new TextDecoder().decode(bytes).trim() : undefined;
+		if (comment !== undefined && !isChoiceComment(comment)) return refuse(400, `the comment must have 1 to ${CHOICE_LIMITS.comment} characters`);
 		const key = keys.choice(id, ref, c);
 		const listed = await storage.list(keys.choices(id, ref));
 		const stored = { view: id, ref, choice: c, stored: true };
 		if (listed.includes(key)) return json(stored);
 		if (listed.length >= CHOICE_LIMITS.perRef) return refuse(429, `question ${ref} holds ${listed.length} choices that are not applied yet`);
 		const expiresAt = Math.max(record.expiresAt, now + CHOICE_LIMITS.life);
-		const choice: ChoiceRecord = { v: 1, expiresAt, index, user, at: now };
+		const choice: ChoiceRecord = { v: 1, expiresAt, index, user, at: now, ...(binding.desk ? { desk: true } : {}), ...(comment !== undefined ? { comment } : {}) };
 		await storage.put(key, encode(choice), { expiresAt });
 		return json(stored);
 	}
@@ -355,7 +359,10 @@ export function createViewHandler(config: ViewHandlerConfig): (request: Request)
 			const named = parseChoiceKey(key);
 			const stored = named ? await storage.get(key) : undefined;
 			const record = stored ? parseChoiceRecord(decode(stored.value)) : undefined;
-			if (named && record && record.expiresAt > now) choices.push({ key, ...named, index: record.index, user: record.user, at: record.at });
+			if (named && record && record.expiresAt > now) {
+				const { index, user, at, desk, comment } = record;
+				choices.push({ key, ...named, index, user, at, ...(desk ? { desk } : {}), ...(comment !== undefined ? { comment } : {}) });
+			}
 		}
 		return json({ choices });
 	}

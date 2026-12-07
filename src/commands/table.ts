@@ -18,7 +18,7 @@ import { createTopic, setTopicIcon, type TopicRefused, type TopicUncertain, topi
 import { parseStoredUpdate, type StoredUpdate, UPDATE_ATTEMPTS, UPDATE_PREFIX } from '../telegram/updates.ts';
 import { VIEW_TTL } from '../view/client.ts';
 import { prepareView, type TabInput } from '../view/prepare.ts';
-import { isMediaType } from '../view/stored.ts';
+import { boundTabs as contextTabs, isBinding, isMediaType } from '../view/stored.ts';
 import { apiUrlOf, KEY_NAMES, localFilesOf } from './config.ts';
 import { viewDeploy } from './deploy.ts';
 import { denial, HOOK_CLIENTS, HOOK_REF_PREFIX, HOOK_SECONDS, isHookRef, notification, permissionRequest } from './hook.ts';
@@ -441,6 +441,7 @@ const listenCommand = command({
 	params: [
 		{ name: 'onAnswer', type: 'string', description: 'A shell command that gets each answer as JSON on stdin and exits 0 within 30 s.', cli: { label: 'cmd' } },
 		{ name: 'metaKey', type: 'string', many: true, description: 'A key of meta the answer command needs to route an answer. ask prints next: push only for a meta with all of them.', cli: { label: 'key' } },
+		{ name: 'onViewChoice', type: 'string', description: 'A shell command that gets each Desk view choice as JSON on stdin and exits 0 once it stored it.', cli: { label: 'cmd' } },
 		{ name: 'onMessage', type: 'string', description: 'A shell command that gets each message that answers nothing as JSON on stdin and exits 0 within 30 s.', cli: { label: 'cmd' } },
 		{
 			name: 'onUpdate',
@@ -450,7 +451,7 @@ const listenCommand = command({
 		},
 	],
 	async run(input, context) {
-		const { onAnswer, onMessage, onUpdate } = input;
+		const { onAnswer, onMessage, onUpdate, onViewChoice } = input;
 		if (input.metaKey && onAnswer === undefined) return failed({ error: 'usage', message: '--meta-key belongs to --on-answer' });
 		if (context.env.TELEGRAM_AGENT_UI_FAKE) return failed({ error: 'usage', message: 'fake mode has a built-in listener' });
 		const session = await openSession(context, onAnswer !== undefined ? { onAnswer: (answer) => runShell(onAnswer, answer) } : {});
@@ -469,6 +470,7 @@ const listenCommand = command({
 			...(onAnswer !== undefined ? { push: { metaKeys: input.metaKey ?? [] } } : {}),
 			...(session.views ? { views: session.views } : {}),
 			...(onMessage !== undefined ? { onMessage: (inbound: unknown) => runShell(onMessage, inbound) } : {}),
+			...(onViewChoice !== undefined ? { onViewChoice: (picked) => runShell(onViewChoice, picked) } : {}),
 			...(onUpdate !== undefined ? { onUpdate: (update: unknown, deadline: number) => runShell(onUpdate, update, deadline) } : {}),
 		});
 		if (stopped.reason === 'signal') return done({ stopped: 'signal' });
@@ -618,17 +620,19 @@ const viewDelete = command({
 const viewContext = command({
 	name: 'view context',
 	description: 'Shows a question in Markdown above the tabs of a view, for the ref that its message opens the view with. Writing it again replaces it.',
-	params: [VIEW_ID_PARAM, { name: 'ref', type: 'string', required: true, description: 'The ref of the question: 1 to 32 characters of [A-Za-z0-9_-].' }, { ...BODY, description: 'The question in Markdown.' }],
+	params: [VIEW_ID_PARAM, { name: 'ref', type: 'string', required: true, description: 'The ref of the question: 1 to 32 characters of [A-Za-z0-9_-].' }, { ...BODY, description: 'The question in Markdown.' }, { name: 'deskChoices', type: 'json', description: 'The Desk answer options, as JSON objects with index, label and tab.' }],
 	async run(input, context) {
 		if (!VIEW_ID.test(input.id)) return failed({ error: 'usage', message: `the view id "${input.id}" is not 22 base64url characters` });
 		if (!REF.test(input.ref)) return failed({ error: 'usage', message: `the ref "${input.ref}" is not 1 to 32 characters of [A-Za-z0-9_-]` });
 		const session = await openSession(context);
 		const views = viewsOf(session);
+		const binding = input.deskChoices === undefined ? undefined : { options: input.deskChoices, once: false, desk: true };
+		if (binding && !isBinding(binding, contextTabs(binding))) return failed({ error: 'usage', message: '--desk-choices needs valid options with index, label and tab' });
 		const written = await session.store.lock(questionKey(input.ref), async () => {
 			const question = parseQuestion(await session.store.get(questionKey(input.ref)));
 			if (question && question.status !== 'closed' && question.spec.view === input.id && bindingOf(question)) return 'bound' as const;
 			try {
-				return await views.context(input.id, input.ref, { markdown: input.body });
+				return await views.context(input.id, input.ref, { markdown: input.body }, binding);
 			} catch (error) {
 				return { kind: 'failed' as const, reason: error instanceof Error ? error.message : String(error) };
 			}

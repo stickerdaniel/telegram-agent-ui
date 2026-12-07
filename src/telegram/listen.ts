@@ -36,6 +36,7 @@ export type ListenOptions = {
 	call: Transport;
 	store: Store;
 	allow: number[];
+	onViewChoice?: (choice: StoredChoice) => Promise<void>;
 	onMessage?: (message: Inbound) => Promise<void>;
 	onUpdate?: (update: InboundUpdate, deadline: number) => Promise<void>;
 	signal: AbortSignal;
@@ -61,7 +62,7 @@ export type ChoicePass = { answered: number; removed: number; left: number };
 
 const byTime = (a: StoredChoice, b: StoredChoice) => a.at - b.at || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 
-export async function applyChoices(options: { chat: Chat; views: ViewClient; log?: (line: string) => void; stopped?: () => boolean }): Promise<ChoicePass> {
+export async function applyChoices(options: { chat: Chat; views: ViewClient; onViewChoice?: ListenOptions['onViewChoice']; log?: (line: string) => void; stopped?: () => boolean }): Promise<ChoicePass> {
 	const { chat, views } = options;
 	const log = options.log ?? (() => {});
 	const read = await views.choices();
@@ -69,16 +70,21 @@ export async function applyChoices(options: { chat: Chat; views: ViewClient; log
 	const pass: ChoicePass = { answered: 0, removed: 0, left: 0 };
 	const waiting = new Set<string>();
 	for (const choice of [...read.choices].sort(byTime)) {
-		if (options.stopped?.() || waiting.has(choice.ref)) {
+		if (options.stopped?.() || waiting.has(choice.ref) || (choice.desk && !options.onViewChoice)) {
 			pass.left++;
 			continue;
 		}
 		let handled: Handled;
 		try {
-			handled = await chat.choose(choice);
+			if (choice.desk) {
+				await options.onViewChoice?.(choice);
+				handled = { kind: 'ignored' };
+			} else {
+				handled = await chat.choose(choice);
+			}
 		} catch (error) {
 			if (error instanceof TokenRefused) throw error;
-			if (!(error instanceof ShapeError)) {
+			if (choice.desk || !(error instanceof ShapeError)) {
 				waiting.add(choice.ref);
 				pass.left++;
 				log(`choice ${choice.key} was not applied and stays for the next pass: ${describe(error)}`);
@@ -183,7 +189,7 @@ async function run(options: ListenOptions, push: { metaKeys: string[] } | undefi
 		if (!views || picking || stopped) return;
 		picking = true;
 		track(
-			applyChoices({ chat, views, log, stopped: () => stopped !== undefined })
+			applyChoices({ chat, views, ...(options.onViewChoice ? { onViewChoice: options.onViewChoice } : {}), log, stopped: () => stopped !== undefined })
 				.then(
 					(pass) => {
 						if (pass.answered > 0) flush();
