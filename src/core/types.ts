@@ -135,6 +135,8 @@ export type Labels = {
 	missed: string;
 	view: string;
 	viewHint: string;
+	viewRecommended: string;
+	viewSelected: string;
 	viewGone: string;
 	viewExpired: string;
 	viewError: string;
@@ -160,6 +162,8 @@ export const defaultLabels: Readonly<Labels> = Object.freeze({
 	missed: 'The listener was away for more than 150 s. Taps from that time are lost, tap again.',
 	view: 'Open view',
 	viewHint: 'Close the view to answer in the chat.',
+	viewRecommended: 'Recommended',
+	viewSelected: 'Chosen',
 	viewGone: 'This view is gone.',
 	viewExpired: 'This view expired. Open it again from the chat.',
 	viewError: 'This view could not load.',
