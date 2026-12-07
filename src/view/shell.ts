@@ -57,7 +57,7 @@ body { background: var(--background); color: var(--foreground); font: 16px/1.5 s
 #tabs button { flex: none; display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 16px; border: 0; border-radius: 20px; background: var(--secondary); color: var(--secondary-foreground); font: 500 15px/1 system-ui, -apple-system, sans-serif; cursor: pointer; }
 #tabs button[aria-selected="true"] { background: var(--primary); color: var(--primary-foreground); }
 #tabs b { flex: none; box-sizing: border-box; min-width: 28px; height: 28px; margin-left: -10px; padding: 0 8px; border-radius: 14px; display: grid; place-items: center; background: color-mix(in srgb, currentColor 14%, transparent); font-size: 14px; font-weight: 700; }
-#tabs .tab-caption { display: grid; gap: 2px; }
+#tabs .tab-caption { display: grid; gap: 2px; padding-block: 4px; text-align: start; }
 #tabs .tab-status { font-size: 11px; line-height: 1.2; }
 #tabs b:only-child { margin-right: -10px; }
 #tabs [role="tablist"] { flex: none; display: flex; gap: 8px; }
@@ -1047,7 +1047,10 @@ function draw(answer) {
 			if (status.length) {
 				var caption = element('span', 'tab-caption');
 				if (title) caption.append(title, ' ');
-				caption.append(element('small', 'tab-status', status.join(', ')));
+				status.forEach(function (label, index) {
+					if (index > 0) caption.append(' ');
+					caption.append(element('small', 'tab-status', label));
+				});
 				button.append(caption);
 			} else if (title) {
 				button.append(title);
