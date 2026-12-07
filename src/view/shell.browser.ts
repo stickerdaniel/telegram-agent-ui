@@ -793,6 +793,24 @@ for (const engine of [chromium, webkit])
 			expect(await view.locator('footer').evaluate((bar) => getComputedStyle(bar).borderTopWidth)).toBe('0px');
 		});
 
+		test('wrapping from the last tab restores the first tab’s launch inset', async () => {
+			const labels = ['A: Eine Zeile', 'B: Zwei Zeilen', 'C: PNG-Knopf', 'Heute: Umschalter oben'];
+			const { page: tab } = await open(labels.map((label) => ({ label, content: page('<h1>Mock</h1>') })), { device: 'phone' });
+			const row = tab.locator('#tabs');
+			const firstInset = () => row.evaluate((nav) => nav.querySelector('[role=tab]')!.getBoundingClientRect().left - nav.getBoundingClientRect().left);
+			await selected(tab, 'A Eine Zeile');
+			const launchInset = await firstInset();
+			expect(launchInset).toBeGreaterThan(0);
+			for (const label of ['B Zwei Zeilen', 'C PNG-Knopf', 'Heute: Umschalter oben']) {
+				await tab.keyboard.press('ArrowRight');
+				await selected(tab, label);
+			}
+			expect(await row.evaluate((nav) => nav.scrollLeft)).toBeGreaterThan(0);
+			await tab.keyboard.press('ArrowRight');
+			await selected(tab, 'A Eine Zeile');
+			expect(await firstInset()).toBeCloseTo(launchInset, 1);
+		});
+
 		test('the open tab is filled, the recommended badge is blue and the choice stays checked', async () => {
 			const tabs = ['A: Cards', 'B: Banner', 'C: Links'].map((label) => ({ label, content: page('<h1>Mock</h1>') }));
 			const { page: tab } = await open(tabs, { device: 'phone', question: 'Which mock?', query: [['r', 'A'], ['c', 'B']] });

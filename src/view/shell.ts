@@ -53,10 +53,10 @@ body { background: var(--background); color: var(--foreground); font: 16px/1.5 s
 .context > :first-child { margin-top: 0; }
 .context > :last-child { margin-bottom: 0; }
 .context .plain { white-space: pre-wrap; }
-#tabs { flex: none; display: flex; gap: 6px; padding: 12px; overflow-x: auto; scrollbar-width: none; }
+#tabs { --tab-inset: 12px; flex: none; display: flex; gap: 6px; padding: var(--tab-inset); scroll-padding-inline: var(--tab-inset); overflow-x: auto; scrollbar-width: none; }
 #tabs::-webkit-scrollbar { display: none; }
 #tabs button { flex: none; display: inline-flex; align-items: center; gap: 5px; min-width: 40px; min-height: 40px; padding: 0 6px; justify-content: center; border: 0; border-radius: 20px; background: transparent; color: var(--foreground); font: 500 15px/1 system-ui, -apple-system, sans-serif; cursor: pointer; }
-#tabs button[aria-selected="true"] { background: light-dark(#e9e9ec, #39393d); }
+#tabs button[aria-selected="true"] { background: light-dark(#dbeafe, #253e65); }
 #tabs button[data-chosen]::after { content: ''; flex: none; width: 8px; height: 4px; border: solid light-dark(#167038, #64e58d); border-width: 0 0 2px 2px; transform: translateY(-1px) rotate(-45deg); }
 #tabs b { flex: none; min-width: 24px; height: 24px; display: grid; place-items: center; border-radius: 50%; background: color-mix(in srgb, currentColor 9%, transparent); font-size: 14px; font-weight: 700; }
 #tabs button[data-recommended] b { background: #1976c9; color: #fff; }
