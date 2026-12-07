@@ -43,8 +43,15 @@ const declarations = (scheme: 'light' | 'dark') =>
 	}).join(' ');
 
 const STYLE = `
-:root { ${declarations('light')} color-scheme: light; }
-:root.dark { ${declarations('dark')} color-scheme: dark; }
+:root { ${declarations('light')} color-scheme: light;
+	--choice-primary: light-dark(#1b85cd, #3b6ec1);
+	--choice-success: light-dark(#32983d, #319e31);
+	--choice-neutral: light-dark(var(--tg-theme-secondary-bg-color, #f1f1f6), #362e39);
+	--choice-on-primary: light-dark(#111, #fff);
+	--choice-on-success: #111;
+	--choice-open: color-mix(in srgb, var(--choice-primary) 18%, var(--background));
+}
+:root.dark { ${declarations('dark')} color-scheme: dark; --choice-open: color-mix(in srgb, var(--choice-primary) 54%, var(--background)); }
 html, body { margin: 0; height: 100%; }
 body { background: var(--background); color: var(--foreground); font: 16px/1.5 system-ui, -apple-system, sans-serif; }
 #view { display: flex; flex-direction: column; box-sizing: border-box; height: 100%; padding: calc(var(--tg-safe-area-inset-top, 0px) + var(--tg-content-safe-area-inset-top, 0px)) calc(var(--tg-safe-area-inset-right, 0px) + var(--tg-content-safe-area-inset-right, 0px)) calc(var(--tg-safe-area-inset-bottom, 0px) + var(--tg-content-safe-area-inset-bottom, 0px)) calc(var(--tg-safe-area-inset-left, 0px) + var(--tg-content-safe-area-inset-left, 0px)); }
@@ -56,10 +63,12 @@ body { background: var(--background); color: var(--foreground); font: 16px/1.5 s
 #tabs { --tab-inset: 12px; flex: none; display: flex; gap: 6px; padding: var(--tab-inset); scroll-padding-inline: var(--tab-inset); overflow-x: auto; scrollbar-width: none; }
 #tabs::-webkit-scrollbar { display: none; }
 #tabs button { flex: none; display: inline-flex; align-items: center; gap: 5px; min-width: 40px; min-height: 40px; padding: 0 6px; justify-content: center; border: 0; border-radius: 20px; background: transparent; color: var(--foreground); font: 500 15px/1 system-ui, -apple-system, sans-serif; cursor: pointer; }
-#tabs button[aria-selected="true"] { background: light-dark(#dbeafe, #253e65); }
-#tabs button[data-chosen]::after { content: ''; flex: none; width: 8px; height: 4px; border: solid light-dark(#167038, #64e58d); border-width: 0 0 2px 2px; transform: translateY(-1px) rotate(-45deg); }
-#tabs b { flex: none; min-width: 24px; height: 24px; display: grid; place-items: center; border-radius: 50%; background: color-mix(in srgb, currentColor 9%, transparent); font-size: 14px; font-weight: 700; }
-#tabs button[data-recommended] b { background: #1976c9; color: #fff; }
+#tabs button[aria-selected="true"] { background: var(--choice-open); }
+#tabs button[aria-selected="true"][data-chosen] { background: var(--choice-success); color: var(--choice-on-success); }
+#tabs button[data-chosen]::after { content: ''; flex: none; width: 8px; height: 4px; border: solid var(--choice-success); border-width: 0 0 2px 2px; transform: translateY(-1px) rotate(-45deg); }
+#tabs button[aria-selected="true"][data-chosen]::after { border-color: var(--choice-on-success); }
+#tabs b { flex: none; min-width: 24px; height: 24px; display: grid; place-items: center; border-radius: 50%; background: var(--choice-neutral); color: var(--foreground); font-size: 14px; font-weight: 700; }
+#tabs button[data-recommended] b { background: var(--choice-primary); color: var(--choice-on-primary); }
 #tabs [role="tablist"] { flex: none; display: flex; gap: 6px; }
 #actions :focus-visible, #tabs button:focus-visible, #ask:focus-visible, .link:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 #question { flex: none; margin: 12px 12px 0; padding: 11px 10px 11px 16px; border-radius: 20px; background: var(--secondary); color: var(--secondary-foreground); font-size: 15px; line-height: 22px; }
@@ -113,8 +122,8 @@ pre, code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-si
 #actions { flex: none; padding: 10px 12px 12px; background: var(--background); }
 #actions [hidden] { display: none; }
 .action-row { display: flex; gap: 8px; }
-.action-row button { flex: 1; min-height: 44px; border: 0; border-radius: 999px; padding: 8px; background: var(--secondary); color: var(--foreground); font: 600 15px/1.2 system-ui, -apple-system, sans-serif; cursor: pointer; }
-.action-row .confirm { background: #237a49; color: #fff; }
+.action-row button { flex: 1; min-height: 44px; border: 0; border-radius: 999px; padding: 8px; background: var(--choice-neutral); color: var(--foreground); font: 600 15px/1.2 system-ui, -apple-system, sans-serif; cursor: pointer; }
+.action-row .confirm { background: var(--choice-success); color: var(--choice-on-success); }
 .action-row button:disabled { opacity: .55; cursor: default; }
 #actions textarea { box-sizing: border-box; width: 100%; min-height: 72px; margin-bottom: 8px; padding: 8px 10px; border: 1px solid var(--input); border-radius: 12px; background: var(--secondary); color: var(--foreground); font: inherit; resize: vertical; }
 .state { margin: auto; padding: 24px; color: var(--muted-foreground); text-align: center; }
