@@ -770,6 +770,34 @@ for (const engine of [chromium, webkit])
 
 		const titled = (): Tab[] => ['A: Kompakt', 'B: Weit', 'C'].map((label) => ({ label, content: page(`<h1>${label}</h1>`) }));
 
+		test('only the recommendation is filled as viewing and answering use separate marks', async () => {
+			const tabs = ['A: Cards', 'B: Banner', 'C: Links'].map((label) => ({ label, content: page('<h1>Mock</h1>') }));
+			const { page: tab } = await open(tabs, { device: 'phone', question: 'Which mock?', query: [['r', 'A'], ['c', 'B']] });
+			const states = () => tab.getByRole('tab').evaluateAll((buttons) => buttons.map((button) => {
+				const paint = getComputedStyle(button);
+				const check = getComputedStyle(button, '::after');
+				return {
+					text: button.textContent,
+					fill: paint.backgroundColor !== 'rgba(0, 0, 0, 0)',
+					outline: paint.borderTopColor !== 'rgba(0, 0, 0, 0)',
+					check: check.borderLeftStyle === 'solid' && parseFloat(check.borderLeftWidth) > 0,
+				};
+			}));
+			await selected(tab, 'B Banner');
+			expect(await states()).toEqual([
+				{ text: 'A Cards', fill: true, outline: false, check: false },
+				{ text: 'B Banner', fill: false, outline: true, check: true },
+				{ text: 'C Links', fill: false, outline: false, check: false },
+			]);
+			await tab.getByRole('tab', { name: 'C Links' }).click();
+			await selected(tab, 'C Links');
+			expect(await states()).toEqual([
+				{ text: 'A Cards', fill: true, outline: false, check: false },
+				{ text: 'B Banner', fill: false, outline: false, check: true },
+				{ text: 'C Links', fill: false, outline: true, check: false },
+			]);
+		});
+
 		test.each([
 			['its tag', [['c', 'B']], 'B Weit'],
 			['its full label', [['c', 'B: Weit']], 'B Weit'],

@@ -54,12 +54,13 @@ body { background: var(--background); color: var(--foreground); font: 16px/1.5 s
 .context .plain { white-space: pre-wrap; }
 #tabs { flex: none; display: flex; gap: 8px; padding: 12px; overflow-x: auto; scrollbar-width: none; }
 #tabs::-webkit-scrollbar { display: none; }
-#tabs button { flex: none; display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 16px; border: 0; border-radius: 20px; background: var(--secondary); color: var(--secondary-foreground); font: 500 15px/1 system-ui, -apple-system, sans-serif; cursor: pointer; }
-#tabs button[aria-selected="true"] { background: var(--primary); color: var(--primary-foreground); }
-#tabs b { flex: none; box-sizing: border-box; min-width: 28px; height: 28px; margin-left: -10px; padding: 0 8px; border-radius: 14px; display: grid; place-items: center; background: color-mix(in srgb, currentColor 14%, transparent); font-size: 14px; font-weight: 700; }
-#tabs .tab-caption { display: grid; gap: 2px; padding-block: 4px; text-align: start; }
-#tabs .tab-status { font-size: 11px; line-height: 1.2; }
-#tabs b:only-child { margin-right: -10px; }
+#tabs button { flex: none; display: inline-flex; align-items: center; gap: 5px; min-width: 40px; min-height: 40px; padding: 0 8px; justify-content: center; border: 1px solid transparent; border-radius: 20px; background: transparent; color: var(--foreground); font: 500 15px/1 system-ui, -apple-system, sans-serif; cursor: pointer; }
+#tabs button[data-recommended] { background: var(--primary); color: var(--primary-foreground); }
+#tabs button[aria-selected="true"] { border-color: currentColor; }
+#tabs button[data-chosen]::after { content: ''; flex: none; width: 8px; height: 4px; border: solid currentColor; border-width: 0 0 2px 2px; transform: translateY(-1px) rotate(-45deg); }
+#tabs button[data-chosen]:not([data-recommended])::after { color: light-dark(#167038, #64e58d); }
+#tabs b { flex: none; min-width: 16px; display: grid; place-items: center; font-size: 14px; font-weight: 700; }
+#tabs button[data-recommended] b { min-width: 24px; height: 24px; border-radius: 12px; background: color-mix(in srgb, currentColor 14%, transparent); }
 #tabs [role="tablist"] { flex: none; display: flex; gap: 8px; }
 #tabs button:focus-visible, #ask:focus-visible, .link:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 #question { flex: none; margin: 12px 12px 0; padding: 11px 10px 11px 16px; border-radius: 20px; background: var(--secondary); color: var(--secondary-foreground); font-size: 15px; line-height: 22px; }
@@ -1042,21 +1043,17 @@ function draw(answer) {
 			var pill = pillParts(tab.label);
 			if (pill.badge !== undefined) button.append(element('b', '', pill.badge));
 			if (pill.badge !== undefined && pill.title !== undefined) button.append(' ');
-			var title = pill.title === undefined ? null : element('span', '', pill.title);
+			if (pill.title !== undefined) button.append(element('span', '', pill.title));
 			var status = [];
-			if (index === recommendation) status.push(labels.viewRecommended);
-			if (index === selection && annotated) status.push(labels.viewSelected);
-			if (status.length) {
-				var caption = element('span', 'tab-caption');
-				if (title) caption.append(title, ' ');
-				status.forEach(function (label, index) {
-					if (index > 0) caption.append(' ');
-					caption.append(element('small', 'tab-status', label));
-				});
-				button.append(caption);
-			} else if (title) {
-				button.append(title);
+			if (index === recommendation) {
+				button.setAttribute('data-recommended', '');
+				status.push(labels.viewRecommended);
 			}
+			if (index === selection) {
+				button.setAttribute('data-chosen', '');
+				status.push(labels.viewSelected);
+			}
+			if (status.length) button.setAttribute('aria-description', status.join(', '));
 			button.type = 'button';
 			button.setAttribute('role', 'tab');
 			button.addEventListener('click', function () { select(index); });
