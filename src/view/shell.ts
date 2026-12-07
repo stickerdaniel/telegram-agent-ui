@@ -57,6 +57,8 @@ body { background: var(--background); color: var(--foreground); font: 16px/1.5 s
 #tabs button { flex: none; display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 16px; border: 0; border-radius: 20px; background: var(--secondary); color: var(--secondary-foreground); font: 500 15px/1 system-ui, -apple-system, sans-serif; cursor: pointer; }
 #tabs button[aria-selected="true"] { background: var(--primary); color: var(--primary-foreground); }
 #tabs b { flex: none; box-sizing: border-box; min-width: 28px; height: 28px; margin-left: -10px; padding: 0 8px; border-radius: 14px; display: grid; place-items: center; background: color-mix(in srgb, currentColor 14%, transparent); font-size: 14px; font-weight: 700; }
+#tabs .tab-caption { display: grid; gap: 2px; padding-block: 4px; text-align: start; }
+#tabs .tab-status { font-size: 11px; line-height: 1.2; }
 #tabs b:only-child { margin-right: -10px; }
 #tabs [role="tablist"] { flex: none; display: flex; gap: 8px; }
 #tabs button:focus-visible, #ask:focus-visible, .link:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
@@ -605,9 +607,11 @@ var ref = query.get('q');
 var wanted = query.get('t');
 // An old desk button carries the question text in q, its links in l and the chosen tab in c. Its
 // question shows from the URL, and the host is asked for none.
-var legacy = query.has('l') || query.has('c') || (ref !== null && !/^[A-Za-z0-9_-]{1,32}$/.test(ref));
+var annotated = query.has('r');
+var legacy = query.has('l') || (query.has('c') && !annotated) || (ref !== null && !/^[A-Za-z0-9_-]{1,32}$/.test(ref));
 var legacyText = legacy ? ref || '' : '';
-var chosen = legacy ? query.get('c') : null;
+var recommended = query.get('r');
+var chosen = query.get('c');
 if (legacy) ref = null;
 var initData = app ? app.initData : '';
 // The SDK has read the launch data from the fragment, and keeps it in sessionStorage.
@@ -1000,7 +1004,11 @@ function draw(answer) {
 	}
 	var buttons = [];
 	var named = tabs.findIndex(function (tab) { return tab.label === wanted; });
-	current = Math.max(0, named > -1 ? named : legacyTab(tabs, chosen));
+	var recommendation = legacyTab(tabs, recommended);
+	var selection = legacyTab(tabs, chosen);
+	var matched = annotated ? [selection, named, recommendation] : [named, selection];
+	var initial = matched.find(function (index) { return index >= 0; });
+	current = initial === undefined ? 0 : initial;
 	var strip = element('div');
 	strip.id = 'panels';
 	function mark(index) {
@@ -1034,7 +1042,21 @@ function draw(answer) {
 			var pill = pillParts(tab.label);
 			if (pill.badge !== undefined) button.append(element('b', '', pill.badge));
 			if (pill.badge !== undefined && pill.title !== undefined) button.append(' ');
-			if (pill.title !== undefined) button.append(element('span', '', pill.title));
+			var title = pill.title === undefined ? null : element('span', '', pill.title);
+			var status = [];
+			if (index === recommendation) status.push(labels.viewRecommended);
+			if (index === selection && annotated) status.push(labels.viewSelected);
+			if (status.length) {
+				var caption = element('span', 'tab-caption');
+				if (title) caption.append(title, ' ');
+				status.forEach(function (label, index) {
+					if (index > 0) caption.append(' ');
+					caption.append(element('small', 'tab-status', label));
+				});
+				button.append(caption);
+			} else if (title) {
+				button.append(title);
+			}
 			button.type = 'button';
 			button.setAttribute('role', 'tab');
 			button.addEventListener('click', function () { select(index); });
@@ -1056,7 +1078,7 @@ function draw(answer) {
 	stage.id = 'stage';
 	stage.append(strip);
 	parts.push(stage, hint);
-	say(binding ? (binding.closed ? labels.closed : '') : labels.viewHint);
+	say(binding ? (binding.closed ? labels.closed : '') : selection >= 0 && annotated ? '' : labels.viewHint);
 	view.replaceChildren.apply(view, parts);
 	if (answer.context) {
 		unfold(row, stage, contextNodes(answer.context, htmlText));
@@ -1171,6 +1193,8 @@ export function shellPage(options: { labels: Labels; theme?: CssVars | undefined
 	const { labels } = options;
 	const shown = {
 		viewHint: labels.viewHint,
+		viewRecommended: labels.viewRecommended,
+		viewSelected: labels.viewSelected,
 		viewGone: labels.viewGone,
 		viewExpired: labels.viewExpired,
 		viewError: labels.viewError,

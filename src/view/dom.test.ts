@@ -133,6 +133,24 @@ test('a pill draws a tag of one or two characters in a badge before its title, a
 	]);
 });
 
+test('the recommendation opens first and a chat answer stays marked when the view reloads', async () => {
+	const tabs = ['A: Cards', 'B: Banner', 'C: Links'].map((label) => ({ label, content: { markdown: label } }));
+	const open = (path: string) => openShell(path, () => false, { published: { media: [], tabs } });
+	const current = (document: Window['document']) => until(() => document.querySelector('#tabs [aria-selected="true"]'));
+	const first = await open(`/?v=${ID}&q=ask1&r=B%3A%20Banner`);
+	expect((await current(first.document)).textContent).toBe('B Banner Recommended');
+	expect((await until(() => first.document.querySelector('#question'))).textContent).toContain('Ship it?');
+
+	const after = await open(`/?v=${ID}&q=ask1&r=B%3A%20Banner&c=A`);
+	expect((await current(after.document)).textContent).toBe('A Cards Chosen');
+	const reloaded = await open(after.window.location.pathname + after.window.location.search);
+	expect((await current(reloaded.document)).textContent).toBe('A Cards Chosen');
+	expect([...reloaded.document.querySelectorAll('#tabs [role="tab"]')].map((tab) => tab.textContent)).toEqual([
+		'A Cards Chosen', 'B Banner Recommended', 'C Links',
+	]);
+	expect((await until(() => reloaded.document.querySelector('#question'))).textContent).toContain('Ship it?');
+});
+
 test('the served shell draws a page in a frame that runs scripts alone, behind the page policy and with the bridge, on the tab of t', async () => {
 	const shell = await openShell(`/?v=${ID}&q=ask1&t=Mock`);
 	const frame = await until(() => shell.document.querySelector('iframe'));
