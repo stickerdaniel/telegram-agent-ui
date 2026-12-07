@@ -110,10 +110,10 @@ pre, code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-si
 .gallery figcaption { margin-top: 6px; color: var(--muted-foreground); font-size: 14px; overflow-wrap: anywhere; }
 .hint { flex: none; margin: 0; padding: 8px 16px 12px; color: var(--muted-foreground); font-size: 13px; text-align: center; }
 .hint[hidden] { display: none; }
-#actions { flex: none; padding: 10px 12px 12px; border-top: 1px solid var(--border); background: var(--background); }
+#actions { flex: none; padding: 10px 12px 12px; background: var(--background); }
 #actions [hidden] { display: none; }
 .action-row { display: flex; gap: 8px; }
-.action-row button { flex: 1; min-height: 44px; border: 0; border-radius: 12px; padding: 8px; background: var(--secondary); color: var(--foreground); font: 600 15px/1.2 system-ui, -apple-system, sans-serif; cursor: pointer; }
+.action-row button { flex: 1; min-height: 44px; border: 0; border-radius: 999px; padding: 8px; background: var(--secondary); color: var(--foreground); font: 600 15px/1.2 system-ui, -apple-system, sans-serif; cursor: pointer; }
 .action-row .confirm { background: #237a49; color: #fff; }
 .action-row button:disabled { opacity: .55; cursor: default; }
 #actions textarea { box-sizing: border-box; width: 100%; min-height: 72px; margin-bottom: 8px; padding: 8px 10px; border: 1px solid var(--input); border-radius: 12px; background: var(--secondary); color: var(--foreground); font: inherit; resize: vertical; }

@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { type Browser, type BrowserContext, type BrowserContextOptions, chromium, type Frame, type Page, webkit } from 'playwright-core';
-import type { StoredContent } from '../core/types.ts';
+import type { ChoiceBinding, StoredContent } from '../core/types.ts';
 import { BOT, ID, launchKey, MEDIA, MEDIA_KEY, memoryStorage, ORIGIN, UPLOAD_KEY, USER } from './fixtures.ts';
 import { createViewHandler } from './handler.ts';
 
@@ -15,7 +15,7 @@ const DEVICES = {
 } satisfies Record<string, BrowserContextOptions>;
 type Device = keyof typeof DEVICES;
 type Tab = { label: string; content: StoredContent };
-type Options = { device?: Device; reducedMotion?: 'reduce'; wanted?: string; answer?: unknown; delayMedia?: number; media?: { type: string; bytes: Uint8Array<ArrayBuffer> }[]; question?: string; late?: boolean; query?: [string, string][] };
+type Options = { device?: Device; reducedMotion?: 'reduce'; wanted?: string; answer?: unknown; delayMedia?: number; media?: { type: string; bytes: Uint8Array<ArrayBuffer> }[]; question?: string; choice?: ChoiceBinding; late?: boolean; query?: [string, string][] };
 
 const page = (html: string): StoredContent => ({ page: html });
 const STYLE = '<style>html, body { margin: 0; } p, a, button, div { display: block; width: 100%; height: 40px; margin: 0; padding: 0; border: 0; }</style>';
@@ -66,7 +66,10 @@ for (const engine of [chromium, webkit])
 			for (const [index, { type, bytes }] of media.entries()) expect((await upload(`/api/media/${ID}/g1/${index}?e=${expiresAt}`, bytes, type)).status).toBe(200);
 			const stored = { generation: 'g1', expiresAt, media: media.map(({ type, bytes }) => ({ type, size: bytes.byteLength })), view: { v: 1, tabs } };
 			expect((await upload(`/api/view/${ID}`, JSON.stringify(stored))).status).toBe(200);
-			const ask = () => upload(`/api/view/${ID}/context/ask1`, JSON.stringify({ markdown: opts.question }));
+			const ask = () => {
+				const body = { markdown: opts.question };
+				return upload(`/api/view/${ID}/context/ask1`, JSON.stringify(opts.choice ? { body, choice: opts.choice } : body));
+			};
 			if (opts.question !== undefined && !opts.late) expect((await ask()).status).toBe(200);
 			context = await browser.newContext({ ...DEVICES[opts.device ?? 'desktop'], ...(opts.reducedMotion ? { reducedMotion: opts.reducedMotion } : {}) });
 			context.setDefaultTimeout(5000);
@@ -769,6 +772,26 @@ for (const engine of [chromium, webkit])
 		});
 
 		const titled = (): Tab[] => ['A: Kompakt', 'B: Weit', 'C'].map((label) => ({ label, content: page(`<h1>${label}</h1>`) }));
+
+		test('Desk answer buttons have round ends and no line above them', async () => {
+			const { page: view } = await open(stacked([120, 120]), {
+				device: 'phone',
+				question: 'Welche Variante?',
+				choice: { desk: true, once: false, options: [{ index: 0, label: 'A', tab: 'A' }, { index: 1, label: 'B', tab: 'B' }] },
+			});
+			for (const label of ['A wählen', 'A mit Änderung']) {
+				const button = view.getByRole('button', { name: label, exact: true });
+				await button.waitFor();
+				const rounded = await button.evaluate((node) => {
+					const corners = getComputedStyle(node);
+					const radius = node.getBoundingClientRect().height / 2;
+					return [corners.borderTopLeftRadius, corners.borderTopRightRadius, corners.borderBottomRightRadius, corners.borderBottomLeftRadius]
+						.every((corner) => parseFloat(corner) >= radius);
+				});
+				expect(rounded).toBe(true);
+			}
+			expect(await view.locator('footer').evaluate((bar) => getComputedStyle(bar).borderTopWidth)).toBe('0px');
+		});
 
 		test('the open tab is filled, the recommended badge is blue and the choice stays checked', async () => {
 			const tabs = ['A: Cards', 'B: Banner', 'C: Links'].map((label) => ({ label, content: page('<h1>Mock</h1>') }));
