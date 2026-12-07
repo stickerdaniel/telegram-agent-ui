@@ -54,7 +54,7 @@ body { background: var(--background); color: var(--foreground); font: 16px/1.5 s
 .context .plain { white-space: pre-wrap; }
 #tabs { flex: none; display: flex; gap: 8px; padding: 12px; overflow-x: auto; scrollbar-width: none; }
 #tabs::-webkit-scrollbar { display: none; }
-#tabs button { flex: none; display: inline-flex; align-items: center; gap: 6px; min-width: 40px; min-height: 40px; padding: 0 10px; justify-content: center; border: 1px solid transparent; border-radius: 20px; background: transparent; color: var(--foreground); font: 500 15px/1 system-ui, -apple-system, sans-serif; cursor: pointer; }
+#tabs button { flex: none; display: inline-flex; align-items: center; gap: 5px; min-width: 40px; min-height: 40px; padding: 0 8px; justify-content: center; border: 1px solid transparent; border-radius: 20px; background: transparent; color: var(--foreground); font: 500 15px/1 system-ui, -apple-system, sans-serif; cursor: pointer; }
 #tabs button[data-recommended] { background: var(--primary); color: var(--primary-foreground); }
 #tabs button[aria-selected="true"] { border-color: currentColor; }
 #tabs button[data-chosen]::after { content: ''; flex: none; width: 8px; height: 4px; border: solid currentColor; border-width: 0 0 2px 2px; transform: translateY(-1px) rotate(-45deg); }
