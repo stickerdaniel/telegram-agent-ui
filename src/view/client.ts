@@ -3,6 +3,7 @@ import { isUser } from '../core/guards.ts';
 import { viewUrl } from '../core/render.ts';
 import { CHOICE_ID, REF, VIEW_ID } from '../core/shape.ts';
 import type { Body, ChoiceBinding, HostRefusal, PreparedView, StoredChoice, ViewClient } from '../core/types.ts';
+import { isChoiceComment } from './stored.ts';
 
 export const VIEW_TTL = { default: 7, most: 3650 } as const;
 export const LATE_VIEW = { window: 10_000, pause: 500 } as const;
@@ -67,7 +68,9 @@ const isStoredChoice = (value: unknown): value is StoredChoice =>
 	CHOICE_ID.test(value.id) &&
 	isNat(value.index) &&
 	isUser(value.user) &&
-	isNat(value.at);
+	isNat(value.at) &&
+	(value.desk === undefined || value.desk === true) &&
+	(value.comment === undefined || (value.desk === true && isChoiceComment(value.comment)));
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 

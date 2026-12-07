@@ -3,6 +3,7 @@ import { Window } from 'happy-dom';
 import { mergeLabels } from '../core/labels.ts';
 import { BOT, ID, launchKey, MEDIA, MEDIA_KEY, memoryStorage, ORIGIN, UPLOAD_KEY, USER } from './fixtures.ts';
 import { PAGE_BRIDGE, PAGE_BRIDGE_HASH } from './bridge.ts';
+import { viewClient } from './client.ts';
 import { createViewHandler } from './handler.ts';
 import { MEDIA_WAIT, PLACEHOLDER_SVG } from './media.ts';
 import { SHELL_SCRIPT } from './shell.ts';
@@ -111,7 +112,7 @@ async function openShell(
 	const timeout = (run: () => void, ms: number) => (ms > 60_000 ? 0 : setTimeout(run, 0));
 	const globals = { window, document: window.document, location: window.location, history: window.history, fetch: fetchHost, getComputedStyle: window.getComputedStyle.bind(window), DOMParser: window.DOMParser, setTimeout: timeout, clearTimeout: () => {} };
 	new Function(...Object.keys(globals), SHELL_SCRIPT)(...Object.values(globals));
-	return { window, document: window.document, app, requests, memory, fetchHost, answer: (status: number) => void answers.push(status) };
+	return { window, document: window.document, app, requests, memory, fetchHost, views: viewClient({ origin: ORIGIN, uploadKey: UPLOAD_KEY, fetch: handle }), answer: (status: number) => void answers.push(status) };
 }
 
 const objectKey = `m:${ID}:g1:0`;
@@ -373,6 +374,35 @@ test('a tap on the main button posts the choice with the launch data, shows labe
 	const key = `a:${ID}:ask1:${new URL(url ?? '', ORIGIN).searchParams.get('c')}`;
 	expect([...shell.memory.entries.keys()]).toContain(key);
 	expect(shell.app.main.shown).toBe(false);
+});
+
+test.each([undefined, 'PNG bitte links'])('a Desk pick with comment %s is stored before the view closes and stays selected after reload', async (comment) => {
+	const labels = ['A: Karten', 'B: Banner'];
+	const binding = { desk: true, once: false, options: labels.map((label, index) => ({ index: index + 8, label, tab: label })) };
+	const published = { media: [], tabs: labels.map((label) => ({ label, content: { markdown: label } })) };
+	const open = (path: string) => openShell(path, () => false, { binding, published });
+	const shell = await open(`/?v=${ID}&q=ask1&r=A`);
+	const getButton = (label: string) => until(() => [...shell.document.querySelectorAll('button')].find((button) => button.textContent === label));
+	const tab = await getButton('B Banner');
+	await getButton('A wählen');
+	tab.click();
+	expect(shell.app.main.shown).toBe(false);
+	if (comment) {
+		(await getButton('B mit Änderung')).click();
+		const draft = await until(() => shell.document.querySelector('textarea'));
+		draft.value = comment;
+		draft.dispatchEvent(new shell.window.Event('input'));
+		const form = await until(() => shell.document.querySelector('form'));
+		form.requestSubmit(await getButton('B mit Änderung wählen'));
+	} else {
+		(await getButton('B wählen')).click();
+	}
+	await until(() => shell.app.calls.at(-1) === 'close');
+	expect(await shell.views.choices()).toMatchObject({ kind: 'ok', choices: [{ index: 9, ref: 'ask1', desk: true, user: { id: USER }, ...(comment ? { comment } : {}) }] });
+	const reloaded = await open(shell.window.location.pathname + shell.window.location.search);
+	const chosen = await until(() => reloaded.document.querySelector('#tabs [aria-selected="true"]'));
+	expect(chosen.textContent).toBe('B Banner');
+	expect(chosen.getAttribute('aria-description')).toBe('Chosen');
 });
 
 test('a failed POST keeps the view open and sends the same choice id again, and old launch data asks to open the view again', async () => {

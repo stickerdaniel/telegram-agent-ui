@@ -1,12 +1,12 @@
 import { arrayOf, isBool, isInt, isNat, isRecord, isString, optional, storable } from '../core/check.ts';
 import { isBody, isUser } from '../core/guards.ts';
 import { CHOICE_ID, LIMITS, questionBodyIssue, REF, VIEW_ID } from '../core/shape.ts';
-import type { Body, ChoiceBinding, StoredView, User } from '../core/types.ts';
+import type { Body, ChoiceBinding, StoredView, StoredChoice } from '../core/types.ts';
 
 export const VERSION = '0.0.0';
 export const VIEW_FORMATS: readonly number[] = [1];
 export const HOST_FORMATS: readonly (number | string)[] = [...VIEW_FORMATS, 'answers'];
-export const CHOICE_LIMITS = { perRef: 32, life: 86_400_000 } as const;
+export const CHOICE_LIMITS = { perRef: 32, life: 86_400_000, deskIndex: 79, comment: 2000 } as const;
 
 const MIB = 1024 * 1024;
 const DAY = 86_400_000;
@@ -39,7 +39,7 @@ export type MediaEntry = { type: MediaType; size: number };
 export type ViewRecord = { v: 1; generation: string; expiresAt: number; media: MediaEntry[]; view: StoredView };
 export type ManifestRecord = { v: 1; expiresAt: number; media: MediaEntry[] };
 export type ContextRecord = { v: 1; expiresAt: number; body: Body; choice?: ChoiceBinding };
-export type ChoiceRecord = { v: 1; expiresAt: number; index: number; user: User; at: number };
+export type ChoiceRecord = Pick<StoredChoice, 'index' | 'user' | 'at' | 'desk' | 'comment'> & { v: 1; expiresAt: number };
 
 export function sniff(bytes: Uint8Array): MediaType | undefined {
 	const starts = (offset: number, ...expected: number[]) => expected.every((byte, index) => bytes[offset + index] === byte);
@@ -152,15 +152,17 @@ const isBound = (value: unknown): value is ChoiceBinding['options'][number] =>
 	isRecord(value) && Object.keys(value).length === 3 && isNat(value.index) && isString(value.label) && isString(value.tab);
 
 export function bindingIssue(binding: unknown, tabs: readonly string[]): string | undefined {
-	if (!isRecord(binding) || Object.keys(binding).some((key) => key !== 'options' && key !== 'once' && key !== 'expiresAt' && key !== 'closed')) return 'a binding is { options, once, expiresAt?, closed? }';
+	if (!isRecord(binding) || Object.keys(binding).some((key) => key !== 'options' && key !== 'once' && key !== 'expiresAt' && key !== 'closed' && key !== 'desk')) return 'a binding is { options, once, expiresAt?, closed? }';
 	const { options } = binding;
-	if (!isBool(binding.once) || !optional(isNat)(binding.expiresAt) || !optional(isBool)(binding.closed) || !arrayOf(isBound)(options)) return 'a binding is { options: [{ index, label, tab }], once, expiresAt?, closed? }';
-	const [least, most] = LIMITS.options;
+	if (!isBool(binding.once) || !optional(isNat)(binding.expiresAt) || !optional(isBool)(binding.closed) || (binding.desk !== undefined && binding.desk !== true) || !arrayOf(isBound)(options)) return 'a binding is { options: [{ index, label, tab }], once, expiresAt?, closed? }';
+	const [least, most] = binding.desk ? [1, CHOICE_LIMITS.deskIndex + 1] : LIMITS.options;
+	const maxIndex = binding.desk ? CHOICE_LIMITS.deskIndex : most - 1;
+	const maxLabel = binding.desk ? 64 : LIMITS.label;
 	if (options.length < least || options.length > most) return `a binding has ${least} to ${most} options, this one ${options.length}`;
 	const seen = { indexes: new Set<number>(), tabs: new Set<string>() };
 	for (const option of options) {
-		if (option.index >= most || seen.indexes.has(option.index)) return `the option index ${option.index} is above ${most - 1} or named twice`;
-		if (option.label.length < 1 || option.label.length > LIMITS.label) return `an option label has 1 to ${LIMITS.label} characters: "${option.label}"`;
+		if (option.index > maxIndex || seen.indexes.has(option.index)) return `the option index ${option.index} is above ${maxIndex} or named twice`;
+		if (option.label.length < 1 || option.label.length > maxLabel) return `an option label has 1 to ${maxLabel} characters: "${option.label}"`;
 		if (!tabs.includes(option.tab)) return `the view has no tab "${option.tab}"`;
 		if (seen.tabs.has(option.tab)) return `the tab "${option.tab}" is bound twice`;
 		seen.indexes.add(option.index);
@@ -181,10 +183,14 @@ export function parseContext(value: unknown): ContextRecord | undefined {
 	return { v: 1, expiresAt: value.expiresAt, body: value.body, ...(binding !== undefined ? { choice: binding } : {}) };
 }
 
+export const isChoiceComment = (value: unknown): value is string => isString(value) && value.length <= CHOICE_LIMITS.comment && value.trim() !== '';
+
 export function parseChoiceRecord(value: unknown): ChoiceRecord | undefined {
 	if (!isRecord(value) || value.v !== 1 || !isNat(value.expiresAt) || !isNat(value.index) || !isUser(value.user) || !isNat(value.at)) return undefined;
-	const { user } = value;
-	return { v: 1, expiresAt: value.expiresAt, index: value.index, user: { id: user.id, ...(user.name !== undefined ? { name: user.name } : {}) }, at: value.at };
+	const { user, desk, comment } = value;
+	if (desk !== undefined && desk !== true) return undefined;
+	if (comment !== undefined && (desk !== true || !isChoiceComment(comment))) return undefined;
+	return { v: 1, expiresAt: value.expiresAt, index: value.index, user: { id: user.id, ...(user.name !== undefined ? { name: user.name } : {}) }, at: value.at, ...(desk ? { desk } : {}), ...(comment !== undefined ? { comment } : {}) };
 }
 
 export type ViewUpload = { generation: string; expiresAt: number; media: MediaEntry[]; view: StoredView };

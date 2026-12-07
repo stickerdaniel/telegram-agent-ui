@@ -1,6 +1,7 @@
 import type { Labels } from '../core/types.ts';
 import { NAVIGATION_KEY, PAGE_BRIDGE, PAGE_BRIDGE_HASH } from './bridge.ts';
 import { MEDIA_URL_LIFE, PLACEHOLDER_SVG } from './media.ts';
+import { CHOICE_LIMITS } from './stored.ts';
 import type { CssVars } from './theme.ts';
 
 export const LATE_KEY = { window: 10_000, pause: 1_000 } as const;
@@ -52,17 +53,15 @@ body { background: var(--background); color: var(--foreground); font: 16px/1.5 s
 .context > :first-child { margin-top: 0; }
 .context > :last-child { margin-bottom: 0; }
 .context .plain { white-space: pre-wrap; }
-#tabs { flex: none; display: flex; gap: 8px; padding: 12px; overflow-x: auto; scrollbar-width: none; }
+#tabs { flex: none; display: flex; gap: 6px; padding: 12px; overflow-x: auto; scrollbar-width: none; }
 #tabs::-webkit-scrollbar { display: none; }
-#tabs button { flex: none; display: inline-flex; align-items: center; gap: 5px; min-width: 40px; min-height: 40px; padding: 0 8px; justify-content: center; border: 1px solid transparent; border-radius: 20px; background: transparent; color: var(--foreground); font: 500 15px/1 system-ui, -apple-system, sans-serif; cursor: pointer; }
-#tabs button[data-recommended] { background: var(--primary); color: var(--primary-foreground); }
-#tabs button[aria-selected="true"] { border-color: currentColor; }
-#tabs button[data-chosen]::after { content: ''; flex: none; width: 8px; height: 4px; border: solid currentColor; border-width: 0 0 2px 2px; transform: translateY(-1px) rotate(-45deg); }
-#tabs button[data-chosen]:not([data-recommended])::after { color: light-dark(#167038, #64e58d); }
-#tabs b { flex: none; min-width: 16px; display: grid; place-items: center; font-size: 14px; font-weight: 700; }
-#tabs button[data-recommended] b { min-width: 24px; height: 24px; border-radius: 12px; background: color-mix(in srgb, currentColor 14%, transparent); }
-#tabs [role="tablist"] { flex: none; display: flex; gap: 8px; }
-#tabs button:focus-visible, #ask:focus-visible, .link:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+#tabs button { flex: none; display: inline-flex; align-items: center; gap: 5px; min-width: 40px; min-height: 40px; padding: 0 6px; justify-content: center; border: 0; border-radius: 20px; background: transparent; color: var(--foreground); font: 500 15px/1 system-ui, -apple-system, sans-serif; cursor: pointer; }
+#tabs button[aria-selected="true"] { background: light-dark(#e9e9ec, #39393d); }
+#tabs button[data-chosen]::after { content: ''; flex: none; width: 8px; height: 4px; border: solid light-dark(#167038, #64e58d); border-width: 0 0 2px 2px; transform: translateY(-1px) rotate(-45deg); }
+#tabs b { flex: none; min-width: 24px; height: 24px; display: grid; place-items: center; border-radius: 50%; background: color-mix(in srgb, currentColor 9%, transparent); font-size: 14px; font-weight: 700; }
+#tabs button[data-recommended] b { background: #1976c9; color: #fff; }
+#tabs [role="tablist"] { flex: none; display: flex; gap: 6px; }
+#actions :focus-visible, #tabs button:focus-visible, #ask:focus-visible, .link:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 #question { flex: none; margin: 12px 12px 0; padding: 11px 10px 11px 16px; border-radius: 20px; background: var(--secondary); color: var(--secondary-foreground); font-size: 15px; line-height: 22px; }
 #question + #stage { margin-top: 12px; }
 #question:focus { outline: none; }
@@ -111,6 +110,13 @@ pre, code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-si
 .gallery figcaption { margin-top: 6px; color: var(--muted-foreground); font-size: 14px; overflow-wrap: anywhere; }
 .hint { flex: none; margin: 0; padding: 8px 16px 12px; color: var(--muted-foreground); font-size: 13px; text-align: center; }
 .hint[hidden] { display: none; }
+#actions { flex: none; padding: 10px 12px 12px; background: var(--background); }
+#actions [hidden] { display: none; }
+.action-row { display: flex; gap: 8px; }
+.action-row button { flex: 1; min-height: 44px; border: 0; border-radius: 999px; padding: 8px; background: var(--secondary); color: var(--foreground); font: 600 15px/1.2 system-ui, -apple-system, sans-serif; cursor: pointer; }
+.action-row .confirm { background: #237a49; color: #fff; }
+.action-row button:disabled { opacity: .55; cursor: default; }
+#actions textarea { box-sizing: border-box; width: 100%; min-height: 72px; margin-bottom: 8px; padding: 8px 10px; border: 1px solid var(--input); border-radius: 12px; background: var(--secondary); color: var(--foreground); font: inherit; resize: vertical; }
 .state { margin: auto; padding: 24px; color: var(--muted-foreground); text-align: center; }
 `;
 
@@ -637,6 +643,7 @@ var done = false;
 var pending = null;
 var hint = null;
 var main = app && app.MainButton;
+var actions = null;
 
 function element(tag, className, text) {
 	var node = document.createElement(tag);
@@ -666,7 +673,13 @@ function chosenOption() {
 }
 function bottom() {
 	var option = chosenOption();
-	if (!option) {
+	var deskOption = binding && binding.desk ? option : null;
+	if (deskOption && !actions) {
+		actions = deskActions();
+		view.append(actions.node);
+	}
+	if (actions) actions.update(deskOption);
+	if (!option || binding.desk) {
 		invoke(main, 'hide');
 		return;
 	}
@@ -677,17 +690,26 @@ function bottom() {
 // Posts the choice of option with the launch data. A 2xx means the host stored it: the shell
 // says so and closes. Old launch data ends the choice until the view opens again, and a closed
 // question ends it too; any other failure keeps the view open for another tap.
-function choose(option) {
+function choose(option, comment) {
 	if (sending) return;
-	if (!pending || pending.index !== option.index) pending = { index: option.index, id: choiceId(crypto.getRandomValues(new Uint8Array(16))) };
+	var desk = binding.desk;
+	if (!pending || pending.index !== option.index || pending.comment !== comment) pending = { index: option.index, comment: comment, id: choiceId(crypto.getRandomValues(new Uint8Array(16))) };
 	sending = true;
 	bottom();
 	var url = '/api/answer?v=' + encodeURIComponent(viewId) + '&q=' + encodeURIComponent(ref) + '&n=' + option.index + '&c=' + pending.id;
-	io.fetch(url, { method: 'POST', headers: { Authorization: 'tma ' + initData } }).then(function (response) {
+	io.fetch(url, { method: 'POST', headers: { Authorization: 'tma ' + initData }, body: comment }).then(function (response) {
 		sending = false;
 		if (response.ok) {
 			pending = null;
 			done = true;
+			if (desk) {
+				var answeredUrl = new URL(location.href);
+				if (!answeredUrl.searchParams.has('r')) answeredUrl.searchParams.set('r', '');
+				answeredUrl.searchParams.set('c', option.tab);
+				history.replaceState(null, '', answeredUrl.href);
+				app.close();
+				return;
+			}
 			say(labels.chosen);
 			bottom();
 			setTimeout(function () { app.close(); }, CLOSE_DELAY);
@@ -702,6 +724,67 @@ function choose(option) {
 		bottom();
 	});
 }
+function deskActions() {
+	var bar = element('footer');
+	bar.id = 'actions';
+	bar.hidden = true;
+	var row = element('div', 'action-row');
+	var pick = element('button', 'confirm');
+	var change = element('button');
+	var form = element('form');
+	var draft = element('textarea');
+	var submit = element('button', 'confirm');
+	var cancel = element('button', '', 'Abbrechen');
+	var fields = element('div', 'action-row');
+	var active = null;
+	var composing = false;
+	pick.type = change.type = cancel.type = 'button';
+	submit.type = 'submit';
+	draft.maxLength = ${CHOICE_LIMITS.comment};
+	draft.placeholder = 'Was soll sich ändern?';
+	draft.setAttribute('aria-label', 'Änderung');
+	draft.required = true;
+	row.append(pick, change);
+	fields.append(submit, cancel);
+	form.append(draft, fields);
+	bar.append(row, form);
+	function update(option) {
+		if (active !== option) {
+			composing = false;
+			draft.value = '';
+		}
+		active = option;
+		bar.hidden = !option;
+		if (!option) return;
+		var pill = pillParts(option.tab);
+		var name = pill.badge || option.label;
+		pick.textContent = name + ' wählen';
+		change.textContent = name + ' mit Änderung';
+		submit.textContent = name + ' mit Änderung wählen';
+		row.hidden = composing;
+		form.hidden = !composing;
+		pick.disabled = change.disabled = cancel.disabled = draft.disabled = sending;
+		submit.disabled = sending || !draft.value.trim();
+	}
+	pick.addEventListener('click', function () { if (active) choose(active); });
+	change.addEventListener('click', function () {
+		composing = true;
+		update(active);
+		draft.focus();
+	});
+	cancel.addEventListener('click', function () {
+		composing = false;
+		update(active);
+		change.focus();
+	});
+	draft.addEventListener('input', function () { update(active); });
+	form.addEventListener('submit', function (event) {
+		event.preventDefault();
+		if (active && draft.value.trim()) choose(active, draft.value.trim());
+	});
+	return { node: bar, update: update };
+}
+
 function check() {
 	if (expired || Date.now() < expiresAt) return;
 	expired = true;

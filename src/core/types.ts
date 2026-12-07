@@ -58,8 +58,8 @@ export type QuestionEvent =
 	| { type: 'delivered'; seq: number; error?: string }
 	| { type: 'choice'; id: string; user: User; index: number; at: number };
 
-export type ChoiceBinding = { options: { index: number; label: string; tab: string }[]; once: boolean; expiresAt?: number; closed?: boolean };
-export type StoredChoice = { key: string; view: string; ref: string; id: string; index: number; user: User; at: number };
+export type ChoiceBinding = { options: { index: number; label: string; tab: string }[]; once: boolean; expiresAt?: number; closed?: boolean; desk?: true };
+export type StoredChoice = { key: string; view: string; ref: string; id: string; index: number; user: User; at: number; desk?: true; comment?: string };
 
 export type Handled =
 	| { kind: 'ignored' }
