@@ -673,7 +673,12 @@ function chosenOption() {
 }
 function bottom() {
 	var option = chosenOption();
-	if (actions) actions.update(binding && binding.desk ? option : null);
+	var deskOption = binding && binding.desk ? option : null;
+	if (deskOption && !actions) {
+		actions = deskActions();
+		view.append(actions.node);
+	}
+	if (actions) actions.update(deskOption);
 	if (!option || binding.desk) {
 		invoke(main, 'hide');
 		return;
@@ -1152,8 +1157,7 @@ function draw(answer) {
 	var stage = element('div');
 	stage.id = 'stage';
 	stage.append(strip);
-	actions = deskActions();
-	parts.push(stage, hint, actions.node);
+	parts.push(stage, hint);
 	say(binding ? (binding.closed ? labels.closed : '') : selection >= 0 && annotated ? '' : labels.viewHint);
 	view.replaceChildren.apply(view, parts);
 	if (answer.context) {

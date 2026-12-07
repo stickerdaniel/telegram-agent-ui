@@ -95,23 +95,6 @@ for (const engine of [chromium, webkit])
 			return { page: tab, requests };
 		}
 
-		test('the open tab is filled and the blue badge stays on the recommended tab', async () => {
-			const { page: view } = await open(stacked([120, 120, 120]), { device: 'phone', query: [['r', 'A'], ['c', 'C']] });
-			const tabs = view.getByRole('tablist').getByRole('tab');
-			const state = () => tabs.evaluateAll((buttons) => buttons.map((button) => ({
-				fill: getComputedStyle(button).backgroundColor,
-				badge: getComputedStyle(button.querySelector('b')!).backgroundColor,
-			})));
-			const transparent = 'rgba(0, 0, 0, 0)';
-			const initial = await state();
-			expect(initial.map(({ fill }) => fill === transparent)).toEqual([true, true, false]);
-			expect(initial[0]?.badge).toBe('rgb(25, 118, 201)');
-			expect(initial[1]?.badge).toBe(initial[2]?.badge);
-			await tabs.nth(1).tap();
-			expect((await state()).map(({ fill }) => fill === transparent)).toEqual([true, false, true]);
-			expect((await state()).map(({ badge }) => badge)).toEqual(initial.map(({ badge }) => badge));
-		});
-
 		const frameSelector = (index: number) => `#panels > section:nth-child(${index + 1}) iframe`;
 		const position = (tab: Page) => tab.locator('#panels').evaluate((strip: HTMLElement) => Math.round(strip.scrollLeft / strip.clientWidth));
 		async function preview(tab: Page, index?: number): Promise<Frame> {
@@ -787,7 +770,7 @@ for (const engine of [chromium, webkit])
 
 		const titled = (): Tab[] => ['A: Kompakt', 'B: Weit', 'C'].map((label) => ({ label, content: page(`<h1>${label}</h1>`) }));
 
-		test('only the recommendation is filled as viewing and answering use separate marks', async () => {
+		test('the open tab is filled, the recommended badge is blue and the choice stays checked', async () => {
 			const tabs = ['A: Cards', 'B: Banner', 'C: Links'].map((label) => ({ label, content: page('<h1>Mock</h1>') }));
 			const { page: tab } = await open(tabs, { device: 'phone', question: 'Which mock?', query: [['r', 'A'], ['c', 'B']] });
 			const states = () => tab.getByRole('tab').evaluateAll((buttons) => buttons.map((button) => {
@@ -796,22 +779,23 @@ for (const engine of [chromium, webkit])
 				return {
 					text: button.textContent,
 					fill: paint.backgroundColor !== 'rgba(0, 0, 0, 0)',
-					outline: paint.borderTopColor !== 'rgba(0, 0, 0, 0)',
+					border: parseFloat(paint.borderTopWidth) > 0,
+					blue: getComputedStyle(button.querySelector('b')!).backgroundColor === 'rgb(25, 118, 201)',
 					check: check.borderLeftStyle === 'solid' && parseFloat(check.borderLeftWidth) > 0,
 				};
 			}));
 			await selected(tab, 'B Banner');
 			expect(await states()).toEqual([
-				{ text: 'A Cards', fill: true, outline: false, check: false },
-				{ text: 'B Banner', fill: false, outline: true, check: true },
-				{ text: 'C Links', fill: false, outline: false, check: false },
+				{ text: 'A Cards', fill: false, border: false, blue: true, check: false },
+				{ text: 'B Banner', fill: true, border: false, blue: false, check: true },
+				{ text: 'C Links', fill: false, border: false, blue: false, check: false },
 			]);
 			await tab.getByRole('tab', { name: 'C Links' }).click();
 			await selected(tab, 'C Links');
 			expect(await states()).toEqual([
-				{ text: 'A Cards', fill: true, outline: false, check: false },
-				{ text: 'B Banner', fill: false, outline: false, check: true },
-				{ text: 'C Links', fill: false, outline: true, check: false },
+				{ text: 'A Cards', fill: false, border: false, blue: true, check: false },
+				{ text: 'B Banner', fill: false, border: false, blue: false, check: true },
+				{ text: 'C Links', fill: true, border: false, blue: false, check: false },
 			]);
 		});
 
