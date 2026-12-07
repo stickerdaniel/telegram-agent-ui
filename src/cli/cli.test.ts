@@ -735,7 +735,7 @@ const DIE = join(import.meta.dir, 'die-at.ts');
 for (const point of ['record', 'cursor'] as const) {
 	test(`a listener killed before its ${point === 'record' ? 'receipt' : 'cursor'} write hands the update to --on-update once in effect after its restart`, async () => {
 		const at = await machine();
-		const doomed = spawn(at, ['listen', '--on-update', 'cat >> updates.jsonl'], { preload: DIE, env: { TAU_DIE_AT: point } });
+		const doomed = spawn(at, ['listen', '--on-update', 'exit 1'], { preload: DIE, env: { TAU_DIE_AT: point } });
 		await until(() => at.server.calls('getUpdates').length > 0, `the first poll; stderr: ${doomed.err()}`);
 		at.server.push({ message: { message_id: 600, from: DANA, chat: PRIVATE, date: 1, text: 'deploy notes' } });
 		await doomed.child.exited;
