@@ -44,7 +44,7 @@ const declarations = (scheme: 'light' | 'dark') =>
 
 const STYLE = `
 :root { ${declarations('light')} color-scheme: light;
-	--choice-primary: light-dark(#1b85cd, #3b6ec1);
+	--choice-primary: light-dark(#1b8fcd, #3b6ec1);
 	--choice-success: light-dark(#32983d, #319e31);
 	--choice-neutral: light-dark(var(--tg-theme-secondary-bg-color, #f1f1f6), #362e39);
 	--choice-on-primary: light-dark(#111, #fff);

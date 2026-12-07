@@ -794,7 +794,7 @@ for (const engine of [chromium, webkit])
 		});
 
 		test.each([
-			['light', 'rgb(27, 133, 205)', 'rgb(50, 152, 61)', 'rgb(241, 241, 246)'],
+			['light', 'rgb(27, 143, 205)', 'rgb(50, 152, 61)', 'rgb(241, 241, 246)'],
 			['dark', 'rgb(59, 110, 193)', 'rgb(49, 158, 49)', 'rgb(54, 46, 57)'],
 		] as const)('Desk controls match Telegram button colors in %s', async (colorScheme, primary, success, neutral) => {
 			const { page: view } = await open(stacked([120, 120]), {
@@ -836,7 +836,7 @@ for (const engine of [chromium, webkit])
 					text: button.textContent,
 					fill: paint.backgroundColor !== 'rgba(0, 0, 0, 0)',
 					border: parseFloat(paint.borderTopWidth) > 0,
-					blue: getComputedStyle(button.querySelector('b')!).backgroundColor === 'rgb(27, 133, 205)',
+					blue: getComputedStyle(button.querySelector('b')!).backgroundColor === 'rgb(27, 143, 205)',
 					check: check.borderLeftStyle === 'solid' && parseFloat(check.borderLeftWidth) > 0,
 				};
 			}));
