@@ -607,7 +607,8 @@ var ref = query.get('q');
 var wanted = query.get('t');
 // An old desk button carries the question text in q, its links in l and the chosen tab in c. Its
 // question shows from the URL, and the host is asked for none.
-var legacy = query.has('l') || (query.has('c') && !query.has('r')) || (ref !== null && !/^[A-Za-z0-9_-]{1,32}$/.test(ref));
+var annotated = query.has('r');
+var legacy = query.has('l') || (query.has('c') && !annotated) || (ref !== null && !/^[A-Za-z0-9_-]{1,32}$/.test(ref));
 var legacyText = legacy ? ref || '' : '';
 var recommended = query.get('r');
 var chosen = query.get('c');
@@ -1005,7 +1006,7 @@ function draw(answer) {
 	var named = tabs.findIndex(function (tab) { return tab.label === wanted; });
 	var recommendation = legacyTab(tabs, recommended);
 	var selection = legacyTab(tabs, chosen);
-	var matched = legacy ? [named, selection] : [selection, named, recommendation];
+	var matched = annotated ? [selection, named, recommendation] : [named, selection];
 	var initial = matched.find(function (index) { return index >= 0; });
 	current = initial === undefined ? 0 : initial;
 	var strip = element('div');
@@ -1044,7 +1045,7 @@ function draw(answer) {
 			var title = pill.title === undefined ? null : element('span', '', pill.title);
 			var status = [];
 			if (index === recommendation) status.push(labels.viewRecommended);
-			if (index === selection && !legacy) status.push(labels.viewSelected);
+			if (index === selection && annotated) status.push(labels.viewSelected);
 			if (status.length) {
 				var caption = element('span', 'tab-caption');
 				if (title) caption.append(title, ' ');
@@ -1077,7 +1078,7 @@ function draw(answer) {
 	stage.id = 'stage';
 	stage.append(strip);
 	parts.push(stage, hint);
-	say(binding ? (binding.closed ? labels.closed : '') : selection >= 0 && !legacy ? '' : labels.viewHint);
+	say(binding ? (binding.closed ? labels.closed : '') : selection >= 0 && annotated ? '' : labels.viewHint);
 	view.replaceChildren.apply(view, parts);
 	if (answer.context) {
 		unfold(row, stage, contextNodes(answer.context, htmlText));
