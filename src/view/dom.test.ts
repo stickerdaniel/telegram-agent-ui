@@ -138,15 +138,16 @@ test('the recommendation opens first and a chat answer stays marked when the vie
 	const open = (path: string) => openShell(path, () => false, { published: { media: [], tabs } });
 	const current = (document: Window['document']) => until(() => document.querySelector('#tabs [aria-selected="true"]'));
 	const first = await open(`/?v=${ID}&q=ask1&r=B%3A%20Banner`);
-	expect((await current(first.document)).textContent).toBe('B Banner Recommended');
+	expect((await current(first.document)).textContent).toBe('B Banner');
+	expect((await current(first.document)).getAttribute('aria-description')).toBe('Recommended');
 	expect((await until(() => first.document.querySelector('#question'))).textContent).toContain('Ship it?');
 
 	const after = await open(`/?v=${ID}&q=ask1&r=B%3A%20Banner&c=A`);
-	expect((await current(after.document)).textContent).toBe('A Cards Chosen');
+	expect((await current(after.document)).textContent).toBe('A Cards');
 	const reloaded = await open(after.window.location.pathname + after.window.location.search);
-	expect((await current(reloaded.document)).textContent).toBe('A Cards Chosen');
-	expect([...reloaded.document.querySelectorAll('#tabs [role="tab"]')].map((tab) => tab.textContent)).toEqual([
-		'A Cards Chosen', 'B Banner Recommended', 'C Links',
+	expect((await current(reloaded.document)).textContent).toBe('A Cards');
+	expect([...reloaded.document.querySelectorAll('#tabs [role="tab"]')].map((tab) => [tab.textContent, tab.getAttribute('aria-description')])).toEqual([
+		['A Cards', 'Chosen'], ['B Banner', 'Recommended'], ['C Links', null],
 	]);
 	expect((await until(() => reloaded.document.querySelector('#question'))).textContent).toContain('Ship it?');
 });
