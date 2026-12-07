@@ -15,7 +15,7 @@ const DEVICES = {
 } satisfies Record<string, BrowserContextOptions>;
 type Device = keyof typeof DEVICES;
 type Tab = { label: string; content: StoredContent };
-type Options = { device?: Device; reducedMotion?: 'reduce'; wanted?: string; answer?: unknown; delayMedia?: number; media?: { type: string; bytes: Uint8Array<ArrayBuffer> }[]; question?: string; choice?: ChoiceBinding; late?: boolean; query?: [string, string][] };
+type Options = { device?: Device; colorScheme?: 'light' | 'dark'; reducedMotion?: 'reduce'; wanted?: string; answer?: unknown; delayMedia?: number; media?: { type: string; bytes: Uint8Array<ArrayBuffer> }[]; question?: string; choice?: ChoiceBinding; late?: boolean; query?: [string, string][] };
 
 const page = (html: string): StoredContent => ({ page: html });
 const STYLE = '<style>html, body { margin: 0; } p, a, button, div { display: block; width: 100%; height: 40px; margin: 0; padding: 0; border: 0; }</style>';
@@ -29,12 +29,12 @@ const stacked = (heights: number[]): Tab[] =>
 const contained = (html: (inner: string) => string): Tab[] => [3000, 1500].map((height, i) => ({ label: 'AB'[i] ?? '', content: page(html(`<h1 style="margin: 0">${'AB'[i]}</h1><div style="height: ${height}px"></div>`)) }));
 const FULL_HEIGHT = (inner: string) => `<style>html, body { margin: 0; height: 100%; overflow: hidden; }</style><main id="main" style="height: 100%; overflow: auto">${inner}</main>`;
 
-const telegramStub = (initData: string) => `
+const telegramStub = (initData: string, colorScheme: 'light' | 'dark' = 'light') => `
 window.opened = [];
 window.tgHandlers = {};
 sessionStorage.setItem('__telegram__initParams', JSON.stringify({ tgWebAppData: ${JSON.stringify(initData)} }));
 window.Telegram = { WebApp: {
-	initData: ${JSON.stringify(initData)}, colorScheme: 'light',
+	initData: ${JSON.stringify(initData)}, colorScheme: ${JSON.stringify(colorScheme)},
 	ready() {}, expand() {}, disableVerticalSwipes() {}, close() {},
 	openLink(url) { opened.push(url); }, openTelegramLink(url) { opened.push(url); },
 	onEvent(name, handler) { tgHandlers[name] = handler; },
@@ -79,7 +79,7 @@ for (const engine of [chromium, webkit])
 				const request = route.request();
 				const url = new URL(request.url());
 				requests.push(url.href);
-				if (url.href === 'https://telegram.org/js/telegram-web-app.js') return route.fulfill({ contentType: 'text/javascript', body: telegramStub(initData) });
+				if (url.href === 'https://telegram.org/js/telegram-web-app.js') return route.fulfill({ contentType: 'text/javascript', body: telegramStub(initData, opts.colorScheme) });
 				if (url.href === 'https://telegram.org/probe.js') return route.fulfill({ contentType: 'text/javascript', body: "document.documentElement.dataset.probe = 'ran';" });
 				if (url.origin !== ORIGIN) return route.abort();
 				if (opts.answer !== undefined && url.pathname === '/api/view') return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(opts.answer) });
@@ -793,6 +793,39 @@ for (const engine of [chromium, webkit])
 			expect(await view.locator('footer').evaluate((bar) => getComputedStyle(bar).borderTopWidth)).toBe('0px');
 		});
 
+		test.each([
+			['light', 'rgb(27, 143, 205)', 'rgb(50, 152, 61)', 'rgb(241, 241, 246)'],
+			['dark', 'rgb(59, 110, 193)', 'rgb(49, 158, 49)', 'rgb(54, 46, 57)'],
+		] as const)('Desk controls match Telegram button colors in %s', async (colorScheme, primary, success, neutral) => {
+			const { page: view } = await open(stacked([120, 120]), {
+				device: 'phone', colorScheme, question: 'Welche Variante?', query: [['r', 'A'], ['c', 'B']],
+				choice: { desk: true, once: false, options: [{ index: 0, label: 'A', tab: 'A' }, { index: 1, label: 'B', tab: 'B' }] },
+			});
+			const fill = (control: ReturnType<Page['getByRole']>) => control.evaluate((node) => getComputedStyle(node).backgroundColor);
+			expect(await fill(view.getByRole('tab', { name: 'A' }).locator('b'))).toBe(primary);
+			expect(await fill(view.getByRole('tab', { name: 'B' }))).toBe(success);
+			expect(await fill(view.getByRole('button', { name: 'B wählen', exact: true }))).toBe(success);
+			expect(await fill(view.getByRole('button', { name: 'B mit Änderung', exact: true }))).toBe(neutral);
+		});
+
+		test('wrapping from the last tab restores the first tab’s launch inset', async () => {
+			const labels = ['A: Eine Zeile', 'B: Zwei Zeilen', 'C: PNG-Knopf', 'Heute: Umschalter oben'];
+			const { page: tab } = await open(labels.map((label) => ({ label, content: page('<h1>Mock</h1>') })), { device: 'phone' });
+			const row = tab.locator('#tabs');
+			const firstInset = () => row.evaluate((nav) => nav.querySelector('[role=tab]')!.getBoundingClientRect().left - nav.getBoundingClientRect().left);
+			await selected(tab, 'A Eine Zeile');
+			const launchInset = await firstInset();
+			expect(launchInset).toBeGreaterThan(0);
+			for (const label of ['B Zwei Zeilen', 'C PNG-Knopf', 'Heute: Umschalter oben']) {
+				await tab.keyboard.press('ArrowRight');
+				await selected(tab, label);
+			}
+			expect(await row.evaluate((nav) => nav.scrollLeft)).toBeGreaterThan(0);
+			await tab.keyboard.press('ArrowRight');
+			await selected(tab, 'A Eine Zeile');
+			expect(await firstInset()).toBeCloseTo(launchInset, 1);
+		});
+
 		test('the open tab is filled, the recommended badge is blue and the choice stays checked', async () => {
 			const tabs = ['A: Cards', 'B: Banner', 'C: Links'].map((label) => ({ label, content: page('<h1>Mock</h1>') }));
 			const { page: tab } = await open(tabs, { device: 'phone', question: 'Which mock?', query: [['r', 'A'], ['c', 'B']] });
@@ -803,7 +836,7 @@ for (const engine of [chromium, webkit])
 					text: button.textContent,
 					fill: paint.backgroundColor !== 'rgba(0, 0, 0, 0)',
 					border: parseFloat(paint.borderTopWidth) > 0,
-					blue: getComputedStyle(button.querySelector('b')!).backgroundColor === 'rgb(25, 118, 201)',
+					blue: getComputedStyle(button.querySelector('b')!).backgroundColor === 'rgb(27, 143, 205)',
 					check: check.borderLeftStyle === 'solid' && parseFloat(check.borderLeftWidth) > 0,
 				};
 			}));
