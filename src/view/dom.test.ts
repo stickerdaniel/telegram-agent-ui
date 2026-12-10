@@ -359,7 +359,7 @@ test('on a bound tab the main button alone chooses its option; an unbound tab an
 	const plain = await openShell(`/?v=${ID}&t=Mock`, () => false, { binding: BINDING });
 	await until(() => plain.document.querySelector('iframe'));
 	expect(plain.app.main.shown).toBe(false);
-	expect(hintOf(plain.document)).toBe(labels.viewHint);
+	expect(hintOf(plain.document)).toBeNull();
 });
 
 test('a tap on the main button posts the choice with the launch data, shows labels.chosen and closes', async () => {
