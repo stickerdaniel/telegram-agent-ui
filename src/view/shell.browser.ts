@@ -15,7 +15,7 @@ const DEVICES = {
 } satisfies Record<string, BrowserContextOptions>;
 type Device = keyof typeof DEVICES;
 type Tab = { label: string; content: StoredContent };
-type Options = { device?: Device; colorScheme?: 'light' | 'dark'; reducedMotion?: 'reduce'; wanted?: string; answer?: unknown; delayMedia?: number; media?: { type: string; bytes: Uint8Array<ArrayBuffer> }[]; question?: string; choice?: ChoiceBinding; late?: boolean; query?: [string, string][] };
+type Options = { device?: Device; colorScheme?: 'light' | 'dark'; reducedMotion?: 'reduce'; wanted?: string; answer?: unknown; delayMedia?: number; holdImages?: Promise<void>; media?: { type: string; bytes: Uint8Array<ArrayBuffer> }[]; question?: string; choice?: ChoiceBinding; late?: boolean; query?: [string, string][] };
 
 const page = (html: string): StoredContent => ({ page: html });
 const STYLE = '<style>html, body { margin: 0; } p, a, button, div { display: block; width: 100%; height: 40px; margin: 0; padding: 0; border: 0; }</style>';
@@ -84,6 +84,7 @@ for (const engine of [chromium, webkit])
 				if (url.origin !== ORIGIN) return route.abort();
 				if (opts.answer !== undefined && url.pathname === '/api/view') return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(opts.answer) });
 				if (opts.delayMedia && url.pathname.startsWith('/m/')) await new Promise((resolve) => setTimeout(resolve, opts.delayMedia));
+				if (opts.holdImages && url.pathname.startsWith('/m/') && !(await request.headerValue('range'))) await opts.holdImages;
 				const sent = request.method() === 'GET' || request.method() === 'HEAD' ? null : request.postDataBuffer();
 				const body = sent ? new Uint8Array(sent) : undefined;
 				const response = await handle(new Request(url, { method: request.method(), headers: await request.allHeaders(), ...(body ? { body } : {}) }));
@@ -931,6 +932,24 @@ for (const engine of [chromium, webkit])
 			await drain(tab);
 			await new Promise((resolve) => setTimeout(resolve, 200));
 			expect(await share(tab, 1)).toBe(40);
+		});
+
+		test('a scroll of the shown page while its images still load leads the others and stays when the page loads', async () => {
+			const tabs: Tab[] = [
+				{ label: 'A', content: page('<h1>A</h1><img src="media:0" width="1" height="1"><div style="height: 3000px"></div>') },
+				{ label: 'B', content: page('<h1>B</h1><div style="height: 1500px"></div>') },
+			];
+			const images = Promise.withResolvers<void>();
+			const { page: tab } = await open(tabs, { device: 'phone', holdImages: images.promise, media: [{ type: 'image/png', bytes: MEDIA.png }] });
+			const shown = await preview(tab, 0);
+			await scrollToShare(tab, 0, 0.4);
+			expect(await share(tab, 1)).toBe(40);
+			expect(await shown.evaluate(() => document.readyState)).not.toBe('complete');
+			images.resolve();
+			await shown.waitForFunction(() => document.readyState === 'complete', undefined, { polling: 100, timeout: 10_000 });
+			await drain(tab);
+			await new Promise((resolve) => setTimeout(resolve, 200));
+			expect(await share(tab, 0)).toBe(40);
 		});
 
 		test('pages that reload on a theme change take the share again', async () => {
