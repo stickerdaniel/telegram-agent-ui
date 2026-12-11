@@ -174,7 +174,7 @@ for (const engine of [chromium, webkit])
 				frame.evaluate((id) => {
 					const scroller = id ? document.getElementById(id) : document.scrollingElement;
 					if (!scroller) throw new Error('scroller missing');
-					return Math.round((scroller.scrollTop / (scroller.scrollHeight - scroller.clientHeight)) * 100) / 100;
+					return Math.round((scroller.scrollTop / (scroller.scrollHeight - scroller.clientHeight)) * 100);
 				}, id),
 			);
 		async function scrollIn(tab: Page, index: number, top: number, id?: string) {
@@ -270,13 +270,13 @@ for (const engine of [chromium, webkit])
 			const { page: tab } = await open(stacked([3000, 1500, 6000]), { device: 'phone' });
 			await preview(tab, 0);
 			await scrollToShare(tab, 0, 0.4);
-			expect([await share(tab, 1), await share(tab, 2)]).toEqual([0.4, 0.4]);
+			expect([await share(tab, 1), await share(tab, 2)]).toEqual([40, 40]);
 			await tab.getByRole('tab', { name: 'B', exact: true }).click();
 			await settled(tab, 'B');
-			expect(await share(tab, 1)).toBe(0.4);
+			expect(await share(tab, 1)).toBe(40);
 			await tab.getByRole('tab', { name: 'C', exact: true }).click();
 			await settled(tab, 'C');
-			expect(await share(tab, 2)).toBe(0.4);
+			expect(await share(tab, 2)).toBe(40);
 			await scrollIn(tab, 2, 0);
 			await scrollIn(tab, 0, 500);
 			expect(await share(tab, 0)).toBeGreaterThan(0);
@@ -292,10 +292,10 @@ for (const engine of [chromium, webkit])
 			await new Promise((resolve) => setTimeout(resolve, 300));
 			await drain(tab);
 			const after = await share(tab, 0);
-			expect(Math.abs(after - before)).toBeGreaterThan(0.05);
+			expect(Math.abs(after - before)).toBeGreaterThan(5);
 			await tab.getByRole('tab', { name: 'B', exact: true }).click();
 			await settled(tab, 'B');
-			expect(Math.abs((await share(tab, 1)) - after)).toBeLessThanOrEqual(0.01);
+			expect(Math.abs((await share(tab, 1)) - after)).toBeLessThanOrEqual(1);
 		});
 
 		test('a page whose main scroll area is a full-height container keeps its share across tabs', async () => {
@@ -303,10 +303,10 @@ for (const engine of [chromium, webkit])
 			await preview(tab, 0);
 			await scrollIn(tab, 0, 740, 'main');
 			const first = await share(tab, 0, 'main');
-			expect(first).toBeGreaterThan(0.2);
+			expect(first).toBeGreaterThan(20);
 			await tab.getByRole('tab', { name: 'B', exact: true }).click();
 			await settled(tab, 'B');
-			expect(Math.abs((await share(tab, 1, 'main')) - first)).toBeLessThanOrEqual(0.01);
+			expect(Math.abs((await share(tab, 1, 'main')) - first)).toBeLessThanOrEqual(1);
 		});
 
 		test.each([
@@ -319,10 +319,10 @@ for (const engine of [chromium, webkit])
 			await preview(tab, 0);
 			await scrollIn(tab, 0, 740, 'main');
 			const first = await share(tab, 0, 'main');
-			expect(first).toBeGreaterThan(0.2);
+			expect(first).toBeGreaterThan(20);
 			await tab.getByRole('tab', { name: 'B', exact: true }).click();
 			await settled(tab, 'B');
-			expect(Math.abs((await share(tab, 1, 'main')) - first)).toBeLessThanOrEqual(0.01);
+			expect(Math.abs((await share(tab, 1, 'main')) - first)).toBeLessThanOrEqual(1);
 		});
 
 		test('opening a details element in a full-height container moves the others to its new share', async () => {
@@ -335,10 +335,10 @@ for (const engine of [chromium, webkit])
 			await new Promise((resolve) => setTimeout(resolve, 100));
 			await drain(tab);
 			const after = await share(tab, 0, 'main');
-			expect(before - after).toBeGreaterThan(0.05);
+			expect(before - after).toBeGreaterThan(5);
 			await tab.getByRole('tab', { name: 'B', exact: true }).click();
 			await settled(tab, 'B');
-			expect(Math.abs((await share(tab, 1, 'main')) - after)).toBeLessThanOrEqual(0.01);
+			expect(Math.abs((await share(tab, 1, 'main')) - after)).toBeLessThanOrEqual(1);
 		});
 
 		test('left and right move from the shell and from a page, wrapping, and stay in a text field', async () => {
@@ -698,7 +698,7 @@ for (const engine of [chromium, webkit])
 				const root = document.documentElement.style;
 				[['safe-area-inset-top', 59], ['content-safe-area-inset-top', 46], ['safe-area-inset-bottom', 34]].forEach(([name, px]) => root.setProperty(`--tg-${name}`, `${px}px`));
 				const top = (document.getElementById('question') as HTMLElement).getBoundingClientRect().top;
-				const bottom = (document.querySelector('.hint') as HTMLElement).getBoundingClientRect().bottom;
+				const bottom = (document.getElementById('stage') as HTMLElement).getBoundingClientRect().bottom;
 				return { top: Math.round(top), gap: Math.round(innerHeight - bottom) };
 			});
 			expect(edges).toEqual({ top: 59 + 46 + 12, gap: 34 });
@@ -765,10 +765,10 @@ for (const engine of [chromium, webkit])
 			await preview(tab, 0);
 			await scrollIn(tab, 0, 740, 'main');
 			const first = await share(tab, 0, 'main');
-			expect(first).toBeGreaterThan(0.2);
+			expect(first).toBeGreaterThan(20);
 			await tab.getByRole('tab', { name: 'B', exact: true }).click();
 			await settled(tab, 'B');
-			expect(Math.abs((await share(tab, 1, 'main')) - first)).toBeLessThanOrEqual(0.01);
+			expect(Math.abs((await share(tab, 1, 'main')) - first)).toBeLessThanOrEqual(1);
 		});
 
 		const titled = (): Tab[] => ['A: Kompakt', 'B: Weit', 'C'].map((label) => ({ label, content: page(`<h1>${label}</h1>`) }));
@@ -914,7 +914,7 @@ for (const engine of [chromium, webkit])
 			expect(await tab.locator('#panels > section:nth-child(2)').evaluate((panel) => panel.scrollTop)).toBe(0);
 			await tab.keyboard.press('ArrowRight');
 			await settled(tab, 'B');
-			expect(await share(tab, 2)).toBe(0.4);
+			expect(await share(tab, 2)).toBe(40);
 		});
 
 		test('a page frame that loads late takes the share on its load, before it is shown', async () => {
@@ -930,7 +930,7 @@ for (const engine of [chromium, webkit])
 			await (await preview(tab, 1)).waitForFunction(() => document.readyState === 'complete', undefined, { polling: 100, timeout: 10_000 });
 			await drain(tab);
 			await new Promise((resolve) => setTimeout(resolve, 200));
-			expect(await share(tab, 1)).toBe(0.4);
+			expect(await share(tab, 1)).toBe(40);
 		});
 
 		test('pages that reload on a theme change take the share again', async () => {
@@ -951,7 +951,7 @@ for (const engine of [chromium, webkit])
 			}
 			await drain(tab);
 			await new Promise((resolve) => setTimeout(resolve, 200));
-			expect([await share(tab, 0), await share(tab, 1)]).toEqual([0.4, 0.4]);
+			expect([await share(tab, 0), await share(tab, 1)]).toEqual([40, 40]);
 		});
 
 		test('a page plays a data: video, and loads no media from another host', async () => {

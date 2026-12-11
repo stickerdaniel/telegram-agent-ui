@@ -1160,14 +1160,12 @@ function draw(answer) {
 		strip.append(panel);
 		fill(panel, tab.content, answer.media, index);
 	});
-	// A question answered in the view needs no hint: its bottom button names the pick, and a
-	// closed one says that it is closed.
 	hint = element('p', 'hint');
 	var stage = element('div');
 	stage.id = 'stage';
 	stage.append(strip);
 	parts.push(stage, hint);
-	say(binding ? (binding.closed ? labels.closed : '') : selection >= 0 && annotated ? '' : labels.viewHint);
+	say(binding && binding.closed ? labels.closed : '');
 	view.replaceChildren.apply(view, parts);
 	if (answer.context) {
 		unfold(row, stage, contextNodes(answer.context, htmlText));
@@ -1281,7 +1279,6 @@ const dataBlock = (value: unknown) => JSON.stringify(value).replaceAll('<', '\\u
 export function shellPage(options: { labels: Labels; theme?: CssVars | undefined }): string {
 	const { labels } = options;
 	const shown = {
-		viewHint: labels.viewHint,
 		viewRecommended: labels.viewRecommended,
 		viewSelected: labels.viewSelected,
 		viewGone: labels.viewGone,
