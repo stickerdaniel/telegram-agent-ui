@@ -112,6 +112,7 @@ document.addEventListener('scroll', function (event) {
 	var y = Math.min(Math.max(scroller.scrollTop, 0), max);
 	if (y === last.get(scroller)) return;
 	last.set(scroller, y);
+	placed = true;
 	report();
 }, options);
 addEventListener('resize', report);
@@ -119,4 +120,4 @@ document.addEventListener('toggle', report, true);
 new ResizeObserver(report).observe(document.documentElement);
 })();`;
 
-export const PAGE_BRIDGE_HASH = 'sha256-7oem/eTDd7ml89ffEYaaUNTgPFnDlphNFh/0uO4YF+A=';
+export const PAGE_BRIDGE_HASH = 'sha256-62YhffcvkfiEOkQ6fNnkw0VONR189GEtV3rgujGA2JQ=';

@@ -933,6 +933,22 @@ for (const engine of [chromium, webkit])
 			expect(await share(tab, 1)).toBe(40);
 		});
 
+		test('a scroll of the shown page while its images still load leads the others and stays when the page loads', async () => {
+			const tabs: Tab[] = [
+				{ label: 'A', content: page('<h1>A</h1><img src="media:0" width="1" height="1"><div style="height: 3000px"></div>') },
+				{ label: 'B', content: page('<h1>B</h1><div style="height: 1500px"></div>') },
+			];
+			const { page: tab } = await open(tabs, { device: 'phone', delayMedia: 1500, media: [{ type: 'image/png', bytes: MEDIA.png }] });
+			const shown = await preview(tab, 0);
+			expect(await shown.evaluate(() => document.readyState)).not.toBe('complete');
+			await scrollToShare(tab, 0, 0.4);
+			expect(await share(tab, 1)).toBe(40);
+			await shown.waitForFunction(() => document.readyState === 'complete', undefined, { polling: 100, timeout: 10_000 });
+			await drain(tab);
+			await new Promise((resolve) => setTimeout(resolve, 200));
+			expect(await share(tab, 0)).toBe(40);
+		});
+
 		test('pages that reload on a theme change take the share again', async () => {
 			const { page: tab } = await open(stacked([3000, 1500]), { device: 'phone' });
 			await preview(tab, 0);
