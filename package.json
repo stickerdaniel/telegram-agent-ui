@@ -1,8 +1,27 @@
 {
 	"name": "telegram-agent-ui",
 	"license": "Apache-2.0",
-	"version": "0.0.0",
-	"private": true,
+	"version": "0.1.0",
+	"description": "Ask your human on Telegram from a coding agent: buttons, replies, views and permission prompts for Claude Code, Codex and any MCP client.",
+	"keywords": [
+		"telegram",
+		"telegram-bot",
+		"mcp",
+		"mcp-server",
+		"claude-code",
+		"codex",
+		"coding-agent",
+		"human-in-the-loop",
+		"approval",
+		"mini-app"
+	],
+	"homepage": "https://github.com/stickerdaniel/telegram-agent-ui#readme",
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/stickerdaniel/telegram-agent-ui.git"
+	},
+	"bugs": "https://github.com/stickerdaniel/telegram-agent-ui/issues",
+	"mcpName": "io.github.stickerdaniel/telegram-agent-ui",
 	"type": "module",
 	"exports": {
 		".": {
@@ -69,7 +88,30 @@
 	"bin": {
 		"telegram-agent-ui": "./dist/cli/bin.js"
 	},
-	"files": ["dist", "src"],
+	"files": [
+		"dist",
+		"src",
+		"!src/**/*.test.ts",
+		"!src/**/*.browser.ts",
+		"!src/**/testdata",
+		"!src/fixtures.ts",
+		"!src/desk-adapter.ts",
+		"!src/desk-ledger.json",
+		"!src/chat/harness.ts",
+		"!src/chat/race-child.ts",
+		"!src/cli/die-at.ts",
+		"!src/cli/fast-clock.ts",
+		"!src/cli/roots-race.ts",
+		"!src/commands/wrangler-standin.ts",
+		"!src/store/lock-child.ts",
+		"!src/telegram/fake-server.ts",
+		"!src/telegram/fetch-child.ts",
+		"!src/view/fixtures.ts"
+	],
+	"publishConfig": {
+		"access": "public",
+		"provenance": true
+	},
 	"scripts": {
 		"build": "tsc -p tsconfig.build.json",
 		"test": "bun test",

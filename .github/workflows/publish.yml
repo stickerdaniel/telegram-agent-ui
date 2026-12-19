@@ -1,0 +1,249 @@
+name: Publish
+
+# A merge to main that sets a stable version npm does not have publishes it,
+# lists it in the MCP Registry and creates its GitHub release. A version that
+# is already on npm without a tag gets only the release. When only the release
+# or the listing fails, rerun the failed jobs of the original run.
+on:
+  push:
+    branches: [main]
+    paths: [package.json]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: npm-publish
+  cancel-in-progress: false
+
+jobs:
+  pack:
+    name: Pack
+    if: github.repository == 'stickerdaniel/telegram-agent-ui' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      publish: ${{ steps.version.outputs.publish }}
+      release: ${{ steps.version.outputs.release }}
+      sha256: ${{ steps.pack.outputs.sha256 }}
+      notes-artifact-id: ${{ steps.notes.outputs.notes-artifact-id }}
+      notes-sha256: ${{ steps.notes.outputs.notes-sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 24.x
+          package-manager-cache: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.4.3
+      # npm view exits non-zero for a missing version; only E404 means
+      # unpublished, anything else (network, auth, registry) fails the job.
+      - name: Find the version to publish
+        id: version
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$1"; exit 1; }
+          version="$(jq -r .version package.json)"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "$version is not a stable version, and telegram-agent-ui publishes stable versions only."
+          [ "$(jq -r .version server.json)" = "$version" ] && [ "$(jq -r '.packages[0].version' server.json)" = "$version" ] || fail "server.json does not carry version $version."
+          status=0
+          view="$(npm view "telegram-agent-ui@$version" version --json 2>/dev/null)" || status=$?
+          if [ "$status" -eq 0 ]; then
+            [ "$(jq -r . <<<"$view" 2>/dev/null)" = "$version" ] || fail "npm view returned an unexpected answer: $view"
+            publish=false
+            echo "telegram-agent-ui@$version is already on npm." >> "$GITHUB_STEP_SUMMARY"
+          elif [ "$(jq -r '.error.code? // empty' <<<"$view" 2>/dev/null)" = E404 ]; then
+            publish=true
+          else
+            fail "npm view failed with exit $status: $view"
+          fi
+          if [ -n "$(git ls-remote --tags origin "refs/tags/v$version")" ]; then release=false; else release=true; fi
+          [ "$publish" = false ] || [ "$release" = true ] || fail "v$version is tagged, but npm lacks telegram-agent-ui@$version."
+          {
+            echo "version=$version"
+            echo "publish=$publish"
+            echo "release=$release"
+          } >> "$GITHUB_OUTPUT"
+      # A leftover fragment, a missing section or an entry over 90 characters
+      # stops the release here, before the build and the publish job.
+      - name: Compose the release notes
+        id: notes
+        if: steps.version.outputs.release == 'true'
+        uses: stickerdaniel/pr-guardrails@f89a28de67e4fd7c643f3913d2b0e4252336e02b # v1.4.0
+        with:
+          check: release-notes
+          release-version: ${{ steps.version.outputs.version }}
+          release-tag: v${{ steps.version.outputs.version }}
+          previous-tag: auto
+          install-template: .github/release-install.md
+          notes-file: ${{ runner.temp }}/notes.md
+          notes-artifact: release-notes
+      - if: steps.version.outputs.publish == 'true'
+        run: bun install --frozen-lockfile
+      - if: steps.version.outputs.publish == 'true'
+        run: bun run build
+      # npm publish applies the tarball's publishConfig as its own
+      # configuration (registry, proxy, TLS), so only this policy may pass.
+      - name: Pack and check the tarball
+        id: pack
+        if: steps.version.outputs.publish == 'true'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          RELEASE_DIR: ${{ runner.temp }}/release
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$1"; exit 1; }
+          mkdir -p "$RELEASE_DIR"
+          npm pack --json --ignore-scripts --pack-destination "$RELEASE_DIR" > "$RUNNER_TEMP/pack.json"
+          tarball="$RELEASE_DIR/telegram-agent-ui-$VERSION.tgz"
+          [ -f "$tarball" ] || fail "npm pack did not write $tarball."
+          jq -r '.[0].files[].path' "$RUNNER_TEMP/pack.json" | sort > "$RUNNER_TEMP/files.txt"
+          ! grep -E '\.(test|browser)\.ts$|/testdata/|fixtures\.ts$|desk-' "$RUNNER_TEMP/files.txt" || fail "The tarball holds test files."
+          manifest="$(tar -xOzf "$tarball" package/package.json)"
+          jq -e --arg version "$VERSION" \
+            '.name == "telegram-agent-ui" and .version == $version and .private == null and .publishConfig == {"access": "public", "provenance": true}' \
+            <<<"$manifest" > /dev/null || fail "The tarball manifest is $(jq -c '{name, version, private, publishConfig}' <<<"$manifest"), expected publishConfig {\"access\":\"public\",\"provenance\":true}."
+          for file in $(jq -r '[.exports | .. | strings] + [.bin[]] | .[]' <<<"$manifest" | sort -u); do
+            grep -qx "${file#./}" "$RUNNER_TEMP/files.txt" || fail "The tarball lacks $file."
+          done
+          echo "sha256=$(sha256sum "$tarball" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      # A consumer installs the tarball with Node and runs every entry, the bin
+      # and its MCP server from the installed copy.
+      - name: Run the installed tarball
+        if: steps.version.outputs.publish == 'true'
+        env:
+          TARBALL: ${{ runner.temp }}/release/telegram-agent-ui-${{ steps.version.outputs.version }}.tgz
+        run: |
+          set -euo pipefail
+          smoke="$RUNNER_TEMP/smoke"
+          mkdir -p "$smoke"
+          cd "$smoke"
+          npm init -y > /dev/null
+          grammy="$(tar -xOzf "$TARBALL" package/package.json | jq -r .peerDependencies.grammy)"
+          npm install --no-audit --no-fund --ignore-scripts "$TARBALL" "grammy@$grammy" > /dev/null
+          node --input-type=module -e 'const { readFile } = await import("node:fs/promises"); const { exports } = JSON.parse(await readFile("node_modules/telegram-agent-ui/package.json", "utf8")); for (const entry of Object.keys(exports)) await import("telegram-agent-ui" + entry.slice(1));'
+          npx --no-install telegram-agent-ui --help > /dev/null
+      - name: Save the checked tarball
+        if: steps.version.outputs.publish == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: telegram-agent-ui-${{ github.sha }}
+          path: ${{ runner.temp }}/release/*.tgz
+          if-no-files-found: error
+          retention-days: 30
+      - name: Save the MCP Registry entry
+        if: steps.version.outputs.publish == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mcp-registry-${{ github.sha }}
+          path: server.json
+          if-no-files-found: error
+          retention-days: 7
+
+  # This job holds the npm trusted publishing identity, so it runs no
+  # repository code: no checkout, only the artifact download, a hash check
+  # against the pack job, and the upload of that tarball.
+  publish:
+    name: Publish
+    needs: pack
+    if: needs.pack.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: npm
+      url: https://www.npmjs.com/package/telegram-agent-ui/v/${{ needs.pack.outputs.version }}
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 24.x
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+      - name: Require npm with trusted publishing support
+        run: |
+          set -euo pipefail
+          npm_version="$(npm --version)"
+          printf '11.5.1\n%s\n' "$npm_version" | sort -V -C || {
+            echo "::error::npm $npm_version is older than 11.5.1, which trusted publishing requires."
+            exit 1
+          }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: telegram-agent-ui-${{ github.sha }}
+          path: ${{ runner.temp }}/release
+      - name: Publish the packed tarball
+        env:
+          RELEASE_DIR: ${{ runner.temp }}/release
+          VERSION: ${{ needs.pack.outputs.version }}
+          SHA256: ${{ needs.pack.outputs.sha256 }}
+        run: |
+          set -euo pipefail
+          tarball="$RELEASE_DIR/telegram-agent-ui-$VERSION.tgz"
+          [ "$(sha256sum "$tarball" | cut -d' ' -f1)" = "$SHA256" ] || {
+            echo "::error::$tarball is not the tarball the pack job checked."
+            exit 1
+          }
+          npm publish "$tarball" --access public --ignore-scripts --registry https://registry.npmjs.org/
+          echo "Published telegram-agent-ui@$VERSION" >> "$GITHUB_STEP_SUMMARY"
+
+  # Logs in to the MCP Registry with the GitHub OIDC token of this run and
+  # lists the version npm now has. It runs no repository code.
+  mcp-registry:
+    name: List in the MCP Registry
+    needs: [pack, publish]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      id-token: write
+    env:
+      MCP_PUBLISHER_VERSION: v1.8.34
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: mcp-registry-${{ github.sha }}
+          path: ${{ runner.temp }}/mcp-registry
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - name: Download and verify mcp-publisher
+        working-directory: ${{ runner.temp }}/mcp-registry
+        run: |
+          set -euo pipefail
+          archive=mcp-publisher_linux_amd64.tar.gz
+          base_url="https://github.com/modelcontextprotocol/registry/releases/download/$MCP_PUBLISHER_VERSION"
+          curl --fail --location --silent --show-error --output "$archive" "$base_url/$archive"
+          curl --fail --location --silent --show-error --output "$archive.sigstore.json" "$base_url/$archive.sigstore.json"
+          uvx --from sigstore==4.1.0 sigstore verify identity \
+            --bundle "$archive.sigstore.json" \
+            --cert-identity "https://github.com/modelcontextprotocol/registry/.github/workflows/release.yml@refs/tags/$MCP_PUBLISHER_VERSION" \
+            --cert-oidc-issuer https://token.actions.githubusercontent.com \
+            "$archive"
+          tar -xzf "$archive" mcp-publisher
+      - name: Publish to the MCP Registry
+        working-directory: ${{ runner.temp }}/mcp-registry
+        run: |
+          set -euo pipefail
+          ./mcp-publisher login github-oidc
+          ./mcp-publisher publish --skip-existing server.json
+
+  github-release:
+    name: GitHub release
+    needs: [pack, publish]
+    if: >-
+      ${{ !cancelled() && needs.pack.result == 'success' && needs.pack.outputs.release == 'true' &&
+      (needs.publish.result == 'success' || (needs.publish.result == 'skipped' && needs.pack.outputs.publish == 'false')) }}
+    permissions:
+      contents: write
+    uses: stickerdaniel/pr-guardrails/.github/workflows/github-release.yml@f89a28de67e4fd7c643f3913d2b0e4252336e02b # v1.4.0
+    with:
+      tag: v${{ needs.pack.outputs.version }}
+      commit: ${{ github.sha }}
+      mode: create
+      notes-artifact-id: ${{ needs.pack.outputs.notes-artifact-id }}
+      notes-sha256: ${{ needs.pack.outputs.notes-sha256 }}
