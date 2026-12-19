@@ -1,6 +1,7 @@
 import { afterEach, expect, setSystemTime, test } from 'bun:test';
 import { Window } from 'happy-dom';
 import { mergeLabels } from '../core/labels.ts';
+import type { Labels } from '../core/types.ts';
 import { BOT, ID, launchKey, MEDIA, MEDIA_KEY, memoryStorage, ORIGIN, UPLOAD_KEY, USER } from './fixtures.ts';
 import { PAGE_BRIDGE, PAGE_BRIDGE_HASH } from './bridge.ts';
 import { viewClient } from './client.ts';
@@ -40,11 +41,11 @@ const NOTES_AND_MOCK = {
 async function openShell(
 	path: string,
 	hidden = (key: string, read: number) => key === `c:${ID}:ask1` && read === 1,
-	options: { binding?: unknown; diff?: boolean; client?: { platform: string; version: string }; published?: { media: { type: string; bytes: Uint8Array<ArrayBuffer> }[]; tabs: unknown[] } } = {},
+	options: { binding?: unknown; diff?: boolean; client?: { platform: string; version: string }; published?: { media: { type: string; bytes: Uint8Array<ArrayBuffer> }[]; tabs: unknown[] }; labels?: Partial<Labels> } = {},
 ) {
 	const published = options.published ?? NOTES_AND_MOCK;
 	const memory = memoryStorage({ hidden });
-	const handle = createViewHandler({ storage: memory.storage, botId: BOT, allowedUsers: [USER], uploadKey: UPLOAD_KEY, mediaKey: MEDIA_KEY, publicKey: hex });
+	const handle = createViewHandler({ storage: memory.storage, botId: BOT, allowedUsers: [USER], uploadKey: UPLOAD_KEY, mediaKey: MEDIA_KEY, publicKey: hex, ...(options.labels ? { labels: options.labels } : {}) });
 	const expiresAt = Date.now() + 86_400_000;
 	const upload = (target: string, body: string | Uint8Array<ArrayBuffer>, type = 'application/json') =>
 		handle(new Request(`${ORIGIN}${target}`, { method: 'PUT', headers: { Authorization: `Bearer ${UPLOAD_KEY}`, 'Content-Type': type }, body }));
@@ -67,7 +68,6 @@ async function openShell(
 		colorScheme: 'light',
 		calls: [] as string[],
 		handlers: new Map<string, () => void>(),
-		mainButton: () => {},
 		ready: () => void app.calls.push('ready'),
 		expand: () => void app.calls.push('expand'),
 		disableVerticalSwipes: () => void app.calls.push('disableVerticalSwipes'),
@@ -76,29 +76,6 @@ async function openShell(
 		openLink: (url: string) => void app.calls.push(`openLink ${url}`),
 		openTelegramLink: (url: string) => void app.calls.push(`openTelegramLink ${url}`),
 		onEvent: (name: string, handler: () => void) => void app.handlers.set(name, handler),
-		main: { text: '', shown: false, enabled: true },
-		MainButton: {
-			setText: (text: string) => {
-				app.calls.push(`MainButton ${text}`);
-				app.main.text = text;
-			},
-			onClick: (handler: () => void) => {
-				app.mainButton = handler;
-			},
-			show: () => {
-				app.calls.push('MainButton show');
-				app.main.shown = true;
-			},
-			hide: () => {
-				app.main.shown = false;
-			},
-			enable: () => {
-				app.main.enabled = true;
-			},
-			disable: () => {
-				app.main.enabled = false;
-			},
-		},
 	};
 	Object.assign(window, { Telegram: { WebApp: app } });
 	const requests: string[] = [];
@@ -314,11 +291,11 @@ test.each([
 	expect(shell.app.calls.includes('requestFullscreen')).toBe(fullscreen);
 });
 
-test("a view without a choice shows no main button and closes through Telegram's own control, a theme change rebuilds the frame, and after 2 hours the view expires", async () => {
+test("a view without a choice shows no choice actions and closes through Telegram's own control, a theme change rebuilds the frame, and after 2 hours the view expires", async () => {
 	const shell = await openShell(`/?v=${ID}&q=ask1`);
 	const frame = await until(() => shell.document.querySelector('iframe'));
 	expect(shell.app.calls).toEqual(expect.arrayContaining(['ready', 'expand', 'disableVerticalSwipes']));
-	expect(shell.app.main.shown).toBe(false);
+	expect(shown(shell.document)).toEqual([]);
 
 	expect(frame.getAttribute('srcdoc')).toContain('color-scheme: light;');
 	shell.app.colorScheme = 'dark';
@@ -342,38 +319,69 @@ const hintOf = (document: Window['document']) => {
 const posts = (requests: string[]) => requests.filter((url) => url.startsWith('/api/answer'));
 const labels = mergeLabels();
 
-test('on a bound tab the main button alone chooses its option; an unbound tab and a view without q show no main button', async () => {
+const shown = (document: Window['document']) => [...document.querySelectorAll('#actions button, #actions textarea')].filter((node) => !node.closest('[hidden]')).map((node) => node.textContent || node.getAttribute('placeholder'));
+const button = (document: Window['document'], text: string) => until(() => [...(document.querySelector('#actions')?.querySelectorAll('button') ?? [])].find((node) => node.textContent === text && !node.closest('[hidden]')));
+
+test('on a bound tab the view shows Choose and with changes for its option; an unbound tab and a view without q show neither', async () => {
 	const bound = await openShell(`/?v=${ID}&q=ask1&t=Mock`, () => false, { binding: BINDING, diff: true });
-	await until(() => bound.app.main.text === 'Choose Use mock');
-	expect(bound.app.main).toEqual({ text: 'Choose Use mock', shown: true, enabled: true });
+	await button(bound.document, 'Choose Use mock');
+	expect(shown(bound.document)).toEqual(['Choose Use mock', 'Use mock with changes']);
 	expect(hintOf(bound.document)).toBeNull();
 
 	const unbound = await openShell(`/?v=${ID}&q=ask1&t=Diff`, () => false, { binding: BINDING, diff: true });
 	await until(() => unbound.document.querySelector('.diff'));
 	await until(() => unbound.document.querySelector('.context'));
-	expect(unbound.app.main.shown).toBe(false);
-	unbound.app.mainButton();
+	expect(shown(unbound.document)).toEqual([]);
 	expect(posts(unbound.requests)).toEqual([]);
-	expect(unbound.app.calls).not.toContain('close');
 
 	const plain = await openShell(`/?v=${ID}&t=Mock`, () => false, { binding: BINDING });
 	await until(() => plain.document.querySelector('iframe'));
-	expect(plain.app.main.shown).toBe(false);
+	expect(shown(plain.document)).toEqual([]);
 	expect(hintOf(plain.document)).toBeNull();
 });
 
-test('a tap on the main button posts the choice with the launch data, shows labels.chosen and closes', async () => {
+test('a tap on Choose posts the choice with the launch data and no comment, shows labels.chosen and closes', async () => {
 	const shell = await openShell(`/?v=${ID}&q=ask1&t=Mock`, () => false, { binding: BINDING });
-	await until(() => shell.app.main.text === 'Choose Use mock');
-	shell.app.mainButton();
-	expect(shell.app.main.enabled).toBe(false);
+	(await button(shell.document, 'Choose Use mock')).click();
 	await until(() => hintOf(shell.document) === labels.chosen);
 	await until(() => shell.app.calls.at(-1) === 'close');
 	const [url] = posts(shell.requests);
 	expect(url).toMatch(new RegExp(`^/api/answer\\?v=${ID}&q=ask1&n=1&c=[A-Za-z0-9_-]{22}$`));
-	const key = `a:${ID}:ask1:${new URL(url ?? '', ORIGIN).searchParams.get('c')}`;
-	expect([...shell.memory.entries.keys()]).toContain(key);
-	expect(shell.app.main.shown).toBe(false);
+	const read = await shell.views.choices();
+	expect(read).toMatchObject({ kind: 'ok', choices: [{ index: 1, ref: 'ask1', user: { id: USER } }] });
+	const [choice] = read.kind === 'ok' ? read.choices : [];
+	expect(choice).not.toHaveProperty('comment');
+	expect(choice).not.toHaveProperty('desk');
+	expect(shown(shell.document)).toEqual([]);
+});
+
+test('with changes takes a comment that Cancel drops and the submit stores trimmed, and the view closes', async () => {
+	const shell = await openShell(`/?v=${ID}&q=ask1&t=Mock`, () => false, { binding: BINDING });
+	(await button(shell.document, 'Use mock with changes')).click();
+	expect(shown(shell.document)).toEqual(['What should change?', 'Choose Use mock with changes', 'Cancel']);
+	const draft = await until(() => shell.document.querySelector('textarea'));
+	expect((await button(shell.document, 'Choose Use mock with changes')).disabled).toBe(true);
+	draft.value = 'gone';
+	draft.dispatchEvent(new shell.window.Event('input'));
+	(await button(shell.document, 'Cancel')).click();
+	expect(shown(shell.document)).toEqual(['Choose Use mock', 'Use mock with changes']);
+	(await button(shell.document, 'Use mock with changes')).click();
+	expect(draft.value).toBe('gone');
+	draft.value = '  Darker header, no logo  ';
+	draft.dispatchEvent(new shell.window.Event('input'));
+	const form = await until(() => shell.document.querySelector('form'));
+	form.requestSubmit(await button(shell.document, 'Choose Use mock with changes'));
+	await until(() => shell.app.calls.at(-1) === 'close');
+	expect(await shell.views.choices()).toMatchObject({ kind: 'ok', choices: [{ index: 1, ref: 'ask1', comment: 'Darker header, no logo' }] });
+	expect(posts(shell.requests)).toHaveLength(1);
+});
+
+test('labels with {option} place the option name, and a label without it puts the name after it', async () => {
+	const german = { choose: '{option} wählen', chooseChanged: '{option} mit Änderung', confirmChanged: 'Wähle', changePrompt: 'Was soll sich ändern?', cancel: 'Abbrechen' };
+	const shell = await openShell(`/?v=${ID}&q=ask1&t=Mock`, () => false, { binding: BINDING, labels: german });
+	expect(await button(shell.document, 'Use mock wählen')).toBeTruthy();
+	(await button(shell.document, 'Use mock mit Änderung')).click();
+	expect(shown(shell.document)).toEqual(['Was soll sich ändern?', 'Wähle Use mock', 'Abbrechen']);
 });
 
 test.each([undefined, 'PNG bitte links'])('a Desk pick with comment %s is stored before the view closes and stays selected after reload', async (comment) => {
@@ -382,20 +390,18 @@ test.each([undefined, 'PNG bitte links'])('a Desk pick with comment %s is stored
 	const published = { media: [], tabs: labels.map((label) => ({ label, content: { markdown: label } })) };
 	const open = (path: string) => openShell(path, () => false, { binding, published });
 	const shell = await open(`/?v=${ID}&q=ask1&r=A`);
-	const getButton = (label: string) => until(() => [...shell.document.querySelectorAll('button')].find((button) => button.textContent === label));
-	const tab = await getButton('B Banner');
-	await getButton('A wählen');
+	const tab = await until(() => [...(shell.document.querySelector('#tabs')?.querySelectorAll('button') ?? [])].find((node) => node.textContent === 'B Banner'));
+	await button(shell.document, 'Choose A');
 	tab.click();
-	expect(shell.app.main.shown).toBe(false);
 	if (comment) {
-		(await getButton('B mit Änderung')).click();
+		(await button(shell.document, 'B with changes')).click();
 		const draft = await until(() => shell.document.querySelector('textarea'));
 		draft.value = comment;
 		draft.dispatchEvent(new shell.window.Event('input'));
 		const form = await until(() => shell.document.querySelector('form'));
-		form.requestSubmit(await getButton('B mit Änderung wählen'));
+		form.requestSubmit(await button(shell.document, 'Choose B with changes'));
 	} else {
-		(await getButton('B wählen')).click();
+		(await button(shell.document, 'Choose B')).click();
 	}
 	await until(() => shell.app.calls.at(-1) === 'close');
 	expect(await shell.views.choices()).toMatchObject({ kind: 'ok', choices: [{ index: 9, ref: 'ask1', desk: true, user: { id: USER }, ...(comment ? { comment } : {}) }] });
@@ -407,45 +413,44 @@ test.each([undefined, 'PNG bitte links'])('a Desk pick with comment %s is stored
 
 test('a failed POST keeps the view open and sends the same choice id again, and old launch data asks to open the view again', async () => {
 	const shell = await openShell(`/?v=${ID}&q=ask1&t=Mock`, () => false, { binding: BINDING });
-	await until(() => shell.app.main.text === 'Choose Use mock');
+	const choose = await button(shell.document, 'Choose Use mock');
 	shell.answer(503);
-	shell.app.mainButton();
+	choose.click();
 	await until(() => hintOf(shell.document) === labels.viewError);
-	expect(shell.app.main).toEqual({ text: 'Choose Use mock', shown: true, enabled: true });
+	expect(shown(shell.document)).toEqual(['Choose Use mock', 'Use mock with changes']);
+	expect(choose.disabled).toBe(false);
 	expect(shell.app.calls).not.toContain('close');
-	shell.app.mainButton();
+	choose.click();
 	await until(() => hintOf(shell.document) === labels.chosen);
 	const [first, second] = posts(shell.requests);
 	expect(second).toBe(first);
 
 	const stale = await openShell(`/?v=${ID}&q=ask1&t=Notes`, () => false, { binding: BINDING });
-	await until(() => stale.app.main.text === 'Choose Keep notes');
+	const keep = await button(stale.document, 'Choose Keep notes');
 	setSystemTime(new Date(Date.now() + 601_000));
-	stale.app.mainButton();
+	keep.click();
 	await until(() => hintOf(stale.document) === labels.viewExpired);
 	setSystemTime();
-	expect(stale.app.main.shown).toBe(false);
+	expect(shown(stale.document)).toEqual([]);
 	expect([...stale.memory.entries.keys()].some((key) => key.startsWith('a:'))).toBe(false);
 });
 
-test('a binding that shows late turns the main button into Choose, and one still missing after 10 s shows labels.viewLate', async () => {
+test('a binding that shows late brings the choice actions, and one still missing after 10 s shows labels.viewLate', async () => {
 	const late = await openShell(`/?v=${ID}&q=ask1&t=Mock`, undefined, { binding: BINDING });
 	await until(() => late.document.querySelector('.context'));
-	await until(() => late.app.main.text === 'Choose Use mock');
+	await button(late.document, 'Choose Use mock');
 	expect(hintOf(late.document)).toBeNull();
 
 	const missing = await openShell(`/?v=${ID}&q=ask1&t=Mock`, (key) => key === `c:${ID}:ask1`, { binding: BINDING });
 	await until(() => missing.document.querySelector('iframe'));
 	setSystemTime(new Date(Date.now() + 11_000));
 	await until(() => hintOf(missing.document) === labels.viewLate);
-	expect(missing.app.main.shown).toBe(false);
+	expect(shown(missing.document)).toEqual([]);
 });
 
-test('a closed binding shows labels.closed and no main button, and a stray tap neither posts nor closes', async () => {
+test('a closed binding shows labels.closed and no choice actions', async () => {
 	const shell = await openShell(`/?v=${ID}&q=ask1&t=Mock`, () => false, { binding: { ...BINDING, closed: true } });
 	await until(() => hintOf(shell.document) === labels.closed);
-	expect(shell.app.main.shown).toBe(false);
-	shell.app.mainButton();
+	expect(shown(shell.document)).toEqual([]);
 	expect(posts(shell.requests)).toEqual([]);
-	expect(shell.app.calls).not.toContain('close');
 });

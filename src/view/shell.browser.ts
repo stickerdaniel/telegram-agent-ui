@@ -38,7 +38,6 @@ window.Telegram = { WebApp: {
 	ready() {}, expand() {}, disableVerticalSwipes() {}, close() {},
 	openLink(url) { opened.push(url); }, openTelegramLink(url) { opened.push(url); },
 	onEvent(name, handler) { tgHandlers[name] = handler; },
-	MainButton: { setText() {}, onClick() {}, show() {}, hide() {}, enable() {}, disable() {} },
 } };`;
 
 for (const engine of [chromium, webkit])
@@ -774,13 +773,13 @@ for (const engine of [chromium, webkit])
 
 		const titled = (): Tab[] => ['A: Kompakt', 'B: Weit', 'C'].map((label) => ({ label, content: page(`<h1>${label}</h1>`) }));
 
-		test('Desk answer buttons have round ends and no line above them', async () => {
+		test('view answer buttons have round ends and no line above them', async () => {
 			const { page: view } = await open(stacked([120, 120]), {
 				device: 'phone',
 				question: 'Welche Variante?',
-				choice: { desk: true, once: false, options: [{ index: 0, label: 'A', tab: 'A' }, { index: 1, label: 'B', tab: 'B' }] },
+				choice: { once: false, options: [{ index: 0, label: 'A', tab: 'A' }, { index: 1, label: 'B', tab: 'B' }] },
 			});
-			for (const label of ['A wählen', 'A mit Änderung']) {
+			for (const label of ['Choose A', 'A with changes']) {
 				const button = view.getByRole('button', { name: label, exact: true });
 				await button.waitFor();
 				const rounded = await button.evaluate((node) => {
@@ -805,8 +804,8 @@ for (const engine of [chromium, webkit])
 			const fill = (control: ReturnType<Page['getByRole']>) => control.evaluate((node) => getComputedStyle(node).backgroundColor);
 			expect(await fill(view.getByRole('tab', { name: 'A' }).locator('b'))).toBe(primary);
 			expect(await fill(view.getByRole('tab', { name: 'B' }))).toBe(success);
-			expect(await fill(view.getByRole('button', { name: 'B wählen', exact: true }))).toBe(success);
-			expect(await fill(view.getByRole('button', { name: 'B mit Änderung', exact: true }))).toBe(neutral);
+			expect(await fill(view.getByRole('button', { name: 'Choose B', exact: true }))).toBe(success);
+			expect(await fill(view.getByRole('button', { name: 'B with changes', exact: true }))).toBe(neutral);
 		});
 
 		test('wrapping from the last tab restores the first tab’s launch inset', async () => {

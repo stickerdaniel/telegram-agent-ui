@@ -651,7 +651,6 @@ var sending = false;
 var done = false;
 var pending = null;
 var hint = null;
-var main = app && app.MainButton;
 var actions = null;
 
 function element(tag, className, text) {
@@ -669,12 +668,6 @@ function say(text) {
 	hint.textContent = text;
 	hint.hidden = !text;
 }
-// Calls one method of the main button, if the client has it and the method.
-function invoke(button, method, value) {
-	try {
-		if (button && typeof button[method] === 'function') button[method](value);
-	} catch (error) {}
-}
 // The option bound to the open tab, while a choice can still be made.
 function chosenOption() {
 	if (!binding || binding.closed || done || expired || !tabs[current]) return null;
@@ -682,19 +675,14 @@ function chosenOption() {
 }
 function bottom() {
 	var option = chosenOption();
-	var deskOption = binding && binding.desk ? option : null;
-	if (deskOption && !actions) {
-		actions = deskActions();
+	if (option && !actions) {
+		actions = choiceActions();
 		view.append(actions.node);
 	}
-	if (actions) actions.update(deskOption);
-	if (!option || binding.desk) {
-		invoke(main, 'hide');
-		return;
-	}
-	invoke(main, 'setText', labels.choose + ' ' + option.label);
-	invoke(main, sending ? 'disable' : 'enable');
-	invoke(main, 'show');
+	if (actions) actions.update(option);
+}
+function named(label, name) {
+	return label.indexOf('{option}') > -1 ? label.split('{option}').join(name) : label + ' ' + name;
 }
 // Posts the choice of option with the launch data. A 2xx means the host stored it: the shell
 // says so and closes. Old launch data ends the choice until the view opens again, and a closed
@@ -733,7 +721,7 @@ function choose(option, comment) {
 		bottom();
 	});
 }
-function deskActions() {
+function choiceActions() {
 	var bar = element('footer');
 	bar.id = 'actions';
 	bar.hidden = true;
@@ -743,15 +731,15 @@ function deskActions() {
 	var form = element('form');
 	var draft = element('textarea');
 	var submit = element('button', 'confirm');
-	var cancel = element('button', '', 'Abbrechen');
+	var cancel = element('button', '', labels.cancel);
 	var fields = element('div', 'action-row');
 	var active = null;
 	var composing = false;
 	pick.type = change.type = cancel.type = 'button';
 	submit.type = 'submit';
 	draft.maxLength = ${CHOICE_LIMITS.comment};
-	draft.placeholder = 'Was soll sich ändern?';
-	draft.setAttribute('aria-label', 'Änderung');
+	draft.placeholder = labels.changePrompt;
+	draft.setAttribute('aria-label', labels.changePrompt);
 	draft.required = true;
 	row.append(pick, change);
 	fields.append(submit, cancel);
@@ -767,9 +755,9 @@ function deskActions() {
 		if (!option) return;
 		var pill = pillParts(option.tab);
 		var name = pill.badge || option.label;
-		pick.textContent = name + ' wählen';
-		change.textContent = name + ' mit Änderung';
-		submit.textContent = name + ' mit Änderung wählen';
+		pick.textContent = named(labels.choose, name);
+		change.textContent = named(labels.chooseChanged, name);
+		submit.textContent = named(labels.confirmChanged, name);
 		row.hidden = composing;
 		form.hidden = !composing;
 		pick.disabled = change.disabled = cancel.disabled = draft.disabled = sending;
@@ -1173,7 +1161,7 @@ function draw(answer) {
 		unfold(row, stage, legacyNodes(legacyText, query.getAll('l')));
 	} else if (ref) {
 		// The view of a question that shows no context yet: its button comes once the context shows,
-		// with the binding that comes with it. Until then the main button stays hidden.
+		// with the binding that comes with it. Until then its actions stay hidden.
 		fetchContext(viewUrl, viewInit, io).then(function (late) {
 			if (expired || !stage.isConnected) return;
 			if (!late) return say(labels.viewLate);
@@ -1238,10 +1226,6 @@ if (app) {
 		try { app.requestFullscreen(); } catch (error) {}
 	}
 	try { app.disableVerticalSwipes(); } catch (error) {}
-	invoke(main, 'onClick', function () {
-		var option = chosenOption();
-		if (option) choose(option);
-	});
 	bottom();
 	app.onEvent('themeChanged', function () { applyTheme(); frames.forEach(drawFrame); });
 	app.onEvent('activated', check);
@@ -1286,6 +1270,10 @@ export function shellPage(options: { labels: Labels; theme?: CssVars | undefined
 		viewError: labels.viewError,
 		viewLate: labels.viewLate,
 		choose: labels.choose,
+		chooseChanged: labels.chooseChanged,
+		confirmChanged: labels.confirmChanged,
+		changePrompt: labels.changePrompt,
+		cancel: labels.cancel,
 		chosen: labels.chosen,
 		closed: labels.closed,
 		question: labels.question,

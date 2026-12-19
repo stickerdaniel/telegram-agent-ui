@@ -44,7 +44,7 @@ export const isSent = (value: unknown): value is Sent =>
 export function isAnswer(value: unknown): value is Answer {
 	if (!isRecord(value)) return false;
 	if (value.kind === 'text') return isString(value.text);
-	return value.kind === 'choice' && isNat(value.index) && isString(value.label) && optional(isString)(value.value);
+	return value.kind === 'choice' && isNat(value.index) && isString(value.label) && optional(isString)(value.value) && optional(isString)(value.comment);
 }
 
 export const isUser = (value: unknown): value is User => isRecord(value) && isInt(value.id) && optional(isString)(value.name);

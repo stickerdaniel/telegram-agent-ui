@@ -70,7 +70,7 @@ const isStoredChoice = (value: unknown): value is StoredChoice =>
 	isUser(value.user) &&
 	isNat(value.at) &&
 	(value.desk === undefined || value.desk === true) &&
-	(value.comment === undefined || (value.desk === true && isChoiceComment(value.comment)));
+	(value.comment === undefined || isChoiceComment(value.comment));
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 

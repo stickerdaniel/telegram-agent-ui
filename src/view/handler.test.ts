@@ -315,7 +315,9 @@ test('a choice is stored only for a bound option of a registered question, with 
 		['an index above 7', postAnswer(at, `v=${ID}&q=ask1&n=8&c=${CHOICE}`, await launch()), 400],
 		['a choice id of 21 characters', postAnswer(at, `v=${ID}&q=ask1&n=1&c=${CHOICE.slice(1)}`, await launch()), 400],
 		['a view the host lacks', postAnswer(at, `v=${OTHER}&q=ask1&n=1&c=${CHOICE}`, await launch()), 404],
-		['a body', postAnswer(at, `v=${ID}&q=ask1&n=1&c=${CHOICE}`, await launch(), '{"n":0}'), 413],
+		['a comment of 2001 characters', postAnswer(at, `v=${ID}&q=ask1&n=1&c=${CHOICE}`, await launch(), 'x'.repeat(2001)), 400],
+		['a blank comment', postAnswer(at, `v=${ID}&q=ask1&n=1&c=${CHOICE}`, await launch(), '   '), 400],
+		['a body over 8000 bytes', postAnswer(at, `v=${ID}&q=ask1&n=1&c=${CHOICE}`, await launch(), 'x'.repeat(8001)), 413],
 	];
 	for (const [name, response, status] of refused) expect((await response).status, name).toBe(status);
 	expect(at.snapshot()).toBe(before);
@@ -327,6 +329,11 @@ test('a choice is stored only for a bound option of a registered question, with 
 	expect(await stored.json()).toEqual({ view: ID, ref: 'ask1', choice: CHOICE, stored: true });
 	const entry = at.entries.get(`a:${ID}:ask1:${CHOICE}`);
 	expect(entry && decode(entry.value)).toEqual({ v: 1, expiresAt: Date.now() + 7 * DAY, index: 1, user: { id: USER, name: 'Dana S' }, at: Date.now() });
+
+	const changed = 'd'.repeat(22);
+	expect((await postAnswer(at, `v=${ID}&q=ask1&n=0&c=${changed}`, await launch(), '  Keep the header  ')).status).toBe(200);
+	const commented = at.entries.get(`a:${ID}:ask1:${changed}`);
+	expect(commented && decode(commented.value)).toEqual({ v: 1, expiresAt: Date.now() + 7 * DAY, index: 0, user: { id: USER, name: 'Dana S' }, at: Date.now(), comment: 'Keep the header' });
 });
 
 test('a binding names distinct options and indexes, each with a tab of the view, or the context is refused', async () => {

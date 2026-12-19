@@ -4,7 +4,7 @@ import { setup } from '../chat/harness.ts';
 import { choice } from '../core/builders.ts';
 import { isRecord } from '../core/check.ts';
 import { bindingOf, viewUrl } from '../core/render.ts';
-import type { Outcome, Sent, ViewClient } from '../core/types.ts';
+import type { Answer, Outcome, Sent, ViewClient } from '../core/types.ts';
 import { NOW } from '../fixtures.ts';
 import { memoryStore } from '../store/memory.ts';
 import { fakeBotApi, TOKEN } from '../telegram/fake-server.ts';
@@ -64,8 +64,8 @@ async function world(storage: Parameters<typeof memoryStorage>[0] = {}) {
 				TABS.slice(0, 3).map((label) => ({ label, tab: label })),
 				{ view: put.id, in: 'view', ...extras },
 			),
-		post: async (ref: string, n: number, c: string, opened: { userId?: number; authDate?: number } = {}) =>
-			handle(new Request(`${ORIGIN}/api/answer?v=${put.id}&q=${ref}&n=${n}&c=${c}`, { method: 'POST', headers: { Authorization: `tma ${await launch(opened)}` } })),
+		post: async (ref: string, n: number, c: string, opened: { userId?: number; authDate?: number } = {}, comment?: string) =>
+			handle(new Request(`${ORIGIN}/api/answer?v=${put.id}&q=${ref}&n=${n}&c=${c}`, { method: 'POST', headers: { Authorization: `tma ${await launch(opened)}` }, ...(comment !== undefined ? { body: comment } : {}) })),
 		opened: async (ref: string): Promise<Record<string, unknown>> => {
 			const response = await handle(new Request(`${ORIGIN}/api/view?v=${put.id}&q=${ref}`, { headers: { Authorization: `tma ${await launch()}` } }));
 			const json: unknown = await response.json();
@@ -102,6 +102,25 @@ test('a choice made in the view is applied with the mark on the view button and 
 	expect(w.server.calls.map(({ call }) => call.method)).toEqual(['sendRichMessage', 'editMessageText']);
 	await w.chat.flush();
 	expect(w.delivered).toHaveLength(1);
+	expect(w.breaches).toEqual([]);
+});
+
+test('a pick with changes reaches onAnswer and wait with its comment, another comment on that option corrects it, and the same comment again is a repeat', async () => {
+	const w = await world();
+	await w.chat.send(w.spec(), { ref: 'layout' });
+	expect((await w.post('layout', 1, cid(1), {}, 'Darker header')).status).toBe(200);
+	expect(await w.pass()).toEqual({ answered: 1, removed: 1, left: 0 });
+	expect(await w.chat.wait('layout', { seconds: 0 })).toMatchObject({ status: 'answered', answer: { kind: 'choice', index: 1, label: 'B: Wide', comment: 'Darker header' } });
+	await w.chat.flush();
+	expect((await w.post('layout', 1, cid(2), {}, 'Darker header, no logo')).status).toBe(200);
+	expect((await w.post('layout', 1, cid(3), {}, 'Darker header, no logo')).status).toBe(200);
+	expect(await w.pass()).toEqual({ answered: 1, removed: 2, left: 0 });
+	await w.chat.flush();
+	const first: Answer = { kind: 'choice', index: 1, label: 'B: Wide', comment: 'Darker header' };
+	expect(w.delivered.map(({ seq, answer, previous }) => (previous ? { seq, answer, previous } : { seq, answer }))).toEqual([
+		{ seq: 1, answer: first },
+		{ seq: 2, answer: { ...first, comment: 'Darker header, no logo' }, previous: first },
+	]);
 	expect(w.breaches).toEqual([]);
 });
 

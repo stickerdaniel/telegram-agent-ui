@@ -337,8 +337,8 @@ export function createViewHandler(config: ViewHandlerConfig): (request: Request)
 		const index = Number(n);
 		if (!binding.options.some((option) => option.index === index)) return refuse(400, `question ${ref} has no option ${index}`);
 		if (binding.closed === true || (binding.expiresAt !== undefined && now >= binding.expiresAt)) return refuse(410, `question ${ref} is closed`);
-		const bytes = await readCapped(request, binding.desk ? CHOICE_LIMITS.comment * 4 : 0);
-		if (!bytes) return refuse(413, binding.desk ? 'the comment is too long' : 'a choice has an empty body');
+		const bytes = await readCapped(request, CHOICE_LIMITS.comment * 4);
+		if (!bytes) return refuse(413, 'the comment is too long');
 		const comment = bytes.length ? new TextDecoder().decode(bytes).trim() : undefined;
 		if (comment !== undefined && !isChoiceComment(comment)) return refuse(400, `the comment must have 1 to ${CHOICE_LIMITS.comment} characters`);
 		const key = keys.choice(id, ref, c);
