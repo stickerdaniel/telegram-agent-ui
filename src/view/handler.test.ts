@@ -6,6 +6,7 @@ import { mergeLabels } from '../core/labels.ts';
 import type { StoredView } from '../core/types.ts';
 import { BOT, ID, launchKey, MEDIA, MEDIA_KEY, memoryStorage, ORIGIN, raw, UPLOAD_KEY, USER } from './fixtures.ts';
 import { PAGE_BRIDGE_HASH } from './bridge.ts';
+import { VIEW_TTL } from './client.ts';
 import { createViewHandler, type ViewHandlerConfig } from './handler.ts';
 import { MEDIA_WAIT, mediaPath, PLACEHOLDER_SVG } from './media.ts';
 import { decode, parseChoiceRecord, parseContext, parseManifest, parseViewRecord, VERSION } from './stored.ts';
@@ -156,11 +157,11 @@ test('the view answers 401 without launch data, for another user, for older than
 	expect((await getView(at, `v=${ID}`, await launch({ userId: 112 }))).status).toBe(200);
 });
 
-test('a view and its media may expire 3650 days ahead and not 1 ms later', async () => {
+test('a view and its media at the longest ttl pass a host whose clock runs a day behind, and not 1 ms later', async () => {
 	const now = 1_800_000_000_000;
-	setSystemTime(new Date(now));
+	setSystemTime(new Date(now - DAY));
 	const at = host();
-	const last = now + 3650 * DAY;
+	const last = now + VIEW_TTL.most * DAY;
 	const media = [{ type: 'image/png', size: MEDIA.png.byteLength }];
 	const view = { v: 1, tabs: [{ label: 'C'.repeat(12) + ': ' + 't'.repeat(40), content: { markdown: 'x' } }] };
 	expect((await putMedia(at, 'g1', 0, MEDIA.png, 'image/png', last + 1)).status).toBe(400);
@@ -227,14 +228,14 @@ test('an upload without the key, over a limit or of a wrong type is refused and 
 		['a Markdown image of a video', putView(at, { ...upload, media: [{ type: 'video/mp4', size: 10 }], view: { v: 1, tabs: [tab('m', { markdown: '![a](a.mp4)', media: { 'a.mp4': 0 } })] } }), 400],
 		['a Markdown map whose index is an object JSON cannot turn into text', putView(at, { ...upload, view: { v: 1, tabs: [tab('m', { markdown: '![x](x.png)', media: { 'x.png': { toString: null } } })] } }), 400],
 		['a Markdown map that is no object', putView(at, { ...upload, view: { v: 1, tabs: [tab('m', { markdown: '![a](a.png)', media: [0] })] } }), 400],
-		['an expiry past 3650 days', putView(at, { ...upload, expiresAt: Date.now() + 3651 * DAY }), 400],
+		['an expiry past 3651 days', putView(at, { ...upload, expiresAt: Date.now() + 3652 * DAY }), 400],
 		['an expiry in the past', putView(at, { ...upload, expiresAt: Date.now() - 1 }), 400],
 		['a view format of another release', putView(at, { ...upload, view: { ...VIEW, v: 2 } }), 409],
 		['media of a declared type with other bytes', putMedia(at, 'g1', 0, MEDIA.jpeg, 'image/png'), 415],
 		['media of a type outside the list', putMedia(at, 'g1', 0, new TextEncoder().encode('<svg onload=x>'), 'image/svg+xml'), 415],
 		['media over 25 MiB', putMedia(at, 'g1', 0, new Uint8Array(25 * 1024 * 1024 + 1), 'image/png'), 413],
 		['media index 997', putMedia(at, 'g1', 997, MEDIA.png, 'image/png'), 400],
-		['media expiring past 3650 days', putMedia(at, 'g1', 0, MEDIA.png, 'image/png', Date.now() + 3651 * DAY), 400],
+		['media expiring past 3651 days', putMedia(at, 'g1', 0, MEDIA.png, 'image/png', Date.now() + 3652 * DAY), 400],
 	];
 	for (const [name, response, status] of refused) expect((await response).status, name).toBe(status);
 	expect(at.writes).toEqual([]);

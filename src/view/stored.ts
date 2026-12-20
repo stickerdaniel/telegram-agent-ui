@@ -11,7 +11,7 @@ export const CHOICE_LIMITS = { perRef: 32, life: 86_400_000, deskIndex: 79, comm
 const MIB = 1024 * 1024;
 const DAY = 86_400_000;
 const KV_OPERATIONS = 1000;
-export const VIEW_LIMITS = { valueBytes: 25 * MIB, media: KV_OPERATIONS - 3, ahead: 3650 * DAY } as const;
+export const VIEW_LIMITS = { valueBytes: 25 * MIB, media: KV_OPERATIONS - 3, ahead: 3651 * DAY } as const;
 
 export const MEDIA_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif', 'video/mp4'] as const;
 export type MediaType = (typeof MEDIA_TYPES)[number];
