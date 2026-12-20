@@ -18,7 +18,7 @@ export type Attachment = { path: string; as?: 'photo' | 'video' | 'document'; ca
 
 export type Sent = { chat: number; topic?: number; message: number; files: number[]; ref?: string; view?: { id: string; origin: string } };
 
-export type Answer = { kind: 'choice'; index: number; label: string; value?: string } | { kind: 'text'; text: string };
+export type Answer = { kind: 'choice'; index: number; label: string; value?: string; comment?: string } | { kind: 'text'; text: string };
 export type User = { id: number; name?: string };
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 
@@ -56,7 +56,7 @@ export type QuestionEvent =
 	| { type: 'close'; body?: Body }
 	| { type: 'shown'; want: number; outcome: CallClass }
 	| { type: 'delivered'; seq: number; error?: string }
-	| { type: 'choice'; id: string; user: User; index: number; at: number };
+	| { type: 'choice'; id: string; user: User; index: number; at: number; comment?: string };
 
 export type ChoiceBinding = { options: { index: number; label: string; tab: string }[]; once: boolean; expiresAt?: number; closed?: boolean; desk?: true };
 export type StoredChoice = { key: string; view: string; ref: string; id: string; index: number; user: User; at: number; desk?: true; comment?: string };
@@ -144,6 +144,10 @@ export type Labels = {
 	expired: string;
 	tooLong: string;
 	choose: string;
+	chooseChanged: string;
+	confirmChanged: string;
+	changePrompt: string;
+	cancel: string;
 	chosen: string;
 	viewLate: string;
 	hintWords: readonly string[];
@@ -169,7 +173,11 @@ export const defaultLabels: Readonly<Labels> = Object.freeze({
 	deny: 'Deny',
 	expired: 'Expired without an answer.',
 	tooLong: 'This request is too long for Telegram. Answer it in the terminal.',
-	choose: 'Choose',
+	choose: 'Choose {option}',
+	chooseChanged: '{option} with changes',
+	confirmChanged: 'Choose {option} with changes',
+	changePrompt: 'What should change?',
+	cancel: 'Cancel',
 	chosen: 'Sent. It shows on the message once applied.',
 	viewLate: 'This question is not on the view yet. Close the view and open it again in a moment.',
 	hintWords: Object.freeze(['tap', 'press', 'click', 'button', 'buttons', 'reply with']),

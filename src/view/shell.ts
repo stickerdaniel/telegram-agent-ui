@@ -47,8 +47,8 @@ const STYLE = `
 	--choice-primary: light-dark(#1b8fcd, #3b6ec1);
 	--choice-success: light-dark(#32983d, #319e31);
 	--choice-neutral: light-dark(var(--tg-theme-secondary-bg-color, #f1f1f6), #362e39);
-	--choice-on-primary: light-dark(#111, #fff);
-	--choice-on-success: #111;
+	--choice-on-primary: #fff;
+	--choice-on-success: #fff;
 	--choice-open: color-mix(in srgb, var(--choice-primary) 18%, var(--background));
 }
 :root.dark { ${declarations('dark')} color-scheme: dark; --choice-open: color-mix(in srgb, var(--choice-primary) 54%, var(--background)); }
@@ -62,13 +62,15 @@ body { background: var(--background); color: var(--foreground); font: 16px/1.5 s
 .context .plain { white-space: pre-wrap; }
 #tabs { --tab-inset: 12px; flex: none; display: flex; gap: 6px; padding: var(--tab-inset); scroll-padding-inline: var(--tab-inset); overflow-x: auto; scrollbar-width: none; }
 #tabs::-webkit-scrollbar { display: none; }
-#tabs button { flex: none; display: inline-flex; align-items: center; gap: 5px; min-width: 40px; min-height: 40px; padding: 0 6px; justify-content: center; border: 0; border-radius: 20px; background: transparent; color: var(--foreground); font: 500 15px/1 system-ui, -apple-system, sans-serif; cursor: pointer; }
+#tabs button { flex: none; display: inline-flex; align-items: center; gap: 8px; min-width: 40px; min-height: 40px; padding: 0 16px; justify-content: center; border: 0; border-radius: 20px; background: transparent; color: var(--foreground); font: 500 15px/1 system-ui, -apple-system, sans-serif; cursor: pointer; }
 #tabs button[aria-selected="true"] { background: var(--choice-open); }
 #tabs button[aria-selected="true"][data-chosen] { background: var(--choice-success); color: var(--choice-on-success); }
 #tabs button[data-chosen]::after { content: ''; flex: none; width: 8px; height: 4px; border: solid var(--choice-success); border-width: 0 0 2px 2px; transform: translateY(-1px) rotate(-45deg); }
 #tabs button[aria-selected="true"][data-chosen]::after { border-color: var(--choice-on-success); }
 #tabs b { flex: none; min-width: 24px; height: 24px; display: grid; place-items: center; border-radius: 50%; background: var(--choice-neutral); color: var(--foreground); font-size: 14px; font-weight: 700; }
 #tabs button[data-recommended] b { background: var(--choice-primary); color: var(--choice-on-primary); }
+#tabs button.lead { padding-inline-start: 8px; }
+#tabs button.bare { padding-inline-end: 8px; }
 #tabs [role="tablist"] { flex: none; display: flex; gap: 6px; }
 #actions :focus-visible, #tabs button:focus-visible, #ask:focus-visible, .link:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 #question { flex: none; margin: 12px 12px 0; padding: 11px 10px 11px 16px; border-radius: 20px; background: var(--secondary); color: var(--secondary-foreground); font-size: 15px; line-height: 22px; }
@@ -651,7 +653,6 @@ var sending = false;
 var done = false;
 var pending = null;
 var hint = null;
-var main = app && app.MainButton;
 var actions = null;
 
 function element(tag, className, text) {
@@ -669,12 +670,6 @@ function say(text) {
 	hint.textContent = text;
 	hint.hidden = !text;
 }
-// Calls one method of the main button, if the client has it and the method.
-function invoke(button, method, value) {
-	try {
-		if (button && typeof button[method] === 'function') button[method](value);
-	} catch (error) {}
-}
 // The option bound to the open tab, while a choice can still be made.
 function chosenOption() {
 	if (!binding || binding.closed || done || expired || !tabs[current]) return null;
@@ -682,19 +677,14 @@ function chosenOption() {
 }
 function bottom() {
 	var option = chosenOption();
-	var deskOption = binding && binding.desk ? option : null;
-	if (deskOption && !actions) {
-		actions = deskActions();
+	if (option && !actions) {
+		actions = choiceActions();
 		view.append(actions.node);
 	}
-	if (actions) actions.update(deskOption);
-	if (!option || binding.desk) {
-		invoke(main, 'hide');
-		return;
-	}
-	invoke(main, 'setText', labels.choose + ' ' + option.label);
-	invoke(main, sending ? 'disable' : 'enable');
-	invoke(main, 'show');
+	if (actions) actions.update(option);
+}
+function named(label, name) {
+	return label.indexOf('{option}') > -1 ? label.split('{option}').join(name) : label + ' ' + name;
 }
 // Posts the choice of option with the launch data. A 2xx means the host stored it: the shell
 // says so and closes. Old launch data ends the choice until the view opens again, and a closed
@@ -733,7 +723,7 @@ function choose(option, comment) {
 		bottom();
 	});
 }
-function deskActions() {
+function choiceActions() {
 	var bar = element('footer');
 	bar.id = 'actions';
 	bar.hidden = true;
@@ -743,15 +733,15 @@ function deskActions() {
 	var form = element('form');
 	var draft = element('textarea');
 	var submit = element('button', 'confirm');
-	var cancel = element('button', '', 'Abbrechen');
+	var cancel = element('button', '', labels.cancel);
 	var fields = element('div', 'action-row');
 	var active = null;
 	var composing = false;
 	pick.type = change.type = cancel.type = 'button';
 	submit.type = 'submit';
 	draft.maxLength = ${CHOICE_LIMITS.comment};
-	draft.placeholder = 'Was soll sich ändern?';
-	draft.setAttribute('aria-label', 'Änderung');
+	draft.placeholder = labels.changePrompt;
+	draft.setAttribute('aria-label', labels.changePrompt);
 	draft.required = true;
 	row.append(pick, change);
 	fields.append(submit, cancel);
@@ -767,9 +757,9 @@ function deskActions() {
 		if (!option) return;
 		var pill = pillParts(option.tab);
 		var name = pill.badge || option.label;
-		pick.textContent = name + ' wählen';
-		change.textContent = name + ' mit Änderung';
-		submit.textContent = name + ' mit Änderung wählen';
+		pick.textContent = named(labels.choose, name);
+		change.textContent = named(labels.chooseChanged, name);
+		submit.textContent = named(labels.confirmChanged, name);
 		row.hidden = composing;
 		form.hidden = !composing;
 		pick.disabled = change.disabled = cancel.disabled = draft.disabled = sending;
@@ -1133,6 +1123,8 @@ function draw(answer) {
 		tabs.forEach(function (tab, index) {
 			var button = element('button');
 			var pill = pillParts(tab.label);
+			if (pill.badge !== undefined) button.classList.add('lead');
+			if (pill.title === undefined) button.classList.add('bare');
 			if (pill.badge !== undefined) button.append(element('b', '', pill.badge));
 			if (pill.badge !== undefined && pill.title !== undefined) button.append(' ');
 			if (pill.title !== undefined) button.append(element('span', '', pill.title));
@@ -1173,7 +1165,7 @@ function draw(answer) {
 		unfold(row, stage, legacyNodes(legacyText, query.getAll('l')));
 	} else if (ref) {
 		// The view of a question that shows no context yet: its button comes once the context shows,
-		// with the binding that comes with it. Until then the main button stays hidden.
+		// with the binding that comes with it. Until then its actions stay hidden.
 		fetchContext(viewUrl, viewInit, io).then(function (late) {
 			if (expired || !stage.isConnected) return;
 			if (!late) return say(labels.viewLate);
@@ -1238,10 +1230,6 @@ if (app) {
 		try { app.requestFullscreen(); } catch (error) {}
 	}
 	try { app.disableVerticalSwipes(); } catch (error) {}
-	invoke(main, 'onClick', function () {
-		var option = chosenOption();
-		if (option) choose(option);
-	});
 	bottom();
 	app.onEvent('themeChanged', function () { applyTheme(); frames.forEach(drawFrame); });
 	app.onEvent('activated', check);
@@ -1286,6 +1274,10 @@ export function shellPage(options: { labels: Labels; theme?: CssVars | undefined
 		viewError: labels.viewError,
 		viewLate: labels.viewLate,
 		choose: labels.choose,
+		chooseChanged: labels.chooseChanged,
+		confirmChanged: labels.confirmChanged,
+		changePrompt: labels.changePrompt,
+		cancel: labels.cancel,
 		chosen: labels.chosen,
 		closed: labels.closed,
 		question: labels.question,

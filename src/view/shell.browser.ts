@@ -38,7 +38,6 @@ window.Telegram = { WebApp: {
 	ready() {}, expand() {}, disableVerticalSwipes() {}, close() {},
 	openLink(url) { opened.push(url); }, openTelegramLink(url) { opened.push(url); },
 	onEvent(name, handler) { tgHandlers[name] = handler; },
-	MainButton: { setText() {}, onClick() {}, show() {}, hide() {}, enable() {}, disable() {} },
 } };`;
 
 for (const engine of [chromium, webkit])
@@ -774,13 +773,37 @@ for (const engine of [chromium, webkit])
 
 		const titled = (): Tab[] => ['A: Kompakt', 'B: Weit', 'C'].map((label) => ({ label, content: page(`<h1>${label}</h1>`) }));
 
-		test('Desk answer buttons have round ends and no line above them', async () => {
+		test('a pill spaces its tag like a chip avatar and its title like a chip label', async () => {
+			const tabs: Tab[] = ['A: Kompakt', 'Weit', 'C'].map((label) => ({ label, content: page(`<h1>${label}</h1>`) }));
+			const { page: view } = await open(tabs, { device: 'phone' });
+			const spacing = (name: string) => view.getByRole('tab', { name, exact: true }).evaluate((pill) => {
+				const box = pill.getBoundingClientRect();
+				const tag = pill.querySelector('b')?.getBoundingClientRect();
+				const title = pill.querySelector('span');
+				const range = document.createRange();
+				if (title) range.selectNodeContents(title);
+				const text = title ? range.getBoundingClientRect() : undefined;
+				return {
+					tagStart: tag && Math.round(tag.left - box.left),
+					tagTop: tag && Math.round(tag.top - box.top),
+					tagEnd: tag && !text ? Math.round(box.right - tag.right) : undefined,
+					between: tag && text ? Math.round(text.left - tag.right) : undefined,
+					textStart: !tag && text ? Math.round(text.left - box.left) : undefined,
+					textEnd: text && Math.round(box.right - text.right),
+				};
+			});
+			expect(await spacing('A Kompakt')).toEqual({ tagStart: 8, tagTop: 8, tagEnd: undefined, between: 8, textStart: undefined, textEnd: 16 });
+			expect(await spacing('Weit')).toEqual({ tagStart: undefined, tagTop: undefined, tagEnd: undefined, between: undefined, textStart: 16, textEnd: 16 });
+			expect(await spacing('C')).toEqual({ tagStart: 8, tagTop: 8, tagEnd: 8, between: undefined, textStart: undefined, textEnd: undefined });
+		});
+
+		test('view answer buttons have round ends and no line above them', async () => {
 			const { page: view } = await open(stacked([120, 120]), {
 				device: 'phone',
 				question: 'Welche Variante?',
-				choice: { desk: true, once: false, options: [{ index: 0, label: 'A', tab: 'A' }, { index: 1, label: 'B', tab: 'B' }] },
+				choice: { once: false, options: [{ index: 0, label: 'A', tab: 'A' }, { index: 1, label: 'B', tab: 'B' }] },
 			});
-			for (const label of ['A wählen', 'A mit Änderung']) {
+			for (const label of ['Choose A', 'A with changes']) {
 				const button = view.getByRole('button', { name: label, exact: true });
 				await button.waitFor();
 				const rounded = await button.evaluate((node) => {
@@ -797,7 +820,7 @@ for (const engine of [chromium, webkit])
 		test.each([
 			['light', 'rgb(27, 143, 205)', 'rgb(50, 152, 61)', 'rgb(241, 241, 246)'],
 			['dark', 'rgb(59, 110, 193)', 'rgb(49, 158, 49)', 'rgb(54, 46, 57)'],
-		] as const)('Desk controls match Telegram button colors in %s', async (colorScheme, primary, success, neutral) => {
+		] as const)('Desk controls match Telegram button colors and white labels in %s', async (colorScheme, primary, success, neutral) => {
 			const { page: view } = await open(stacked([120, 120]), {
 				device: 'phone', colorScheme, question: 'Welche Variante?', query: [['r', 'A'], ['c', 'B']],
 				choice: { desk: true, once: false, options: [{ index: 0, label: 'A', tab: 'A' }, { index: 1, label: 'B', tab: 'B' }] },
@@ -805,8 +828,12 @@ for (const engine of [chromium, webkit])
 			const fill = (control: ReturnType<Page['getByRole']>) => control.evaluate((node) => getComputedStyle(node).backgroundColor);
 			expect(await fill(view.getByRole('tab', { name: 'A' }).locator('b'))).toBe(primary);
 			expect(await fill(view.getByRole('tab', { name: 'B' }))).toBe(success);
-			expect(await fill(view.getByRole('button', { name: 'B wählen', exact: true }))).toBe(success);
-			expect(await fill(view.getByRole('button', { name: 'B mit Änderung', exact: true }))).toBe(neutral);
+			expect(await fill(view.getByRole('button', { name: 'Choose B', exact: true }))).toBe(success);
+			expect(await fill(view.getByRole('button', { name: 'B with changes', exact: true }))).toBe(neutral);
+			const ink = (control: ReturnType<Page['getByRole']>) => control.evaluate((node) => getComputedStyle(node).color);
+			expect(await ink(view.getByRole('tab', { name: 'A' }).locator('b'))).toBe('rgb(255, 255, 255)');
+			expect(await ink(view.getByRole('tab', { name: 'B' }))).toBe('rgb(255, 255, 255)');
+			expect(await ink(view.getByRole('button', { name: 'Choose B', exact: true }))).toBe('rgb(255, 255, 255)');
 		});
 
 		test('wrapping from the last tab restores the first tab’s launch inset', async () => {

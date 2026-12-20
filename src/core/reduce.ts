@@ -152,8 +152,8 @@ function choose(question: Question, event: Extract<QuestionEvent, { type: 'choic
 	if (question.status === 'closed' || question.status === 'sending') return stale(question, 'closed', []);
 	const key = `view:${event.id}`;
 	if (question.applied.includes(key)) return stale(question, 'repeat', []);
-	if (question.status === 'answered' && (answer.once || (question.answer.kind === 'choice' && question.answer.index === event.index))) return stale(question, 'repeat', []);
-	const picked: Answer = { kind: 'choice', index: event.index, label: option.label, ...(option.value !== undefined ? { value: option.value } : {}) };
+	if (question.status === 'answered' && (answer.once || (question.answer.kind === 'choice' && question.answer.index === event.index && question.answer.comment === event.comment))) return stale(question, 'repeat', []);
+	const picked: Answer = { kind: 'choice', index: event.index, label: option.label, ...(option.value !== undefined ? { value: option.value } : {}), ...(event.comment !== undefined ? { comment: event.comment } : {}) };
 	const user: User = { id: event.user.id, ...(event.user.name !== undefined ? { name: event.user.name } : {}) };
 	const next = { ...answered(question, picked, user, now, key), shown: raise(question.shown) };
 	return { question: next, calls: [], handled: handledAnswer(next) };

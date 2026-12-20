@@ -189,7 +189,7 @@ export function parseChoiceRecord(value: unknown): ChoiceRecord | undefined {
 	if (!isRecord(value) || value.v !== 1 || !isNat(value.expiresAt) || !isNat(value.index) || !isUser(value.user) || !isNat(value.at)) return undefined;
 	const { user, desk, comment } = value;
 	if (desk !== undefined && desk !== true) return undefined;
-	if (comment !== undefined && (desk !== true || !isChoiceComment(comment))) return undefined;
+	if (comment !== undefined && !isChoiceComment(comment)) return undefined;
 	return { v: 1, expiresAt: value.expiresAt, index: value.index, user: { id: user.id, ...(user.name !== undefined ? { name: user.name } : {}) }, at: value.at, ...(desk ? { desk } : {}), ...(comment !== undefined ? { comment } : {}) };
 }
 
