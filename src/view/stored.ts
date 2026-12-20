@@ -3,7 +3,7 @@ import { isBody, isUser } from '../core/guards.ts';
 import { CHOICE_ID, LIMITS, questionBodyIssue, REF, VIEW_ID } from '../core/shape.ts';
 import type { Body, ChoiceBinding, StoredView, StoredChoice } from '../core/types.ts';
 
-export const VERSION = '0.1.0';
+export const VERSION = '0.1.1';
 export const VIEW_FORMATS: readonly number[] = [1];
 export const HOST_FORMATS: readonly (number | string)[] = [...VIEW_FORMATS, 'answers'];
 export const CHOICE_LIMITS = { perRef: 32, life: 86_400_000, deskIndex: 79, comment: 2000 } as const;
