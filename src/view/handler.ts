@@ -4,7 +4,7 @@ import { CHOICE_ID } from '../core/shape.ts';
 import type { ChoiceBinding, Labels, StoredChoice, User } from '../core/types.ts';
 import { isPublicKey, verifyLaunchData } from './launch.ts';
 import { MEDIA_URL_LIFE, MEDIA_WAIT, mediaPath, mediaSigned, PLACEHOLDER_SVG, parseRange } from './media.ts';
-import { shellPage, shellPolicy, shellScriptHash } from './shell.ts';
+import { shellPage, shellPolicy, shellScriptHash, sourceHash } from './shell.ts';
 import {
 	bindingIssue,
 	boundTabs,
@@ -33,6 +33,7 @@ import {
 	VERSION,
 	VIEW_LIMITS,
 	type ViewRecord,
+	viewScripts,
 } from './stored.ts';
 import { type CssVars, parseTheme, themeIssue } from './theme.ts';
 
@@ -200,9 +201,15 @@ export function createViewHandler(config: ViewHandlerConfig): (request: Request)
 		}
 	}
 
+	async function pageHashes(id: string | null): Promise<string[]> {
+		const record = id !== null && isViewId(id) ? await viewOf(id).catch(() => undefined) : undefined;
+		return record ? [...new Set(await Promise.all(viewScripts(record.view).map(sourceHash)))] : [];
+	}
+
 	async function getShell(url: URL): Promise<Response> {
+		const policy = shellPolicy(url.origin, await shellScriptHash(), await pageHashes(url.searchParams.get('v')));
 		return new Response(shell, {
-			headers: { 'Content-Type': 'text/html; charset=utf-8', 'Content-Security-Policy': shellPolicy(url.origin, await shellScriptHash()), 'Cache-Control': 'no-store' },
+			headers: { 'Content-Type': 'text/html; charset=utf-8', 'Content-Security-Policy': policy, 'Cache-Control': 'no-store' },
 		});
 	}
 

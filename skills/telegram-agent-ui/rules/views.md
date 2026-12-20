@@ -79,6 +79,8 @@ telegram-agent-ui view put --tab Setup SETUP.md
 
 A `.html` tab shows in a frame that runs no script, follows no link and loads images from the view host alone. A page carries its CSS inline and names its images as files of the project, which `view put` uploads with it.
 
+An interactive page, such as a decision board with a copy button, runs its inline `<script>` elements when put with `--script`. It holds only code you wrote yourself, and no code or markup pasted from other sources. A script added at runtime runs only if its text matches an inline script of the view, and storage throws.
+
 **Incorrect:**
 
 ```html

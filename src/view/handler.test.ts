@@ -219,6 +219,7 @@ test('an upload without the key, over a limit or of a wrong type is refused and 
 		['a wrong key', putView(at, upload, 'upload-key-0123456789abcdeX'), 401],
 		['a label twice', putView(at, { ...upload, view: { v: 1, tabs: [tab('a'), tab('a')] } }), 400],
 		['a page with a script', putView(at, { ...upload, view: { v: 1, tabs: [tab('p', { page: '<p>x</p><SCRIPT>1</SCRIPT>' })] } }), 400],
+		['a page with script false', putView(at, { ...upload, view: { v: 1, tabs: [tab('p', { page: '<p>x</p>', script: false })] } }), 400],
 		['a body over one 25 MiB KV value', putView(at, { ...upload, view: { v: 1, tabs: [tab('big', { markdown: 'x'.repeat(25 * 1024 * 1024) })] } }), 413],
 		['998 media', putView(at, { ...upload, media: Array.from({ length: 998 }, () => media[0]) }), 400],
 		['a media entry over 25 MiB', putView(at, { ...upload, media: [{ type: 'video/mp4', size: 25 * 1024 * 1024 + 1 }] }), 400],
@@ -659,6 +660,19 @@ test('the shell carries one script, the policy with its sha256, and labels and t
 	expect(html).not.toContain('</script><b>');
 	const other = await shellOf({});
 	expect(other.response.headers.get('Content-Security-Policy')).toBe(response.headers.get('Content-Security-Policy'));
+});
+
+test('the shell of a view with a script page lists the hash of each inline script of its script pages', async () => {
+	const at = host();
+	const page = '<!-- <script> --><!--><textarea><script>no()</script></textarea><p>x</p><script>document.title = "ran";</script><SCRIPT type="module" data-x="a>b">\r\nlet a = 1;\r</SCRIPT >';
+	const view: StoredView = { v: 1, tabs: [{ label: 'Board', content: { page, script: true } }, { label: 'Plain', content: { page: '<p>y</p>' } }] };
+	expect((await putView(at, { generation: 'g1', expiresAt: Date.now() + DAY, media: [], view })).status).toBe(200);
+	const policyOf = async (query: string) => (await at.handle(raw(`GET /?${query} HTTP/1.1\nHost: views.example.com`))).headers.get('Content-Security-Policy') ?? '';
+	const plain = await policyOf(`v=${OTHER}`);
+	const hashes = ['document.title = "ran";', '\nlet a = 1;\n'].map((text) => `'sha256-${createHash('sha256').update(text).digest('base64')}'`);
+	expect(await policyOf(`v=${ID}`)).toBe(plain.replace(`'${PAGE_BRIDGE_HASH}'`, `'${PAGE_BRIDGE_HASH}' ${hashes.join(' ')}`));
+	expect(await policyOf('q=ask1')).toBe(plain);
+	expect((await open(at)).view).toEqual(view);
 });
 
 test('a configuration that cannot serve throws', () => {
