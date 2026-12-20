@@ -1,0 +1,173 @@
+# Reference
+
+Every entry, command, tool and hook of telegram-agent-ui. The [README](../README.md) shows how to install it and connect an agent. `facts/` holds the records the design rests on.
+
+## Core
+
+The entry `telegram-agent-ui` is the pure core: builders, `render`, `renderEdit`, `reduce`, `locate`, `classify` and `parseQuestion`. It makes no request and imports no Node API. A consumer runs the returned calls with its own transport and keeps the question in its own store, under a lock per question.
+
+```ts
+import { choice, reduce, render, renderEdit } from 'telegram-agent-ui';
+
+const spec = choice({ markdown: 'Merge `fix/lock` now?' }, [{ label: 'Merge', style: 'primary' }, { label: 'Wait' }]);
+const at = { chat: 111, ref: 'merge1' };
+
+// The calls that send it: the body with its buttons, then any files.
+const { steps, warnings } = render(spec, at);
+
+// The question's state, event by event.
+let { question } = reduce(undefined, { type: 'ask', spec, ...at, allow: [111] }, { now: Date.now() });
+({ question } = reduce(question, { type: 'sent', sent: { chat: 111, message: 632, files: [], ref: 'merge1' } }, { now: Date.now() }));
+
+// A tap from getUpdates: `calls` holds the toast, `handled` the answer.
+const { question: answered, calls, handled } = reduce(question, { type: 'input', update }, { now: Date.now() });
+
+// The edit that shows the mark on the picked button.
+if (answered && answered.shown.want > answered.shown.done) await call(renderEdit(answered));
+```
+
+Labels in another language go through `mergeLabels({ yes: 'Ja', no: 'Nein' })`, which checks each label once. The view labels `choose`, `chooseChanged` and `confirmChanged` put the option where `{option}` stands, or after a label without it.
+
+`createChat` is that loop over a transport and a store. It keeps nothing in memory that a restart needs: every method that touches a question takes the store's lock of `q:<ref>`, stores the new state and only then calls Telegram. `flush` repairs every message that does not show its question's state and delivers every answer that `onAnswer` has not received. Sends and edits of one chat start at least 1 s apart within a process. A non-photo attachment may have 50,000,000 bytes, the cloud Bot API's limit; `fileLimit: 2_000_000_000` raises it for a local server.
+
+```ts
+import { createChat, yesNo } from 'telegram-agent-ui';
+import { fileStore } from 'telegram-agent-ui/store/file';
+
+const chat = createChat({ call, store: fileStore(dir), chat: 111, onAnswer: async (answer) => console.log(answer.delivery, answer.answer) });
+
+const outcome = await chat.send(yesNo({ markdown: 'Deploy `main` now?' }), { meta: { session: 's1' } });
+// { kind: 'ok', ref: 'k7q2m4xa', status: 'pending', sent: { chat: 111, message: 632, files: [], ref: 'k7q2m4xa' }, warnings: [] }
+
+// In the one process that polls getUpdates, which stops on TokenRefused:
+await chat.flush({ restart: true }); // at start: repairs, and renews spent delivery attempts
+await chat.handle(update); // a tap: the toast, the stored answer, the mark on the button
+await chat.flush(); // onAnswer gets { ref, seq, answer, by, meta, delivery: 'k7q2m4xa:1' }
+
+// In any other process on the same store:
+await chat.wait('k7q2m4xa', { seconds: 10 }); // { status: 'answered', answer: { kind: 'choice', index: 0, label: 'Yes', value: 'yes' }, ... }
+```
+
+Bun imports the TypeScript sources. Node 20 and newer import the JavaScript and declarations in `dist/`, which `bun run build` writes; `bun run test:node` builds them, imports all 12 entries with `node` and runs the bin and its MCP server.
+
+## CLI
+
+`init` pairs a bot from @BotFather with your private chat. It reads the token from `TELEGRAM_BOT_TOKEN` or stdin, prints a link that opens the bot with `/start <code>`, and writes `$XDG_CONFIG_HOME/telegram-agent-ui/config.json` and the token in `.env` beside it, mode 0600.
+
+```sh
+telegram-agent-ui init
+# Open https://t.me/my_agent_bot?start=k2m4xa7qp3re on your phone and tap Start.
+# {"bot":{"id":222,"username":"my_agent_bot"},"chat":111,"users":[111],...}
+```
+
+`init` refuses with `conflict` while a listener of the bot runs, and keeps an `apiUrl` of an earlier config.
+
+`listen` is the one process that polls Telegram. It holds a lease on the store, so a second `listen` exits 5. `--on-answer` runs a shell command with each answer as JSON on stdin, until it exits 0 within 30 s; `--on-message` gets each message that answers nothing, such as a reply to a choice question, with the question's `ref`. Both get each item at least once: an item whose command fails 5 times waits, and `info` lists it until the next `listen` starts. A supervisor process ends a command at its deadline and when the listener dies.
+
+```sh
+telegram-agent-ui listen --on-answer 'my-router' --meta-key session
+```
+
+Only updates of the configured chat from a user of the config's `users` reach a command; any other update is counted, and `info` shows the count as `updates.refused`. A tap of another user on a question still gets the toast `You may not answer this question`, and a question keeps the users it was asked with. A message for `--on-message` is `{ kind: 'message', message, text?, caption?, replyTo?, ref?, files }`, or for a forward `{ kind: 'forward', message, replyTo?, ref?, forwarded: { origin, text?, caption?, links, files } }`: a forward's words, links and files sit under `forwarded` alone, and a forward never answers a question.
+
+`--on-update` is for a program that keeps its own reading of Telegram. Its command gets every update of the chat as Telegram sent it, `{ key, epoch, updateId, update, handled }`, where `handled` says what the listener did with it: an answer, a repeat, a stale tap, `ignored`, or `{ error }` for a shape it could not read. With it the listener also asks for edits and reactions. Each update is stored before the listener moves on, so the command gets it at least once under one `key`: `up:m:<chat>:<message id>` for a message, `up:c:<callback query id>` for a tap, and `up:u:<epoch>:<update id>` for an edit or a reaction. The epoch rises whenever the update ids start over: after 6 days without an update, and when the Bot API URL changes. Taps run in a lane of their own, up to 4 commands at once with a 10 s deadline, so a hanging command never holds a tap back; everything else runs one command at a time with a 30 s deadline, in the order of the update ids. A command that fails is retried after 30 s, doubling to 10 minutes, without holding back the updates after it; `info` lists it after 5 failures. An exit 0 means that the program stored the update.
+
+```sh
+telegram-agent-ui listen --on-update 'my-desk ingest -'
+```
+
+`fetch <file id>` downloads a file the user sent and prints `{ id, path, bytes, cached }`. It reads only a file id that a message of an allowed user in the chat carried, which the listener records; any other id is refused with `forbidden` before a request goes out. Files go to `media/` in the store, one copy per file: a second fetch, also of another file id of the same file, returns that copy. The cloud Bot API serves files up to 20 MB. With a local Bot API server, `localFiles` in the config, or `TELEGRAM_AGENT_UI_LOCAL_FILES`, names its file directory beside `apiUrl`, and `fetch` copies a file from there, up to 2,000 MB.
+
+`topic create <name>` makes a topic in the private chat and prints its id, which `send --topic <id>` and `ask --topic <id>` take; a lost answer is not sent again, since it could make a second topic. `topic icons` lists the icons a topic may have, and `topic icon <id> <custom emoji id>` sets one. They need topic mode, which a person turns on in @BotFather and `info` shows as `topics`.
+
+`ask` sends a question and returns at once. `wait` returns the answer, or `pending` after 10 s.
+
+```sh
+telegram-agent-ui ask -o Merge -o Wait --meta '{"session":"s1"}' question.md
+# {"ref":"k7q2m4xa","status":"pending","next":"push"}
+telegram-agent-ui wait k7q2m4xa --seconds 50
+# {"status":"answered","answer":{"kind":"choice","index":0,"label":"Merge"},"by":{"id":111,"name":"Dana"},"listener":{"alive":true}}
+```
+
+A body comes from a file or from `-` for stdin. A file must lie below the working directory or a directory of `publishRoots` in the config; a file outside them, a link that leaves them, a secret such as `.env`, and a working directory that is `/` or the home directory are refused before anything is sent.
+
+`send` and `ask` take `--file <path>` up to 10 times. Each file goes out as a reply to the message: png, jpg, jpeg and webp as photos, mp4 as videos, any other file as a document. 2 or more photos and videos arrive as one album, 2 or more documents as another, and the buttons stay on the message. Every file is read under the roots and refusals of a body file, and its size is checked, before the message is sent. A files step that fails after the message exits 4 and names the step; `ask` again with the same `--ref` sends nothing and names the missing files again.
+
+```sh
+telegram-agent-ui send --file shots/before.png --file shots/after.png --file report.pdf result.md
+# {"chat":111,"message":632,"files":[633,634,635]}
+```
+
+Every command prints one JSON object on stdout and exits 0, or prints `{ error, code?, message, ref? }` and exits 1 (refused), 2 (usage), 3 (no listener), 4 (uncertain), 5 (listener stopped), 6 (no config or a rejected token) or 7 (no view host). `send`, `edit`, `close` and `info --json` complete the set. `TELEGRAM_AGENT_UI_API_URL` points every command at another Bot API server, and `TELEGRAM_AGENT_UI_FAKE=<dir>` records every call in `<dir>/calls.jsonl` instead of sending it. `telegram-agent-ui/commands` holds the command table, and `telegram-agent-ui/telegram` holds `fetchCall`, `listen`, `fetchFile` and the topic functions for a program of its own. `listen({ chat, target, origin, allow, call, store, signal, onMessage?, onUpdate? })` takes the chat id whose updates its consumers see, the users they may come from, and a name of the Bot API server behind `call`, such as its URL, which it stores with its cursor. A bot on grammY uses `telegram-agent-ui/grammy` instead: `grammyCall(bot.api)` as the transport and `bot.use(grammyHandler(chat))` in its own loop.
+
+`telegram-agent-ui/store/memory` holds `memoryStore`, a store in memory with a lock per key. `telegram-agent-ui/store/file` holds `fileStore(dir)`, one JSON file per key in a directory of mode 0700, for Node and Bun on macOS and Linux, with a lock that several processes share. `telegram-agent-ui/testing` holds `fakeCall`, a transport that records calls and answers from a script, and `faultyStore`, a store that fails one chosen call before or after it runs.
+
+## Views
+
+A view is content a message cannot show, opened from the message as a Telegram Mini App: Markdown, a diff, a gallery of images and videos, or a page of your own HTML. It lives on a view host in your own Cloudflare account, which holds no bot token and calls nobody. `view deploy` deploys it with your `wrangler login`:
+
+```sh
+telegram-agent-ui view deploy
+# {"origin":"https://telegram-agent-ui-222.you.workers.dev","worker":"telegram-agent-ui-222","kv":"9f2c...","theme":false,"rotated":false}
+```
+
+It deploys the Worker of the installed package as `telegram-agent-ui-<bot id>` with wrangler 4.164.0 through npx, creates its KV namespace once, and sets the bot id, the allowed users and the view labels of the config. The upload key and the media key are made once and kept in the config's `.env`; `--rotate-keys` replaces both, and every media URL signed before ends. `TELEGRAM_AGENT_UI_UPLOAD_KEY` and `TELEGRAM_AGENT_UI_MEDIA_KEY` in the environment win over `.env`: such keys are deployed as they are, rotated in the environment, and refused by `--rotate-keys`. `--route views.example.com/*` serves it on a whole host of your own domain, `--zone example.com` names the Cloudflare zone of that host when wrangler cannot infer it, `--account <id>` or `CLOUDFLARE_ACCOUNT_ID` picks one of several accounts, and `--theme <file>` takes a shadcn `cssVars` theme as JSON; `--no-theme` drops it. The origin, account, route and theme go into the config, and a later `view deploy` reuses them, so a sent button keeps its address.
+
+`view deploy` passes the environment on to wrangler, so a changed `XDG_CONFIG_HOME` hides wrangler's own login.
+
+`view put` publishes a view, one `--tab <label> <file>` per tab, and prints its id. A tab is a `.md`, `.diff`, `.patch` or `.html` file below the roots, refused like a body file outside them, and a png, jpg, webp, gif or mp4 image it names goes up with it. `--tab <label> <file>...` with png, jpg, jpeg, webp, gif and mp4 files is a gallery tab: the view shows the images and plays each video inline, seeking through the host's `Range` answers. `send --view <id>` and `ask --view <id>` give the message a button that opens the view. A question's body shows above the tab row: its first two lines, flowing around a chevron button at the top right. A tap on the chevron or on the text slides the rest in and pushes the page down; a second tap on the chevron or Escape slides it out. A body of two lines shows whole, without the button. An option whose label equals a tab label opens that tab once it is picked.
+
+```sh
+telegram-agent-ui view put --title 'Settings page' --tab Compact mocks/compact.html --tab Wide mocks/wide.html
+# {"id":"Zr8kQ2vT0mN4xW6yB1cD3e","url":"https://telegram-agent-ui-222.you.workers.dev/?v=Zr8kQ2vT0mN4xW6yB1cD3e","expiresAt":1795583991071,"files":[...]}
+telegram-agent-ui ask --view Zr8kQ2vT0mN4xW6yB1cD3e -o Compact -o Wide question.md
+```
+
+`ask --answer-in view` moves the pick into the view: each option binds the tab of its label, the message carries the view button alone, and the bottom of the view shows `Choose` with the option of the open tab and `with changes`, which takes a comment of up to 2000 characters. The answer carries that comment as `comment`. The view host stores the pick, and the listener applies it within about 3 s, plus up to 60 s while Cloudflare KV shows a new key. After the pick the view button reads `✓` and the option. Before the message goes out, the view host must list the format `answers`, show every bound tab and store the question with its options; otherwise `ask` sends nothing and exits 7. Such a question closes when its view expires. Once it is closed, by `close` or by its expiry, the view hides these buttons and takes no pick. Telegram's own control at the top closes a view.
+
+A view lives 7 days, `--ttl <days>` up to 3650. `--replace <id>` publishes under an earlier view's id, so its sent buttons open the new view, and warns for each earlier tab label that is missing. A tab that an open question answered in the view binds stays: a replacement without it is refused, and so is one that expires before such a question. `--raw` shows each page tab as its file has it, without the theme's colours, font and body margin. `--dry-run` prints the files and the roots and uploads nothing. `view delete <id>` removes a view. `view context <id> --ref <ref> <file.md>` puts a Markdown question of up to 32,768 characters above the tabs of the view for a message that opens the view with that ref, except for an open question answered in that view, and `view status <id>` prints its tab labels and expiry, or `missing: true`.
+
+A view opens only for launch data that Telegram signed for an allowed user within the last 600 s. A page shows in a frame whose `sandbox` allows scripts alone, behind a policy that runs only the view's own bridge script: the page's scripts do not run, it loads nothing from another host, and it reaches neither the launch data nor the view around it. In a view of several tabs, a pill, a left or right key and a tap in the outer quarter of a page jump to the next tab at once, wrapping; a swipe moves through them. A tap on a link, a control or a selection stays with the page. Every page follows the shown page's vertical position as a share of its main scroll range. `telegram-agent-ui/view/handler` holds `createViewHandler`, the host as a function from a `Request` to a `Response` over a storage of `get`, `put`, `delete` and `list`, for any runtime with the Fetch API; `telegram-agent-ui/worker` is that function on Cloudflare KV.
+
+`telegram-agent-ui/view` holds the publisher's side: `prepareView(input, { roots })` reads and checks a view without a request, and `viewClient({ origin, uploadKey })` publishes it. `createChat({ ..., viewOrigin, views: viewClient(...) })` stores each question's body for its view and refuses an option's `tab` that the view lacks. `listen({ ..., views })` applies the picks made in views. `telegram-agent-ui/files` holds `readPublishable(paths, { roots })`, which opens each file once, checks it on its handle and reads it from that handle.
+
+## MCP
+
+`telegram-agent-ui mcp` serves the tools `get_status`, `send_message`, `edit_message`, `ask_question`, `get_answer`, `close_question`, `publish_view` and `fetch_file` over stdio, one per command above. `send_message` and `ask_question` take a `topic`. A tool takes its command's input and returns the command's JSON as text and as `structuredContent`, with `isError` on a failure. `ask_question` refuses without a live listener, and takes `answerIn: 'view'` for a pick inside the view, with each option a label or `{ label, tab }`, and `get_answer` waits 10 s by default, at most 50 s. A body file is an absolute path in `bodyFile`, below a root the client reports or a directory of `publishRoots`, and so is each attachment in `files` of `send_message` and `ask_question`. `publish_view` uploads files to the view host in your Cloudflare account, each tab's `file` an absolute path below those roots; the picture files of one label form a gallery tab, each with an optional `caption`.
+
+`mcp init --client <claude|cursor|vscode|codex|opencode>` writes the entry `npx telegram-agent-ui@latest mcp` into the client's user config and installs nothing. A config that cannot take the entry with every other setting kept is refused with `client-config` and left as it was. A second run changes nothing.
+
+```sh
+telegram-agent-ui mcp init --client claude
+# {"client":"claude","path":"/Users/you/.claude.json","entry":{"type":"stdio","command":"npx","args":["telegram-agent-ui@latest","mcp"]},"changed":true}
+```
+
+| Client | File |
+| --- | --- |
+| `claude` | `~/.claude.json`, or `.claude.json` in `$CLAUDE_CONFIG_DIR` |
+| `cursor` | `~/.cursor/mcp.json` |
+| `vscode` | `mcp-config.json` in `$COPILOT_HOME`, default `~/.copilot` |
+| `codex` | `config.toml` in `$CODEX_HOME`, default `~/.codex` |
+| `opencode` | `opencode/opencode.json` in `$XDG_CONFIG_HOME`, default `~/.config` |
+
+## Harness
+
+`hook permission-request --client <claude|codex>` is the `PermissionRequest` hook of Claude Code and Codex. It reads the tool call on stdin, asks on Telegram with `Allow` and `Deny`, and prints the decision with exit 0. The message names the tool and shows the whole call: a shell command, a file tool's paths and its whole change, each with its other fields as JSON, and any other tool's input as JSON. An input too long for a question gets no approval: the command sends `labels.tooLong`. For Claude Code it prints `{}`, no decision, and Claude Code asks at its terminal. For Codex it prints a denial that says the input was too long to approve on Telegram. The question takes answers for `--seconds`, 570 by default and at most. Then it closes and the command prints a denial, 30 s before the harness cancels the hook at 600 s. No listener, no config, stdin it cannot read, a refused send and every error also print a denial. Each run asks its own question and reads only that question's answer. Its ref starts with `hook-`: `edit`, `close`, `wait`, `ask --ref` and their tools refuse such a ref in any letter case, and `info` leaves the question out. A question whose stored body changed after the send is denied.
+
+`hook notification --client claude` sends Claude Code's notification text when an agent waits for input, `agent_needs_input`, or for a permission, `permission_prompt`, and nothing for other types. Codex has no notification hook.
+
+`hook init --client <claude|codex>` writes the hooks into the harness's user settings and keeps every other key and handler of the file. It refuses with `other-hook` while that file, or another layer the harness loads for the directory you run it in, holds another `PermissionRequest` handler, and so does an entry of this package in another layer, which it does not change: both harnesses let another handler's allow stand when this hook gives no decision. For Claude Code it reads `.claude/settings.json` and `.claude/settings.local.json` there and the local file at the repository root; for Codex `config.toml` in `$CODEX_HOME` and `hooks.json` and `config.toml` in each `.codex` from the repository root down to that directory. Its output lists them as `checked`. Run it again in each project you use with the hook. Each entry runs the absolute paths of the runtime and of the installed package's bin, so a release changes the hook only once you install it, and no npm or project npm config runs on the way. Run it from an install, `npm i -g telegram-agent-ui` or a project's own: from an npx cache it refuses with `npx-cache`. From then on the input of every tool call that asks for a permission goes to Telegram, and `hook init` says so before it writes. A second run changes nothing.
+
+```sh
+telegram-agent-ui hook init --client claude
+# {"client":"claude","path":"/Users/you/.claude/settings.json","hooks":{"PermissionRequest":[...],"Notification":[...]},"changed":true}
+```
+
+| Client | File | Hooks |
+| --- | --- | --- |
+| `claude` | `~/.claude/settings.json`, or `settings.json` in `$CLAUDE_CONFIG_DIR` | `PermissionRequest` with `timeout: 600` and `onFailure: "block"` for every tool except `AskUserQuestion` and `ExitPlanMode`, and `Notification` for the two types above. Needs Claude Code 2.1.295 or later: `hook init` refuses an older one with `client-version` |
+| `codex` | `hooks.json` in `$CODEX_HOME`, default `~/.codex` | `PermissionRequest` with `timeout: 600`. Codex runs a new hook once you trust it in `/hooks` |
+
+The supported setup has this hook as the only `PermissionRequest` handler that can allow, in every settings file the harness reads. A hook that fails or times out then allows nothing: Claude Code denies the call through `onFailure: "block"`, and Codex goes on with its own approval flow. Claude Code applies its deny and ask rules after an allow from the hook.
+
+The hook guards the approval against an agent that reaches Telegram only through this package's commands and MCP tools, or that the harness's sandbox confines. A process of the same user that can write the store or read the bot token can forge an approval.
