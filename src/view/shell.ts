@@ -47,8 +47,8 @@ const STYLE = `
 	--choice-primary: light-dark(#1b8fcd, #3b6ec1);
 	--choice-success: light-dark(#32983d, #319e31);
 	--choice-neutral: light-dark(var(--tg-theme-secondary-bg-color, #f1f1f6), #362e39);
-	--choice-on-primary: light-dark(#111, #fff);
-	--choice-on-success: #111;
+	--choice-on-primary: #fff;
+	--choice-on-success: #fff;
 	--choice-open: color-mix(in srgb, var(--choice-primary) 18%, var(--background));
 }
 :root.dark { ${declarations('dark')} color-scheme: dark; --choice-open: color-mix(in srgb, var(--choice-primary) 54%, var(--background)); }

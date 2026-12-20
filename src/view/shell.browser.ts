@@ -820,7 +820,7 @@ for (const engine of [chromium, webkit])
 		test.each([
 			['light', 'rgb(27, 143, 205)', 'rgb(50, 152, 61)', 'rgb(241, 241, 246)'],
 			['dark', 'rgb(59, 110, 193)', 'rgb(49, 158, 49)', 'rgb(54, 46, 57)'],
-		] as const)('Desk controls match Telegram button colors in %s', async (colorScheme, primary, success, neutral) => {
+		] as const)('Desk controls match Telegram button colors and white labels in %s', async (colorScheme, primary, success, neutral) => {
 			const { page: view } = await open(stacked([120, 120]), {
 				device: 'phone', colorScheme, question: 'Welche Variante?', query: [['r', 'A'], ['c', 'B']],
 				choice: { desk: true, once: false, options: [{ index: 0, label: 'A', tab: 'A' }, { index: 1, label: 'B', tab: 'B' }] },
@@ -830,6 +830,10 @@ for (const engine of [chromium, webkit])
 			expect(await fill(view.getByRole('tab', { name: 'B' }))).toBe(success);
 			expect(await fill(view.getByRole('button', { name: 'Choose B', exact: true }))).toBe(success);
 			expect(await fill(view.getByRole('button', { name: 'B with changes', exact: true }))).toBe(neutral);
+			const ink = (control: ReturnType<Page['getByRole']>) => control.evaluate((node) => getComputedStyle(node).color);
+			expect(await ink(view.getByRole('tab', { name: 'A' }).locator('b'))).toBe('rgb(255, 255, 255)');
+			expect(await ink(view.getByRole('tab', { name: 'B' }))).toBe('rgb(255, 255, 255)');
+			expect(await ink(view.getByRole('button', { name: 'Choose B', exact: true }))).toBe('rgb(255, 255, 255)');
 		});
 
 		test('wrapping from the last tab restores the first tab’s launch inset', async () => {
