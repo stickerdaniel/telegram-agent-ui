@@ -2,6 +2,13 @@
 
 <!-- towncrier release notes start -->
 
+## 0.1.1 (2026-12-20)
+
+### Bug Fixes
+
+- Runs on version 2.5.0 of the MCP server SDK and 5.2.0 of the grammY Bot API types. ([#17](https://github.com/stickerdaniel/telegram-agent-ui/pull/17))
+
+
 ## 0.1.0 (2026-12-20)
 
 ### Features

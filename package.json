@@ -1,7 +1,7 @@
 {
 	"name": "telegram-agent-ui",
 	"license": "Apache-2.0",
-	"version": "0.1.0",
+	"version": "0.1.1",
 	"description": "Ask your human on Telegram from a coding agent: buttons, replies, views and permission prompts for Claude Code, Codex and any MCP client.",
 	"keywords": [
 		"telegram",
