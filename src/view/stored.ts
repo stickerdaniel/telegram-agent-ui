@@ -76,10 +76,11 @@ function contentIssue(content: unknown, media: readonly MediaEntry[]): string | 
 	if (isRecord(content) && 'markdown' in content && Object.keys(content).every((key) => key === 'markdown' || key === 'media')) {
 		return isString(content.markdown) ? mapIssue(content.media, media) : 'markdown is text';
 	}
-	if (isRecord(content) && 'page' in content && Object.keys(content).every((key) => key === 'page' || key === 'raw')) {
+	if (isRecord(content) && 'page' in content && Object.keys(content).every((key) => key === 'page' || key === 'raw' || key === 'script')) {
 		if (!isString(content.page)) return 'page is text';
 		if (content.raw !== undefined && content.raw !== true) return 'raw is true or absent';
-		return /<script/i.test(content.page) ? 'a page may hold no <script' : undefined;
+		if (content.script !== undefined && content.script !== true) return 'script is true or absent';
+		return content.script !== true && /<script/i.test(content.page) ? 'a page may hold no <script without script: true' : undefined;
 	}
 	if (!isRecord(content) || Object.keys(content).length !== 1) return 'a tab content is one of markdown, diff, page and gallery';
 	if ('diff' in content) return isString(content.diff) ? undefined : 'diff is text';
@@ -215,3 +216,78 @@ export const isViewId = (id: string) => VIEW_ID.test(id);
 export const isRef = (ref: string) => REF.test(ref);
 
 export const tabLabels = (view: StoredView) => view.tabs.map((tab) => tab.label);
+
+const MARKUP = /<!--|<[!?/]|<([a-z][^\t\n\f />]*)/gi;
+const RAW_TEXT = new Set(['style', 'textarea', 'title', 'xmp', 'iframe', 'noembed', 'noframes', 'noscript']);
+const SCRIPT_DATA = /<!--|-->|<(\/?)script(?=[\t\n\f />])/gi;
+
+function tagEnd(text: string, from: number): number {
+	let value = false;
+	for (let at = from; at < text.length; at++) {
+		const char = text[at];
+		if (char === '>') return at + 1;
+		if (char === '=') value = true;
+		else if (value && (char === '"' || char === "'")) {
+			const close = text.indexOf(char, at + 1);
+			if (close < 0) return -1;
+			at = close;
+			value = false;
+		} else if (!'\t\n\f '.includes(char ?? '')) value = false;
+	}
+	return -1;
+}
+
+function commentEnd(text: string, from: number): number {
+	const short = /^-?>/.exec(text.slice(from, from + 2));
+	if (short) return from + short[0].length;
+	const end = /--!?>/g;
+	end.lastIndex = from;
+	const found = end.exec(text);
+	return found === null ? -1 : found.index + found[0].length;
+}
+
+function scriptEnd(text: string, from: number): number {
+	const token = new RegExp(SCRIPT_DATA.source, 'gi');
+	token.lastIndex = from;
+	let state: 'data' | 'escaped' | 'double' = 'data';
+	for (let found = token.exec(text); found !== null; found = token.exec(text)) {
+		if (found[0] === '<!--') {
+			if (state === 'data' && !/^-*>/.test(text.slice(token.lastIndex, token.lastIndex + 64))) state = 'escaped';
+		} else if (found[0] === '-->') state = 'data';
+		else if (found[1] === '/') {
+			if (state !== 'double') return found.index;
+			state = 'escaped';
+		} else if (state === 'escaped') state = 'double';
+	}
+	return -1;
+}
+
+export function inlineScripts(page: string): string[] {
+	const text = page.replace(/\r\n?/g, '\n');
+	const markup = new RegExp(MARKUP.source, 'gi');
+	const scripts: string[] = [];
+	for (let found = markup.exec(text); found !== null; found = markup.exec(text)) {
+		const after = found.index + found[0].length;
+		const name = found[1]?.toLowerCase();
+		const next = name !== undefined ? tagEnd(text, after) : found[0] === '<!--' ? commentEnd(text, after) : text.indexOf('>', after) + 1;
+		if (next <= 0 || name === 'plaintext') break;
+		markup.lastIndex = next;
+		if (name === 'script') {
+			const end = scriptEnd(text, next);
+			if (end < 0) break;
+			const script = text.slice(next, end);
+			scripts.push(script);
+			if (script.includes('<![CDATA[')) scripts.push(script.replace(/<!\[CDATA\[|\]\]>/g, ''));
+			markup.lastIndex = end;
+		} else if (name !== undefined && RAW_TEXT.has(name)) {
+			const closing = new RegExp(`</${name}(?=[\\t\\n\\f />])`, 'gi');
+			closing.lastIndex = next;
+			const close = closing.exec(text);
+			if (close === null) break;
+			markup.lastIndex = close.index;
+		}
+	}
+	return scripts;
+}
+
+export const viewScripts = (view: StoredView) => view.tabs.flatMap(({ content }) => ('page' in content && content.script === true ? inlineScripts(content.page) : []));

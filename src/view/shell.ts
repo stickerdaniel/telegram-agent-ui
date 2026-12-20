@@ -186,15 +186,16 @@ function choiceId(bytes) {
 }
 
 // The policy of a page, as the meta element in front of its markup states it.
-function pagePolicy(origin) {
-	return "default-src 'none'; script-src '" + BRIDGE_HASH + "'; style-src 'unsafe-inline'; img-src data: " + origin + '; media-src data: ' + origin + '; font-src data:';
+function pagePolicy(origin, script) {
+	return "default-src 'none'; script-src " + (script ? "'unsafe-inline'" : "'" + BRIDGE_HASH + "'") + "; style-src 'unsafe-inline'; img-src data: " + origin + '; media-src data: ' + origin + '; font-src data:';
 }
 
 // What a page's srcdoc starts with: the doctype, the page policy, a viewport, the bridge in a view
 // of several tabs, and, unless the page is raw, the resolved theme as a :root block with a base
-// rule for the body.
-function pagePrefix(origin, vars, dark, raw, bridge) {
-	var head = '<!doctype html><meta http-equiv="Content-Security-Policy" content="' + pagePolicy(origin) + '"><meta name="viewport" content="width=device-width, initial-scale=1">' +
+// rule for the body. A script page runs inline scripts as far as the shell policy, which it
+// inherits, lists their hashes.
+function pagePrefix(origin, vars, dark, raw, bridge, script) {
+	var head = '<!doctype html><meta http-equiv="Content-Security-Policy" content="' + pagePolicy(origin, script) + '"><meta name="viewport" content="width=device-width, initial-scale=1">' +
 		(bridge ? '<script>' + BRIDGE + '<\/script>' : '');
 	if (raw) return head;
 	var lines = Object.keys(vars).map(function (name) { return '--' + name + ': ' + vars[name] + ';'; }).join(' ');
@@ -811,7 +812,7 @@ function resolved() {
 	return resolveVars(VARS.concat(themed), function (name) { return style.getPropertyValue('--' + name); });
 }
 function drawFrame(entry) {
-	entry.frame.srcdoc = pagePrefix(location.origin, resolved(), dark(), entry.raw, tabs.length > 1) + entry.page;
+	entry.frame.srcdoc = pagePrefix(location.origin, resolved(), dark(), entry.raw, tabs.length > 1, entry.script) + entry.page;
 }
 function place(entry) {
 	if (entry && entry.frame.contentWindow) entry.frame.contentWindow.postMessage({ type: 'view-position', ratio: ratio }, '*');
@@ -944,7 +945,8 @@ function fill(panel, content, media, index) {
 		if (page) {
 			var frame = document.createElement('iframe');
 			frame.setAttribute('sandbox', 'allow-scripts');
-			var entry = { frame: frame, page: resolveMedia(content.page, urls), raw: content.raw === true, index: index };
+			if (content.script === true) frame.setAttribute('allow', 'clipboard-write');
+			var entry = { frame: frame, page: resolveMedia(content.page, urls), raw: content.raw === true, script: content.script === true, index: index };
 			frame.addEventListener('load', function () { place(entry); });
 			frames.push(entry);
 			drawFrame(entry);
@@ -1231,7 +1233,10 @@ if (app) {
 	}
 	try { app.disableVerticalSwipes(); } catch (error) {}
 	bottom();
-	app.onEvent('themeChanged', function () { applyTheme(); frames.forEach(drawFrame); });
+	app.onEvent('themeChanged', function () {
+		applyTheme();
+		frames.forEach(function (entry) { if (!entry.script) drawFrame(entry); });
+	});
 	app.onEvent('activated', check);
 }
 var viewUrl = '/api/view?v=' + encodeURIComponent(viewId || '') + (ref ? '&q=' + encodeURIComponent(ref) : '');
@@ -1253,14 +1258,19 @@ if (!initData || !viewId) {
 
 export const SHELL_SCRIPT = `\n(function () {\n'use strict';\n${SHELL_LIB}${SHELL_MAIN}})();\n`;
 
+export async function sourceHash(text: string): Promise<string> {
+	const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+	return `sha256-${btoa(String.fromCharCode(...new Uint8Array(digest)))}`;
+}
+
 let hashed: Promise<string> | undefined;
 export function shellScriptHash(): Promise<string> {
-	hashed ??= crypto.subtle.digest('SHA-256', new TextEncoder().encode(SHELL_SCRIPT)).then((digest) => `sha256-${btoa(String.fromCharCode(...new Uint8Array(digest)))}`);
+	hashed ??= sourceHash(SHELL_SCRIPT);
 	return hashed;
 }
 
-export const shellPolicy = (origin: string, hash: string) =>
-	`default-src 'none'; script-src '${hash}' '${PAGE_BRIDGE_HASH}' https://telegram.org; style-src 'unsafe-inline'; img-src data: ${origin}; media-src data: ${origin}; font-src data:; connect-src 'self'; frame-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'`;
+export const shellPolicy = (origin: string, hash: string, pages: readonly string[] = []) =>
+	`default-src 'none'; script-src '${hash}' '${PAGE_BRIDGE_HASH}'${pages.map((page) => ` '${page}'`).join('')} https://telegram.org; style-src 'unsafe-inline'; img-src data: ${origin}; media-src data: ${origin}; font-src data:; connect-src 'self'; frame-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'`;
 
 const dataBlock = (value: unknown) => JSON.stringify(value).replaceAll('<', '\\u003c');
 

@@ -4,7 +4,7 @@ import { isRecord, isString } from '../core/check.ts';
 import type { PreparedView, Publishable, StoredContent, StoredView, Warning } from '../core/types.ts';
 import { FileRefused, type FileRefusal, openPublishable, typeOf } from '../files/roots.ts';
 import { htmlAttributes, type ImageRef, markdownImages } from './images.ts';
-import { isMediaType, type MediaEntry, type MediaType, mediaIssue, sniff, VIEW_LIMITS, viewIssue } from './stored.ts';
+import { inlineScripts, isMediaType, type MediaEntry, type MediaType, mediaIssue, sniff, VIEW_LIMITS, viewIssue } from './stored.ts';
 
 export type ViewInput = { title?: string; tabs: TabInput[] };
 export type TabInput = { label: string; content: ContentInput };
@@ -25,6 +25,7 @@ const SOURCES = new Set(['src', 'poster']);
 const SOURCE_SET = 'srcset';
 const EVENT_HANDLER = /<[a-z][^>]*\son[a-z]+\s*=/i;
 const LINK = /<a\b[^>]*\bhref\s*=/i;
+const MEDIA_REF = /\bmedia:(\d{1,2})(?!\d)/g;
 
 const isLocal = (ref: string) => ref !== '' && !/^[a-z][a-z0-9+.-]*:/i.test(ref) && !ref.startsWith('//') && !ref.startsWith('#');
 const isRemote = (ref: string) => /^(?:https?:)?\/\//i.test(ref);
@@ -69,7 +70,7 @@ function contentIssue(content: unknown): string | undefined {
 	return content.gallery.every(item) ? undefined : 'a gallery is a list of { path, caption? }';
 }
 
-export async function prepareView(input: ViewInput, options: { roots: string[]; raw?: boolean }): Promise<Prepared> {
+export async function prepareView(input: ViewInput, options: { roots: string[]; raw?: boolean; script?: boolean }): Promise<Prepared> {
 	const issue = inputIssue(input);
 	if (issue !== undefined) return refused(issue);
 	const cwd = process.cwd();
@@ -163,8 +164,8 @@ export async function prepareView(input: ViewInput, options: { roots: string[]; 
 	}
 
 	async function pageOf(text: string, base: string, label: string): Promise<{ text: string } | FileRefusal> {
-		if (/<script/i.test(text)) return refused(`tab "${label}": a page may hold no <script`);
-		if (EVENT_HANDLER.test(text)) warn('event-handler', `tab "${label}": a page runs no script, so its inline event handlers do nothing`);
+		if (!options.script && /<script/i.test(text)) return refused(`tab "${label}": a page may hold no <script without --script`);
+		if (EVENT_HANDLER.test(text)) warn('event-handler', options.script ? `tab "${label}": inline event handlers do nothing, so a script adds its listeners` : `tab "${label}": a page runs no script, so its inline event handlers do nothing`);
 		if (LINK.test(text)) warn('link', `tab "${label}": a page follows no link`);
 		const attributes = htmlAttributes(text);
 		for (const { name, value } of attributes.filter((attribute) => attribute.name === SOURCE_SET)) {
@@ -176,7 +177,7 @@ export async function prepareView(input: ViewInput, options: { roots: string[]; 
 		return resolveImages(text, base, refs);
 	}
 
-	const pageContent = (page: string): StoredContent => (options.raw ? { page, raw: true } : { page });
+	const pageContent = (page: string): StoredContent => ({ page, ...(options.raw ? { raw: true } : {}), ...(options.script ? { script: true } : {}) });
 
 	async function contentOf(tab: TabInput): Promise<StoredContent | FileRefusal> {
 		const { content, label } = tab;
@@ -213,6 +214,9 @@ export async function prepareView(input: ViewInput, options: { roots: string[]; 
 			if ('kind' in content) return content;
 			tabs.push({ label: tab.label, content });
 		}
+		const rewritten = (script: string) => [...script.matchAll(MEDIA_REF)].some((ref) => Number(ref[1]) < media.length);
+		const named = tabs.find(({ content }) => 'page' in content && content.script === true && inlineScripts(content.page).some(rewritten));
+		if (named !== undefined) return refused(`tab "${named.label}": a script names media:<index> or a local image, which the view rewrites into a media URL, so the script would not run`);
 		const view: StoredView = { v: 1, ...(input.title !== undefined ? { title: input.title } : {}), tabs };
 		const entries: MediaEntry[] = media.map(({ type, bytes }) => ({ type, size: bytes.length }));
 		const problem = mediaIssue(entries) ?? viewIssue(view, entries);

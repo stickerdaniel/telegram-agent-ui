@@ -228,6 +228,21 @@ test('prepareView refuses a path outside the roots, a secret, a link that leaves
 	expect(await prepareView({ tabs: [{ label: 'A', content: { gallery: [{ path: join(at.dir, 'fake.png') }] } }] }, { roots })).toMatchObject({ kind: 'refused', code: 'shape' });
 });
 
+test('prepareView keeps the script of a page with script, and refuses a script that names an image it would rewrite', async () => {
+	const at = project();
+	const page = '<p>Board</p><script>document.title = "ran";</script>';
+	const ready = await prepareView({ tabs: [{ label: 'A', content: { page } }] }, { roots: at.roots, script: true });
+	expect(ready).toMatchObject({ kind: 'ok', prepared: { view: { tabs: [{ label: 'A', content: { page, script: true } }] } } });
+	const handled = await prepareView({ tabs: [{ label: 'A', content: { page: `<button onclick="go()">Go</button>${page}` } }] }, { roots: at.roots, script: true });
+	expect(handled).toMatchObject({ kind: 'ok', warnings: [{ code: 'event-handler', message: expect.stringContaining('a script adds its listeners') }] });
+	const counted = '<script>const stats = {media:0};</script>';
+	expect(await prepareView({ tabs: [{ label: 'A', content: { page: counted } }] }, { roots: at.roots, script: true })).toMatchObject({ kind: 'ok' });
+	const gallery = { label: 'G', content: { gallery: [{ path: join(at.dir, 'shots', 'a.png') }] } };
+	expect(await prepareView({ tabs: [{ label: 'A', content: { page: counted } }, gallery] }, { roots: at.roots, script: true })).toMatchObject({ kind: 'refused', code: 'shape', reason: expect.stringContaining('tab "A"') });
+	const named = { tabs: [{ label: 'A', content: { page: '<script>var html = "<img src=shots/a.png>";</script>', base: at.dir } }] };
+	expect(await prepareView(named, { roots: at.roots, script: true })).toMatchObject({ kind: 'refused', code: 'shape', reason: expect.stringContaining('media:<index>') });
+});
+
 test('put writes every media object before the view object, under a new id of 22 characters, and a repeat is safe', async () => {
 	const at = project();
 	const server = host();

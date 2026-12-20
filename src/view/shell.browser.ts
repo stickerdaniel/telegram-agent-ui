@@ -15,7 +15,7 @@ const DEVICES = {
 } satisfies Record<string, BrowserContextOptions>;
 type Device = keyof typeof DEVICES;
 type Tab = { label: string; content: StoredContent };
-type Options = { device?: Device; colorScheme?: 'light' | 'dark'; reducedMotion?: 'reduce'; wanted?: string; answer?: unknown; delayMedia?: number; holdImages?: Promise<void>; media?: { type: string; bytes: Uint8Array<ArrayBuffer> }[]; question?: string; choice?: ChoiceBinding; late?: boolean; query?: [string, string][] };
+type Options = { device?: Device; colorScheme?: 'light' | 'dark'; reducedMotion?: 'reduce'; wanted?: string; answer?: unknown; delayMedia?: number; holdImages?: Promise<void>; media?: { type: string; bytes: Uint8Array<ArrayBuffer> }[]; question?: string; choice?: ChoiceBinding; late?: boolean; query?: [string, string][]; permissions?: string[] };
 
 const page = (html: string): StoredContent => ({ page: html });
 const STYLE = '<style>html, body { margin: 0; } p, a, button, div { display: block; width: 100%; height: 40px; margin: 0; padding: 0; border: 0; }</style>';
@@ -70,7 +70,7 @@ for (const engine of [chromium, webkit])
 				return upload(`/api/view/${ID}/context/ask1`, JSON.stringify(opts.choice ? { body, choice: opts.choice } : body));
 			};
 			if (opts.question !== undefined && !opts.late) expect((await ask()).status).toBe(200);
-			context = await browser.newContext({ ...DEVICES[opts.device ?? 'desktop'], ...(opts.reducedMotion ? { reducedMotion: opts.reducedMotion } : {}) });
+			context = await browser.newContext({ ...DEVICES[opts.device ?? 'desktop'], ...(opts.reducedMotion ? { reducedMotion: opts.reducedMotion } : {}), ...(opts.permissions ? { permissions: opts.permissions } : {}) });
 			context.setDefaultTimeout(5000);
 			const initData = await launch();
 			const requests: string[] = [];
@@ -90,6 +90,7 @@ for (const engine of [chromium, webkit])
 				return route.fulfill({ status: response.status, headers: Object.fromEntries(response.headers), body: Buffer.from(await response.arrayBuffer()) });
 			});
 			const tab = await context.newPage();
+			tab.on('websocket', (socket) => requests.push(socket.url()));
 			const search = new URLSearchParams({ v: ID, ...(opts.wanted ? { t: opts.wanted } : {}), ...(opts.question !== undefined ? { q: 'ask1' } : {}) });
 			for (const [name, value] of opts.query ?? []) search.append(name, value);
 			await tab.goto(`${ORIGIN}/?${search}#tgWebAppData=${encodeURIComponent(initData)}`, { waitUntil: 'domcontentloaded' });
@@ -1015,6 +1016,67 @@ for (const engine of [chromium, webkit])
 			});
 			expect(played).toBeGreaterThan(0);
 			expect(requests.filter((url) => url.includes('elsewhere.example'))).toEqual([]);
+		});
+
+		test('a script page runs the scripts of its file alone, sends no request to another host, reaches no launch data, keeps its state through a theme change and copies', async () => {
+			const board = `<!-- <script> --><h1>A</h1><button id="count">0</button><button id="copy">Copy</button><img src="data:," onerror="document.documentElement.dataset.handler = 'ran'"><script>
+var root = document.documentElement;
+root.dataset.ran = 'yes';
+var count = document.getElementById('count');
+count.addEventListener('click', function () { count.textContent = String(Number(count.textContent) + 1); });
+document.getElementById('copy').addEventListener('click', function () {
+	navigator.clipboard.writeText('board state').then(function () { root.dataset.copied = 'yes'; }, function (error) { root.dataset.copied = String(error); });
+});
+var added = document.createElement('script');
+added.textContent = "document.documentElement.dataset.added = 'ran';";
+document.head.append(added);
+function attempt(send) { try { send(); } catch (error) {} }
+attempt(function () { fetch('https://elsewhere.example/fetch').catch(function () {}); });
+attempt(function () { var request = new XMLHttpRequest(); request.open('GET', 'https://elsewhere.example/xhr'); request.send(); });
+attempt(function () { new WebSocket('wss://elsewhere.example/socket'); });
+attempt(function () { new EventSource('https://elsewhere.example/events'); });
+attempt(function () { navigator.sendBeacon('https://elsewhere.example/beacon', 'x'); });
+attempt(function () { new Image().src = 'https://elsewhere.example/image.png'; });
+function read(get) { try { return String(get() || 'absent'); } catch (error) { return 'blocked'; } }
+root.dataset.reach = [read(function () { return sessionStorage.getItem('__telegram__initParams'); }), read(function () { return parent.sessionStorage.getItem('__telegram__initParams'); }), read(function () { return parent.document.title; }), read(function () { return Reflect.get(parent, 'Telegram'); })].join(' ');
+</script>`;
+			const away = "<h1>B</h1><script>setTimeout(function () { location.href = 'https://elsewhere.example/navigate'; }, 50);</script>";
+			const tabs: Tab[] = [
+				{ label: 'A', content: { page: board, script: true } },
+				{ label: 'B', content: { page: away, script: true } },
+			];
+			const { page: tab, requests } = await open(tabs, engine === chromium ? { permissions: ['clipboard-read', 'clipboard-write'] } : {});
+			const frame = await preview(tab, 0);
+			await frame.waitForFunction(() => document.documentElement.dataset.reach !== undefined);
+			await frame.locator('#count').click();
+			await frame.locator('#copy').click();
+			await frame.waitForFunction(() => document.documentElement.dataset.copied !== undefined);
+			await tab.evaluate(() => Reflect.get(Reflect.get(window, 'tgHandlers'), 'themeChanged')());
+			await new Promise((resolve) => setTimeout(resolve, 400));
+			const state: Record<string, string | null | undefined> = await frame.evaluate(() => ({ ...document.documentElement.dataset, count: document.getElementById('count')?.textContent }));
+			expect(state).toEqual({ ran: 'yes', reach: 'blocked blocked blocked blocked', copied: 'yes', count: '1' });
+			if (engine === chromium) expect(await tab.evaluate(() => navigator.clipboard.readText())).toBe('board state');
+			expect(await tab.locator(frameSelector(0)).getAttribute('allow')).toBe('clipboard-write');
+			expect(requests.filter((url) => url.includes('elsewhere.example'))).toEqual([]);
+		});
+
+		test('a script page runs its script behind a comment, an attribute, SVG CDATA or markup in a string', async () => {
+			const ready = (page: number) => `var page = ${page}; document.querySelector("h1").textContent = "Ready";`;
+			const pages = [
+				`<!-- The board uses <script> tags. --><h1>Loading</h1><script>${ready(1)}</script>`,
+				`<button title="Open the <style> editor">Open</button><h1>Loading</h1><script>${ready(2)}</script>`,
+				`<h1>Loading</h1><svg xmlns="http://www.w3.org/2000/svg"><script><![CDATA[${ready(3)}]]></script></svg>`,
+				`<h1>Loading</h1><script>const sample = "<!-- <script></script>"; ${ready(4)}</script>`,
+				`<h1>Loading</h1><textarea><script>no()</script></textarea><script>const stats = {media:2}; ${ready(5)}</script>`,
+			];
+			const { page: tab } = await open(pages.map((page, i) => ({ label: 'ABCDE'[i] ?? '', content: { page, script: true } })));
+			const shown: string[] = [];
+			for (const index of pages.keys()) {
+				const frame = await preview(tab, index);
+				await frame.waitForFunction(() => document.querySelector('h1')?.textContent !== 'Loading', null, { timeout: 2000 }).catch(() => undefined);
+				shown.push((await frame.locator('h1').textContent()) ?? '');
+			}
+			expect(shown).toEqual(pages.map(() => 'Ready'));
 		});
 
 		test('a page runs the bridge alone: inline scripts, handlers, script links, nested content and an allowed host stay blocked, and the page reaches no launch data', async () => {
