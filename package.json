@@ -120,8 +120,8 @@
 		"check": "tsc --noEmit && tsc --noEmit -p tsconfig.browser.json"
 	},
 	"dependencies": {
-		"@grammyjs/types": "5.0.0",
-		"@modelcontextprotocol/server": "2.4.0",
+		"@grammyjs/types": "5.2.0",
+		"@modelcontextprotocol/server": "2.5.0",
 		"smol-toml": "1.9.1"
 	},
 	"peerDependencies": {
@@ -133,13 +133,13 @@
 		}
 	},
 	"devDependencies": {
-		"@modelcontextprotocol/client": "2.4.0",
-		"@types/bun": "1.4.4",
-		"@types/node": "26.6.6",
-		"fast-check": "4.10.2",
-		"grammy": "1.46.0",
+		"@modelcontextprotocol/client": "2.5.0",
+		"@types/bun": "1.4.5",
+		"@types/node": "26.6.12",
+		"fast-check": "4.11.0",
+		"grammy": "1.48.0",
 		"happy-dom": "21.0.4",
-		"playwright-core": "1.65.0",
+		"playwright-core": "1.66.0",
 		"typescript": "7.0.2"
 	}
 }

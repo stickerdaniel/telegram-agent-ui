@@ -30,6 +30,9 @@ function bot(api: FakeBotApi) {
 			has_topics_enabled: false,
 			allows_users_to_create_topics: false,
 			supports_join_request_queries: false,
+			supports_guest_queries: false,
+			needs_inline_query_location: false,
+			has_topic_sidebar: false,
 		},
 	});
 }
