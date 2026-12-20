@@ -3,7 +3,7 @@
   "name": "io.github.stickerdaniel/telegram-agent-ui",
   "title": "Telegram Agent UI",
   "description": "Ask your human on Telegram: buttons, replies, views and files from any MCP client.",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "repository": {
     "url": "https://github.com/stickerdaniel/telegram-agent-ui",
     "source": "github"
@@ -12,7 +12,7 @@
     {
       "registryType": "npm",
       "identifier": "telegram-agent-ui",
-      "version": "0.1.1",
+      "version": "0.1.2",
       "runtimeHint": "npx",
       "transport": {
         "type": "stdio"

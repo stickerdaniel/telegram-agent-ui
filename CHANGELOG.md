@@ -2,6 +2,13 @@
 
 <!-- towncrier release notes start -->
 
+## 0.1.2 (2026-12-20)
+
+### Bug Fixes
+
+- A view at the longest ttl publishes when the view host clock runs up to a day behind. ([#20](https://github.com/stickerdaniel/telegram-agent-ui/pull/20))
+
+
 ## 0.1.1 (2026-12-20)
 
 ### Bug Fixes
