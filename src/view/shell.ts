@@ -62,14 +62,15 @@ body { background: var(--background); color: var(--foreground); font: 16px/1.5 s
 .context .plain { white-space: pre-wrap; }
 #tabs { --tab-inset: 12px; flex: none; display: flex; gap: 6px; padding: var(--tab-inset); scroll-padding-inline: var(--tab-inset); overflow-x: auto; scrollbar-width: none; }
 #tabs::-webkit-scrollbar { display: none; }
-#tabs button { flex: none; display: inline-flex; align-items: center; gap: 5px; min-width: 40px; min-height: 40px; padding: 0 6px; justify-content: center; border: 0; border-radius: 20px; background: transparent; color: var(--foreground); font: 500 15px/1 system-ui, -apple-system, sans-serif; cursor: pointer; }
+#tabs button { flex: none; display: inline-flex; align-items: center; gap: 8px; min-width: 40px; min-height: 40px; padding: 0 16px; justify-content: center; border: 0; border-radius: 20px; background: transparent; color: var(--foreground); font: 500 15px/1 system-ui, -apple-system, sans-serif; cursor: pointer; }
 #tabs button[aria-selected="true"] { background: var(--choice-open); }
 #tabs button[aria-selected="true"][data-chosen] { background: var(--choice-success); color: var(--choice-on-success); }
 #tabs button[data-chosen]::after { content: ''; flex: none; width: 8px; height: 4px; border: solid var(--choice-success); border-width: 0 0 2px 2px; transform: translateY(-1px) rotate(-45deg); }
 #tabs button[aria-selected="true"][data-chosen]::after { border-color: var(--choice-on-success); }
 #tabs b { flex: none; min-width: 24px; height: 24px; display: grid; place-items: center; border-radius: 50%; background: var(--choice-neutral); color: var(--foreground); font-size: 14px; font-weight: 700; }
 #tabs button[data-recommended] b { background: var(--choice-primary); color: var(--choice-on-primary); }
-#tabs span { padding-inline: 6px; }
+#tabs button.lead { padding-inline-start: 8px; }
+#tabs button.bare { padding-inline-end: 8px; }
 #tabs [role="tablist"] { flex: none; display: flex; gap: 6px; }
 #actions :focus-visible, #tabs button:focus-visible, #ask:focus-visible, .link:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 #question { flex: none; margin: 12px 12px 0; padding: 11px 10px 11px 16px; border-radius: 20px; background: var(--secondary); color: var(--secondary-foreground); font-size: 15px; line-height: 22px; }
@@ -1122,6 +1123,8 @@ function draw(answer) {
 		tabs.forEach(function (tab, index) {
 			var button = element('button');
 			var pill = pillParts(tab.label);
+			if (pill.badge !== undefined) button.classList.add('lead');
+			if (pill.title === undefined) button.classList.add('bare');
 			if (pill.badge !== undefined) button.append(element('b', '', pill.badge));
 			if (pill.badge !== undefined && pill.title !== undefined) button.append(' ');
 			if (pill.title !== undefined) button.append(element('span', '', pill.title));
