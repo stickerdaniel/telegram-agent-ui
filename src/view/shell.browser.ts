@@ -773,6 +773,22 @@ for (const engine of [chromium, webkit])
 
 		const titled = (): Tab[] => ['A: Kompakt', 'B: Weit', 'C'].map((label) => ({ label, content: page(`<h1>${label}</h1>`) }));
 
+		test('a pill keeps 12 px between its title and its ends', async () => {
+			const tabs: Tab[] = ['A: Kompakt', 'Weit'].map((label) => ({ label, content: page(`<h1>${label}</h1>`) }));
+			const { page: view } = await open(tabs, { device: 'phone' });
+			const gaps = (name: string) => view.getByRole('tab', { name, exact: true }).evaluate((pill) => {
+				const range = document.createRange();
+				range.selectNodeContents(pill.querySelector('span') as HTMLElement);
+				const text = range.getBoundingClientRect();
+				const box = pill.getBoundingClientRect();
+				return { start: Math.round(text.left - box.left), end: Math.round(box.right - text.right) };
+			});
+			expect((await gaps('A Kompakt')).end).toBeGreaterThanOrEqual(12);
+			const plain = await gaps('Weit');
+			expect(plain.start).toBeGreaterThanOrEqual(12);
+			expect(plain.end).toBeGreaterThanOrEqual(12);
+		});
+
 		test('view answer buttons have round ends and no line above them', async () => {
 			const { page: view } = await open(stacked([120, 120]), {
 				device: 'phone',

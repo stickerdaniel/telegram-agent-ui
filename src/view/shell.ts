@@ -69,6 +69,7 @@ body { background: var(--background); color: var(--foreground); font: 16px/1.5 s
 #tabs button[aria-selected="true"][data-chosen]::after { border-color: var(--choice-on-success); }
 #tabs b { flex: none; min-width: 24px; height: 24px; display: grid; place-items: center; border-radius: 50%; background: var(--choice-neutral); color: var(--foreground); font-size: 14px; font-weight: 700; }
 #tabs button[data-recommended] b { background: var(--choice-primary); color: var(--choice-on-primary); }
+#tabs span { padding-inline: 6px; }
 #tabs [role="tablist"] { flex: none; display: flex; gap: 6px; }
 #actions :focus-visible, #tabs button:focus-visible, #ask:focus-visible, .link:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 #question { flex: none; margin: 12px 12px 0; padding: 11px 10px 11px 16px; border-radius: 20px; background: var(--secondary); color: var(--secondary-foreground); font-size: 15px; line-height: 22px; }
