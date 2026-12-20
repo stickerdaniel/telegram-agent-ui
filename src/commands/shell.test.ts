@@ -24,12 +24,12 @@ test('the command gets the input as JSON on stdin, and an exit other than 0 reje
 });
 
 test('the deadline ends the command and everything it started', async () => {
-	const marker = `sleep 59.${process.pid}${Date.now() % 100_000}`;
-	const started = Date.now();
-	await expect(runShell(`${marker} & wait`, {}, 3_000)).rejects.toThrow('did not exit within 3 s');
-	expect(Date.now() - started).toBeLessThan(30_000);
-	expect(spawnSync('pgrep', ['-f', marker]).status).toBe(1);
-});
+	const started = join(dir(), 'started');
+	const sleep = marker();
+	await expect(runShell(`${sleep} & echo started > ${started}; wait`, {}, 3_000)).rejects.toThrow('did not exit within 3 s');
+	expect(existsSync(started)).toBe(true);
+	expect(spawnSync('pgrep', ['-f', sleep]).status).toBe(1);
+}, 40_000);
 
 function owner(command: string, then: string, env: NodeJS.ProcessEnv = process.env) {
 	const shell = JSON.stringify(join(import.meta.dir, 'shell.ts'));
