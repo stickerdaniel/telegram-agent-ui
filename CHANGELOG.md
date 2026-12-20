@@ -2,6 +2,13 @@
 
 <!-- towncrier release notes start -->
 
+## 0.1.3 (2026-12-21)
+
+### Features
+
+- An HTML view page runs its own inline scripts with --script. ([#22](https://github.com/stickerdaniel/telegram-agent-ui/pull/22))
+
+
 ## 0.1.2 (2026-12-20)
 
 ### Bug Fixes
