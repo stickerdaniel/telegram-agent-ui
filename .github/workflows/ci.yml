@@ -43,6 +43,8 @@ jobs:
         with:
           bun-version: 1.4.3
       - run: bun install --frozen-lockfile
+      - name: Match the image tag to playwright-core
+        run: grep -F "playwright:v$(bun -p 'require("playwright-core/package.json").version')-noble@" .github/workflows/ci.yml
       - run: cp "$(command -v bun)" node_modules/.bin/bun
       - uses: docker://mcr.microsoft.com/playwright:v1.66.0-noble@sha256:34fd38488e4367bb217f88795119f8f07eb2822ee8684d7f24d3430945319bbe
         with:

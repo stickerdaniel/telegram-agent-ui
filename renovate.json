@@ -23,6 +23,7 @@
 		{
 			"groupName": "Playwright",
 			"matchPackageNames": ["playwright-core", "mcr.microsoft.com/playwright"],
+			"minimumGroupSize": 2,
 			"prConcurrentLimit": 0
 		}
 	]
