@@ -32,11 +32,13 @@ const FULL_HEIGHT = (inner: string) => `<style>html, body { margin: 0; height: 1
 
 const telegramStub = (initData: string, colorScheme: 'light' | 'dark' = 'light') => `
 window.opened = [];
+window.headerColors = [];
 window.tgHandlers = {};
 sessionStorage.setItem('__telegram__initParams', JSON.stringify({ tgWebAppData: ${JSON.stringify(initData)} }));
 window.Telegram = { WebApp: {
 	initData: ${JSON.stringify(initData)}, colorScheme: ${JSON.stringify(colorScheme)},
 	ready() {}, expand() {}, disableVerticalSwipes() {}, close() {},
+	isVersionAtLeast() { return true; }, setHeaderColor(color) { headerColors.push(Object.assign(new Option().style, { color }).color); },
 	openLink(url) { opened.push(url); }, openTelegramLink(url) { opened.push(url); },
 	onEvent(name, handler) { tgHandlers[name] = handler; },
 } };`;
@@ -998,6 +1000,19 @@ for (const engine of [chromium, webkit])
 			await drain(tab);
 			await new Promise((resolve) => setTimeout(resolve, 200));
 			expect([await share(tab, 0), await share(tab, 1)]).toEqual([40, 40]);
+		});
+
+		test('Telegram gets the page color for its header at the start and after every theme change', async () => {
+			const { page: tab } = await open(stacked([3000]), { device: 'phone' });
+			const theme = (colorScheme: string, background: string) =>
+				tab.evaluate(([scheme, color]) => {
+					document.documentElement.style.setProperty('--tg-theme-bg-color', color ?? '');
+					Reflect.set(Reflect.get(window, 'Telegram').WebApp, 'colorScheme', scheme);
+					Reflect.get(window, 'tgHandlers').themeChanged();
+				}, [colorScheme, background]);
+			await theme('light', '#fcf8f0');
+			await theme('dark', '#121a24');
+			expect(await tab.evaluate(() => Reflect.get(window, 'headerColors'))).toEqual(['rgb(255, 255, 255)', 'rgb(252, 248, 240)', 'rgb(18, 26, 36)']);
 		});
 
 		test('a page plays a data: video, and loads no media from another host', async () => {
