@@ -422,6 +422,7 @@ test('view put takes tabs with roles as JSON beside --tab, view status names the
 	const slim = entry('Slim', 'b.html', { role: 'option', recommended: false });
 	const wide = entry('Wide', 'c.html', { role: 'option', recommended: true });
 	const put = (...args: string[]) => run(at, ['view', 'put', ...args], { env });
+	expect((await put()).out.message).toContain('(--tab <label> <file>... | --tab-json <entry>)...');
 	const first = await put(...now, ...slim, ...wide);
 	expect(first.code).toBe(0);
 	const id = String(first.out.id);

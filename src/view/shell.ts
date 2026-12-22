@@ -708,7 +708,8 @@ function choose(option, comment) {
 			if (desk) {
 				var answeredUrl = new URL(location.href);
 				if (!answeredUrl.searchParams.has('r')) answeredUrl.searchParams.set('r', '');
-				answeredUrl.searchParams.set('c', letters.join('') ? option.label : option.tab);
+				var letter = letters[tabs.findIndex(function (tab) { return tab.label === option.tab; })];
+				answeredUrl.searchParams.set('c', letter ? letter + ': ' + option.tab : option.tab);
 				history.replaceState(null, '', answeredUrl.href);
 				app.close();
 				return;
@@ -1123,7 +1124,7 @@ function draw(answer) {
 	}
 	var row = element('nav');
 	row.id = 'tabs';
-	if (tabs.length > 1) {
+	if (tabs.length > 1 || letters.join('')) {
 		var list = element('div');
 		list.setAttribute('role', 'tablist');
 		tabs.forEach(function (tab, index) {

@@ -115,6 +115,10 @@ test('the options of a view get letters in order, a comparison gets none, and th
 	expect((await pillsOf([...tabs], '&t=Now')).map((pill) => pill[3])).toEqual(['false', 'false', 'true', 'false']);
 });
 
+test('a single option shows its letter and the recommendation', async () => {
+	expect(await pillsOf([{ label: 'Wide', role: 'option', recommended: true }])).toEqual([['A', 'Wide', 'Recommended', 'true']]);
+});
+
 test('a view without roles shows each label as it is', async () => {
 	expect((await pillsOf([{ label: 'A' }, { label: 'C: Soft Shadow' }, { label: 'Summary' }])).map(([letter, label]) => [letter, label])).toEqual([[null, 'A'], [null, 'C: Soft Shadow'], [null, 'Summary']]);
 });
@@ -400,7 +404,7 @@ test('labels with {option} place the option name, and a label without it puts th
 
 test.each([undefined, 'PNG bitte links'])('a Desk pick with comment %s is stored before the view closes and stays selected after reload', async (comment) => {
 	const labels = ['Karten', 'Banner'];
-	const binding = { desk: true, once: false, options: labels.map((tab, index) => ({ index: index + 8, label: `${'AB'[index]}: ${tab}`, tab })) };
+	const binding = { desk: true, once: false, options: labels.map((tab, index) => ({ index: index + 8, label: `Nimm ${tab}`, tab })) };
 	const published = { media: [], tabs: labels.map((label) => ({ label, content: { markdown: label }, role: 'option', ...(label === 'Karten' ? { recommended: true } : {}) })) };
 	const open = (path: string) => openShell(path, () => false, { binding, published });
 	const shell = await open(`/?v=${ID}&q=ask1`);
