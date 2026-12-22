@@ -3,7 +3,7 @@ import { isUser } from '../core/guards.ts';
 import { viewUrl } from '../core/render.ts';
 import { CHOICE_ID, REF, VIEW_ID } from '../core/shape.ts';
 import type { Body, ChoiceBinding, HostRefusal, PreparedView, StoredChoice, ViewClient } from '../core/types.ts';
-import { isChoiceComment } from './stored.ts';
+import { isChoiceComment, optionTabs } from './stored.ts';
 
 export const VIEW_TTL = { default: 7, most: 3650 } as const;
 export const LATE_VIEW = { window: 10_000, pause: 500 } as const;
@@ -35,13 +35,23 @@ async function reasonOf(response: Response): Promise<string> {
 	return `the view host answered HTTP ${response.status}`;
 }
 
-function tabsOf(response: Response): string[] | undefined {
+function headerJson(response: Response, header: string): unknown {
 	try {
-		const value: unknown = JSON.parse(decodeURIComponent(response.headers.get('View-Tabs') ?? ''));
-		return Array.isArray(value) && value.every(isString) ? value : undefined;
+		return JSON.parse(decodeURIComponent(response.headers.get(header) ?? ''));
 	} catch {
 		return undefined;
 	}
+}
+
+function tabsOf(response: Response): string[] | undefined {
+	const value = headerJson(response, 'View-Tabs');
+	return arrayOf(isString)(value) ? value : undefined;
+}
+
+function optionsOf(response: Response): { options?: string[]; recommended?: string } {
+	const value = headerJson(response, 'View-Options');
+	if (!isRecord(value) || !arrayOf(isString)(value.options)) return {};
+	return { options: value.options, ...(isString(value.recommended) ? { recommended: value.recommended } : {}) };
 }
 
 function expiryOf(response: Response): number | undefined {
@@ -107,6 +117,14 @@ export function viewClient(config: ViewClientConfig): ViewClient {
 
 	const viewPath = (id: string) => `/api/view/${encodeURIComponent(id)}`;
 
+	async function version(): ReturnType<ViewClient['version']> {
+		const response = await request('GET', '/api/version');
+		if (!response.ok) return refusal(response);
+		const value = await jsonOf(response);
+		const formats = isRecord(value) && Array.isArray(value.formats) ? value.formats.filter((format) => isString(format) || isInt(format)).map(String) : undefined;
+		return formats ? { kind: 'ok', formats } : { kind: 'refused', reason: 'the view host named no formats', status: response.status };
+	}
+
 	return {
 		async put(prepared: PreparedView, options = {}) {
 			const id = options.id ?? newViewId();
@@ -115,6 +133,15 @@ export function viewClient(config: ViewClientConfig): ViewClient {
 			if (!Number.isSafeInteger(ttl) || ttl < 1 || ttl > VIEW_TTL.most) return { kind: 'refused', reason: `a view lives 1 to ${VIEW_TTL.most} days, not ${ttl}` };
 			const expiresAt = Date.now() + ttl * DAY;
 			const generation = randomId(12);
+			if (optionTabs(prepared.view.tabs)) {
+				try {
+					const host = await version();
+					if (host.kind === 'refused') return host;
+					if (!host.formats.includes('roles')) return { kind: 'refused', reason: 'the view host takes no roles of tabs: a person runs telegram-agent-ui view deploy. No view changed' };
+				} catch (error) {
+					return { kind: 'refused', reason: `${error instanceof Error ? error.message : String(error)}. No view changed` };
+				}
+			}
 			for (const [index, item] of prepared.media.entries()) {
 				let response: Response;
 				try {
@@ -152,16 +179,10 @@ export function viewClient(config: ViewClientConfig): ViewClient {
 			if (!response.ok) return { kind: 'refused', reason: `the view host answered HTTP ${response.status}`, status: response.status };
 			const tabs = tabsOf(response);
 			const expiresAt = expiryOf(response);
-			return tabs && expiresAt !== undefined ? { kind: 'present', tabs, expiresAt } : { kind: 'refused', reason: 'the view host named no tab labels or no expiry', status: response.status };
+			return tabs && expiresAt !== undefined ? { kind: 'present', tabs, ...optionsOf(response), expiresAt } : { kind: 'refused', reason: 'the view host named no tab labels or no expiry', status: response.status };
 		},
 
-		async version() {
-			const response = await request('GET', '/api/version');
-			if (!response.ok) return refusal(response);
-			const value = await jsonOf(response);
-			const formats = isRecord(value) && Array.isArray(value.formats) ? value.formats.filter((format) => isString(format) || isInt(format)).map(String) : undefined;
-			return formats ? { kind: 'ok', formats } : { kind: 'refused', reason: 'the view host named no formats', status: response.status };
-		},
+		version,
 
 		async choices() {
 			const response = await request('GET', '/api/answers');

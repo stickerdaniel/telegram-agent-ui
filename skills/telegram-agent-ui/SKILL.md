@@ -87,10 +87,13 @@ The header keeps the logo at 32 px on phones now: before and after.
 EOF
 ```
 
-- A view goes up first. `view put` takes one `--tab <label> <file>` per `.md`, `.diff`, `.patch` or `.html` file, and `--tab <label> <file>...` with png, jpg, webp, gif and mp4 files for a gallery. It prints the view's `id`, which `--view` takes:
+- A view goes up first. `view put` takes one `--tab <label> <file>` per `.md`, `.diff`, `.patch` or `.html` file, and `--tab <label> <file>...` with png, jpg, webp, gif and mp4 files for a gallery. It prints the view's `id`, which `--view` takes. For a pick, `--tab-json` gives each tab a `role`, `option` or `comparison`, and the option you recommend `"recommended":true`. The view adds the letters A, B, C and the mark, so a label holds the name alone:
 
 ```sh
-telegram-agent-ui view put --title 'Settings page' --tab Compact mocks/compact.html --tab Wide mocks/wide.html
+telegram-agent-ui view put --title 'Settings page' \
+  --tab-json '{"label":"Today","file":"mocks/today.html","role":"comparison"}' \
+  --tab-json '{"label":"Compact","file":"mocks/compact.html","role":"option"}' \
+  --tab-json '{"label":"Wide","file":"mocks/wide.html","role":"option","recommended":true}'
 telegram-agent-ui ask --view <id> -o Compact -o Wide --strict - <<'EOF'
 Both layouts show the same 3 settings. Which one should the settings page keep?
 EOF

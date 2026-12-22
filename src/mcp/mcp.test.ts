@@ -202,6 +202,13 @@ test('publish_view makes a gallery tab of the pictures of one label, each with i
 	const view = readFileSync(join(root, 'fake', 'views.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line)).at(-1);
 	expect(view.body.view.tabs).toEqual([{ label: 'Shots', content: { gallery: [{ media: 0, type: 'image/png', caption: 'The new header' }, { media: 1, type: 'video/mp4', caption: 'The run' }] } }]);
 	expect(json(await client.callTool({ name: 'publish_view', arguments: { tabs: [{ label: 'Notes', file: join(project, 'notes.md'), caption: 'x' }] } }))).toMatchObject({ error: 'usage' });
+
+	const [shot = tabs[0], clip = tabs[1]] = tabs;
+	const marked = (role: string) => client.callTool({ name: 'publish_view', arguments: { tabs: [{ ...shot, role: 'option', recommended: true }, { ...clip, role, recommended: true }] } });
+	expect(json(await marked('option'))).toMatchObject({ files: [{}, {}] });
+	const roled = readFileSync(join(root, 'fake', 'views.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line)).at(-1);
+	expect(roled.body.view.tabs).toMatchObject([{ label: 'Shots', role: 'option', recommended: true }]);
+	expect(json(await marked('comparison'))).toMatchObject({ error: 'usage', message: expect.stringContaining('"Shots"') });
 });
 
 test('a warning reaches the agent as a second text block, and an unknown argument is a usage failure', async () => {

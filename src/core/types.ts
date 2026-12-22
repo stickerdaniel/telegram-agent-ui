@@ -88,7 +88,8 @@ export type Outcome =
 export type Publishable = { path: string; type: string; size: number; stream(): ReadableStream<Uint8Array>; bytes(): Promise<Uint8Array>; close(): Promise<void> };
 export type Readable = { kind: 'ok'; files: Publishable[] } | { kind: 'refused'; code: 'outside-roots' | 'secret-file' | 'publish-root' | 'shape'; reason: string };
 
-export type StoredView = { v: 1; title?: string; tabs: { label: string; content: StoredContent }[] };
+export type TabRole = 'option' | 'comparison';
+export type StoredView = { v: 1; title?: string; tabs: { label: string; content: StoredContent; role?: TabRole; recommended?: true }[] };
 export type StoredContent = { markdown: string; media?: Record<string, number> } | { diff: string } | { page: string; raw?: true; script?: true } | { gallery: { media: number; type: string; caption?: string }[] };
 export type PreparedView = { view: StoredView; media: { type: string; bytes: Uint8Array }[] };
 export type HostRefusal = { kind: 'refused'; reason: string; status?: number };
@@ -96,7 +97,7 @@ export type HostRefusal = { kind: 'refused'; reason: string; status?: number };
 export type ViewClient = {
 	put(prepared: PreparedView, options?: { id?: string; ttlDays?: number }): Promise<{ kind: 'ok'; id: string; url: string; expiresAt: number } | HostRefusal | { kind: 'uncertain'; id: string; reason: string }>;
 	context(id: string, ref: string, body: Body, choice?: ChoiceBinding): Promise<{ kind: 'ok' } | { kind: 'missing' } | HostRefusal>;
-	has(id: string): Promise<{ kind: 'present'; tabs: string[]; expiresAt: number } | { kind: 'missing' } | HostRefusal>;
+	has(id: string): Promise<{ kind: 'present'; tabs: string[]; options?: string[]; recommended?: string; expiresAt: number } | { kind: 'missing' } | HostRefusal>;
 	delete(id: string): Promise<{ kind: 'ok' } | { kind: 'missing' } | HostRefusal>;
 	version(): Promise<{ kind: 'ok'; formats: string[] } | HostRefusal>;
 	choices(): Promise<{ kind: 'ok'; choices: StoredChoice[] } | HostRefusal>;

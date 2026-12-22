@@ -95,32 +95,46 @@ async function openShell(
 const objectKey = `m:${ID}:g1:0`;
 const placeholderUrl = `data:image/svg+xml,${encodeURIComponent(PLACEHOLDER_SVG)}`;
 
-test('a pill draws a tag of one or two characters in a badge before its title, and any other label as text', async () => {
-	const labels = ['A', '12', 'C: Soft Shadow', 'Review: x', 'Zusammenfassung'];
-	const shell = await openShell(`/?v=${ID}`, () => false, { published: { media: [], tabs: labels.map((label) => ({ label, content: { markdown: label } })) } });
+const pillsOf = async (tabs: { label: string; role?: string; recommended?: true }[], query = '') => {
+	const shell = await openShell(`/?v=${ID}${query}`, () => false, { published: { media: [], tabs: tabs.map((tab) => ({ ...tab, content: { markdown: tab.label } })) } });
 	const buttons = await until(() => {
 		const found = [...shell.document.querySelectorAll('#tabs [role="tab"]')];
-		return found.length === labels.length && found;
+		return found.length === tabs.length && found;
 	});
-	expect(buttons.map((button) => [button.querySelector('b')?.textContent ?? null, button.querySelector('span')?.textContent ?? null, button.textContent])).toEqual([
-		['A', null, 'A'],
-		['12', null, '12'],
-		['C', 'Soft Shadow', 'C Soft Shadow'],
-		[null, 'Review: x', 'Review: x'],
-		[null, 'Zusammenfassung', 'Zusammenfassung'],
+	return buttons.map((button) => [button.querySelector('b')?.textContent ?? null, button.querySelector('span')?.textContent, button.getAttribute('aria-description'), button.getAttribute('aria-selected')]);
+};
+
+test('the options of a view get letters in order, a comparison gets none, and the recommended option opens first', async () => {
+	const tabs = [{ label: 'Before', role: 'comparison' }, { label: 'Footer: small', role: 'option' }, { label: 'Now', role: 'comparison' }, { label: 'Wide', role: 'option', recommended: true }] as const;
+	expect(await pillsOf([...tabs])).toEqual([
+		[null, 'Before', null, 'false'],
+		['A', 'Footer: small', null, 'false'],
+		[null, 'Now', null, 'false'],
+		['B', 'Wide', 'Recommended', 'true'],
 	]);
+	expect((await pillsOf([...tabs], '&t=Now')).map((pill) => pill[3])).toEqual(['false', 'false', 'true', 'false']);
+});
+
+test('a view without roles shows each label as it is', async () => {
+	expect((await pillsOf([{ label: 'A' }, { label: 'C: Soft Shadow' }, { label: 'Summary' }])).map(([letter, label]) => [letter, label])).toEqual([[null, 'A'], [null, 'C: Soft Shadow'], [null, 'Summary']]);
+});
+
+test('a chosen option is marked by its letter and label, beside a comparison of the same text', async () => {
+	const tabs = [{ label: 'A: Footer', role: 'comparison' }, { label: 'Footer', role: 'option', recommended: true }] as const;
+	expect((await pillsOf([...tabs], '&r=&c=A%3A%20Footer')).map((pill) => pill[2])).toEqual([null, 'Recommended, Chosen']);
+	expect((await pillsOf([...tabs], '&r=&c=Footer')).map((pill) => pill[2])).toEqual([null, 'Recommended']);
 });
 
 test('the recommendation opens first and a chat answer stays marked when the view reloads', async () => {
-	const tabs = ['A: Cards', 'B: Banner', 'C: Links'].map((label) => ({ label, content: { markdown: label } }));
+	const tabs = ['Cards', 'Banner', 'Links'].map((label) => ({ label, content: { markdown: label }, role: 'option', ...(label === 'Banner' ? { recommended: true } : {}) }));
 	const open = (path: string) => openShell(path, () => false, { published: { media: [], tabs } });
 	const current = (document: Window['document']) => until(() => document.querySelector('#tabs [aria-selected="true"]'));
-	const first = await open(`/?v=${ID}&q=ask1&r=B%3A%20Banner`);
+	const first = await open(`/?v=${ID}&q=ask1`);
 	expect((await current(first.document)).textContent).toBe('B Banner');
 	expect((await current(first.document)).getAttribute('aria-description')).toBe('Recommended');
 	expect((await until(() => first.document.querySelector('#question'))).textContent).toContain('Ship it?');
 
-	const after = await open(`/?v=${ID}&q=ask1&r=B%3A%20Banner&c=A`);
+	const after = await open(`/?v=${ID}&q=ask1&r=&c=A%3A%20Cards`);
 	expect((await current(after.document)).textContent).toBe('A Cards');
 	const reloaded = await open(after.window.location.pathname + after.window.location.search);
 	expect((await current(reloaded.document)).textContent).toBe('A Cards');
@@ -385,11 +399,11 @@ test('labels with {option} place the option name, and a label without it puts th
 });
 
 test.each([undefined, 'PNG bitte links'])('a Desk pick with comment %s is stored before the view closes and stays selected after reload', async (comment) => {
-	const labels = ['A: Karten', 'B: Banner'];
-	const binding = { desk: true, once: false, options: labels.map((label, index) => ({ index: index + 8, label, tab: label })) };
-	const published = { media: [], tabs: labels.map((label) => ({ label, content: { markdown: label } })) };
+	const labels = ['Karten', 'Banner'];
+	const binding = { desk: true, once: false, options: labels.map((tab, index) => ({ index: index + 8, label: `${'AB'[index]}: ${tab}`, tab })) };
+	const published = { media: [], tabs: labels.map((label) => ({ label, content: { markdown: label }, role: 'option', ...(label === 'Karten' ? { recommended: true } : {}) })) };
 	const open = (path: string) => openShell(path, () => false, { binding, published });
-	const shell = await open(`/?v=${ID}&q=ask1&r=A`);
+	const shell = await open(`/?v=${ID}&q=ask1`);
 	const tab = await until(() => [...(shell.document.querySelector('#tabs')?.querySelectorAll('button') ?? [])].find((node) => node.textContent === 'B Banner'));
 	await button(shell.document, 'Choose A');
 	tab.click();
@@ -409,6 +423,21 @@ test.each([undefined, 'PNG bitte links'])('a Desk pick with comment %s is stored
 	const chosen = await until(() => reloaded.document.querySelector('#tabs [aria-selected="true"]'));
 	expect(chosen.textContent).toBe('B Banner');
 	expect(chosen.getAttribute('aria-description')).toBe('Chosen');
+});
+
+test('a comparison of a question shows no buttons, and a question in a view without roles names the option', async () => {
+	const tabs = [{ label: 'Now', role: 'comparison' }, { label: 'Wide', role: 'option', recommended: true }, { label: 'Slim', role: 'option' }].map((tab) => ({ ...tab, content: { markdown: tab.label } }));
+	const binding = { once: false, options: [{ index: 0, label: 'Use wide', tab: 'Wide' }, { index: 1, label: 'Use slim', tab: 'Slim' }] };
+	const shell = await openShell(`/?v=${ID}&q=ask1`, () => false, { binding, published: { media: [], tabs } });
+	await button(shell.document, 'Choose A');
+	const now = await until(() => [...(shell.document.querySelector('#tabs')?.querySelectorAll('button') ?? [])].find((node) => node.textContent === 'Now'));
+	now.click();
+	expect(shell.document.querySelector('#actions')?.hasAttribute('hidden')).toBe(true);
+
+	const plain = tabs.map(({ label, content }) => ({ label: `A: ${label}`, content }));
+	const old = await openShell(`/?v=${ID}&q=ask1`, () => false, { binding: { ...binding, options: binding.options.map((option) => ({ ...option, tab: `A: ${option.tab}` })) }, published: { media: [], tabs: plain } });
+	(await until(() => old.document.querySelector('#tabs')?.querySelectorAll('button')[1])).click();
+	expect(await button(old.document, 'Choose Use wide')).toBeTruthy();
 });
 
 test('a failed POST keeps the view open and sends the same choice id again, and old launch data asks to open the view again', async () => {

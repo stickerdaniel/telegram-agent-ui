@@ -123,11 +123,11 @@ async function expectPlaceholder(response: Response) {
 	expect(await response.text()).toBe(PLACEHOLDER_SVG);
 }
 
-test('GET /api/version names this version, the view formats and answers, with the headers of every answer', async () => {
+test('GET /api/version names this version, the view formats, answers and roles, with the headers of every answer', async () => {
 	const at = host();
 	const response = await at.handle(raw('GET /api/version HTTP/1.1\nHost: views.example.com'));
 	expect(response.status).toBe(200);
-	expect(await response.json()).toEqual({ version: VERSION, formats: [1, 'answers'] });
+	expect(await response.json()).toEqual({ version: VERSION, formats: [1, 'answers', 'roles'] });
 	const manifest: unknown = JSON.parse(readFileSync(join(import.meta.dir, '..', '..', 'package.json'), 'utf8'));
 	expect(VERSION).toBe((manifest as { version: string }).version);
 	for (const answer of [response, await at.handle(raw('GET /nothing HTTP/1.1\nHost: views.example.com'))]) {
@@ -571,6 +571,48 @@ test('every GET and HEAD route leaves the storage unchanged', async () => {
 	expect(at.snapshot()).toBe(before);
 });
 
+const roledView = (...tabs: { label: string; role?: string; recommended?: unknown }[]) => ({ v: 1, tabs: tabs.map((tab) => ({ ...tab, content: { markdown: tab.label } })) });
+const putRoled = (at: Host, view: unknown) =>
+	at.handle(new Request(`${ORIGIN}/api/view/${ID}`, { method: 'PUT', headers: { Authorization: `Bearer ${UPLOAD_KEY}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ generation: 'g1', expiresAt: Date.now() + DAY, media: [], view }) }));
+
+test('a view with roles is stored, served and reported by HEAD with its options and the recommended one', async () => {
+	const at = host();
+	const view = roledView({ label: 'Now', role: 'comparison' }, { label: 'Footer', role: 'option' }, { label: 'Wide', role: 'option', recommended: true });
+	expect((await putRoled(at, view)).status).toBe(200);
+	expect(await open(at)).toMatchObject({ view });
+	const head = await at.handle(raw(`HEAD /api/view/${ID} HTTP/1.1\nHost: views.example.com\nAuthorization: Bearer ${UPLOAD_KEY}`));
+	expect(JSON.parse(decodeURIComponent(head.headers.get('View-Options') ?? ''))).toEqual({ options: ['Footer', 'Wide'], recommended: 'Wide' });
+});
+
+test.each([
+	['an unknown role', [{ label: 'Now', role: 'before' }], 'tab "Now": role is option or comparison'],
+	['a role on some tabs only', [{ label: 'Now' }, { label: 'Wide', role: 'option' }], 'tab "Now" has no role'],
+	['a recommended comparison', [{ label: 'Now', role: 'comparison', recommended: true }], 'tab "Now" is recommended'],
+	['a recommendation without a role', [{ label: 'Now', recommended: true }], 'tab "Now" is recommended'],
+	['two recommendations', [{ label: 'Slim', role: 'option', recommended: true }, { label: 'Wide', role: 'option', recommended: true }], '"Slim" and "Wide" are both recommended'],
+	['a recommendation that is no true', [{ label: 'Wide', role: 'option', recommended: 'yes' }], 'tab "Wide": recommended'],
+	['27 options', Array.from({ length: 27 }, (_, index) => ({ label: `Mock ${index}`, role: 'option' })), 'at most 26 options, this one 27'],
+])('a view with %s is refused and names it', async (_, tabs, message) => {
+	const at = host();
+	const response = await putRoled(at, roledView(...tabs));
+	expect(response.status).toBe(400);
+	expect(((await response.json()) as { error: string }).error).toContain(message);
+	expect(at.entries.size).toBe(0);
+});
+
+test('a question in a view with roles binds its options in order, and a closed one binds what it had', async () => {
+	const at = host();
+	await putRoled(at, roledView({ label: 'Now', role: 'comparison' }, { label: 'Footer', role: 'option' }, { label: 'Wide', role: 'option' }));
+	const bind = async (tabs: string[], more = {}) => (await putContext(at, 'ask1', { body: { markdown: 'Which?' }, choice: { once: false, options: tabs.map((tab, index) => ({ index: index * 2, label: `Use ${tab}`, tab })), ...more } })).status;
+	expect(await bind(['Footer', 'Wide'])).toBe(200);
+	expect(await bind(['Wide', 'Footer'])).toBe(400);
+	expect(await bind(['Now', 'Footer', 'Wide'])).toBe(400);
+	expect(await bind(['Wide'], { desk: true })).toBe(400);
+	expect(await bind(['Wide', 'Footer'], { closed: true })).toBe(200);
+	await putRoled(at, roledView({ label: 'Now', role: 'comparison' }));
+	expect(await bind(['Now'], { desk: true })).toBe(400);
+});
+
 test('HEAD reports the tab labels, DELETE removes the view and its media', async () => {
 	const at = host();
 	await publish(at);
@@ -578,6 +620,7 @@ test('HEAD reports the tab labels, DELETE removes the view and its media', async
 	const present = await head();
 	expect(present.status).toBe(200);
 	expect(JSON.parse(decodeURIComponent(present.headers.get('View-Tabs') ?? ''))).toEqual(['Notes', 'Mock']);
+	expect(present.headers.has('View-Options')).toBe(false);
 	expect((await head('wrong-key-0123456789abcdef')).status).toBe(401);
 	const { media } = await open(at);
 	const deleted = await at.handle(raw(`DELETE /api/view/${ID} HTTP/1.1\nHost: views.example.com\nAuthorization: Bearer ${UPLOAD_KEY}`));

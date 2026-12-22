@@ -424,3 +424,38 @@ test('after the configured origin moved, a question writes no context to the new
 	expect(await old.context(id, 'origin_review')).toEqual({ markdown: 'Merge now?' });
 	expect(await moved.context(id, 'origin_review')).toBeUndefined();
 });
+
+test('a view with roles reaches its host, and has names its options and the recommended one', async () => {
+	const at = host();
+	const client = at.client();
+	const tabs = [{ label: 'Now: today', role: 'comparison' as const }, { label: 'Größer', role: 'option' as const, recommended: false }, { label: 'Wide', role: 'option' as const, recommended: true }].map((tab) => ({ ...tab, content: { markdown: tab.label } }));
+	const ready = await prepareView({ tabs }, { roots: [] });
+	if (ready.kind !== 'ok') throw new Error(ready.reason);
+	const put = await client.put(ready.prepared);
+	if (put.kind !== 'ok') throw new Error(put.reason);
+	expect(await client.has(put.id)).toMatchObject({ kind: 'present', tabs: ['Now: today', 'Größer', 'Wide'], options: ['Größer', 'Wide'], recommended: 'Wide' });
+
+	const compared = await prepareView({ tabs: tabs.slice(0, 1) }, { roots: [] });
+	if (compared.kind !== 'ok') throw new Error(compared.reason);
+	const only = await client.put(compared.prepared);
+	if (only.kind !== 'ok') throw new Error(only.reason);
+	expect(await client.has(only.id)).toEqual({ kind: 'present', tabs: ['Now: today'], options: [], expiresAt: only.expiresAt });
+});
+
+test('a view with roles is refused before any upload when the host does not know them, and a view without roles still goes there', async () => {
+	const requests: string[] = [];
+	const old = viewClient({
+		origin: 'https://views.example.com',
+		uploadKey: UPLOAD_KEY,
+		fetch: async (request) => {
+			requests.push(`${request.method} ${path(request).split('/').slice(0, 3).join('/')}`);
+			return path(request) === '/api/version' ? Response.json({ version: '0.1.3', formats: [1, 'answers'] }) : Response.json({});
+		},
+	});
+	const media = [{ type: 'image/png', bytes: MEDIA.png }];
+	const view = { v: 1 as const, tabs: [{ label: 'Wide', content: { page: '<img src="media:0">' } }] };
+	expect(await old.put({ view: { ...view, tabs: view.tabs.map((tab) => ({ ...tab, role: 'option' as const })) }, media })).toMatchObject({ kind: 'refused', reason: expect.stringContaining('view deploy') });
+	expect(requests).toEqual(['GET /api/version']);
+	expect(await old.put({ view, media })).toMatchObject({ kind: 'ok' });
+	expect(requests.slice(1)).toEqual(['PUT /api/media', 'PUT /api/view']);
+});

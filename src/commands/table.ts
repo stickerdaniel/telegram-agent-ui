@@ -3,13 +3,13 @@ import { within } from '../chat/calls.ts';
 import { deliveryKey, questionKey } from '../chat/create.ts';
 import { attemptsSince, LISTENER_KEY, listenerStatus, parseListener, spent } from '../chat/listener.ts';
 import { choice, message, text, yesNo } from '../core/builders.ts';
-import { isRecord, isString, optional } from '../core/check.ts';
+import { isBool, isRecord, isString, optional } from '../core/check.ts';
 import { isSent } from '../core/guards.ts';
 import { mergeLabels } from '../core/labels.ts';
 import { parseQuestion } from '../core/parse.ts';
 import { bindingOf } from '../core/render.ts';
 import { REF, VIEW_ID } from '../core/shape.ts';
-import type { Attachment, Option, Outcome, Question, ViewClient, Warning } from '../core/types.ts';
+import type { Attachment, Option, Outcome, Question, TabRole, ViewClient, Warning } from '../core/types.ts';
 import { typeOf } from '../files/roots.ts';
 import { fetchFile, type FileSource } from '../telegram/fetch-file.ts';
 import { CURSOR_KEY, listen, parseCursor } from '../telegram/listen.ts';
@@ -18,7 +18,7 @@ import { createTopic, setTopicIcon, type TopicRefused, type TopicUncertain, topi
 import { parseStoredUpdate, type StoredUpdate, UPDATE_ATTEMPTS, UPDATE_PREFIX } from '../telegram/updates.ts';
 import { VIEW_TTL } from '../view/client.ts';
 import { prepareView, type TabInput } from '../view/prepare.ts';
-import { boundTabs as contextTabs, isBinding, isMediaType } from '../view/stored.ts';
+import { boundTabs as contextTabs, isBinding, isMediaType, isTabRole, optionTabs, sameTabs } from '../view/stored.ts';
 import { apiUrlOf, KEY_NAMES, localFilesOf } from './config.ts';
 import { viewDeploy } from './deploy.ts';
 import { denial, HOOK_CLIENTS, HOOK_REF_PREFIX, HOOK_SECONDS, isHookRef, notification, permissionRequest } from './hook.ts';
@@ -83,10 +83,22 @@ const TABS = {
 	many: true,
 	required: true,
 	description:
-		'The tabs in order, each { label, file, caption? }: a file below the roots, as an absolute path for an MCP client. A .md, .diff, .patch or .html file is a tab of its own. A png, jpg, jpeg, webp, gif or mp4 file is one picture of a gallery tab: the entries of one label form one gallery in order, and caption is the text below its picture.',
-	schema: { type: 'object', properties: { label: { type: 'string' }, file: { type: 'string' }, caption: { type: 'string' } }, required: ['label', 'file'], additionalProperties: false },
+		'The tabs in order, each { label, file, caption?, role?, recommended? }: a file below the roots, as an absolute path for an MCP client. A .md, .diff, .patch or .html file is a tab of its own. A png, jpg, jpeg, webp, gif or mp4 file is one picture of a gallery tab: the entries of one label form one gallery in order, and caption is the text below its picture. In a view that asks for a choice every tab has a role: option for one the user can choose, comparison for one that only shows, such as the state today. The view puts A, B, C before the options in order, so a label holds the name alone, and marks the option with recommended: true.',
+	schema: {
+		type: 'object',
+		properties: {
+			label: { type: 'string' },
+			file: { type: 'string' },
+			caption: { type: 'string' },
+			role: { type: 'string', enum: ['option', 'comparison'], description: 'Whether the user can choose the tab. Every tab has one, or none has.' },
+			recommended: { type: 'boolean', description: 'true on the one option you recommend.' },
+		},
+		required: ['label', 'file'],
+		additionalProperties: false,
+	},
 	cli: { flag: 'tab', pair: ['label', 'file'], more: true },
 } as const;
+const TAB_JSON = { name: 'tabs', type: 'json', many: true, description: `One tab as JSON, in place of --tab. ${TABS.description}`, cli: { only: true, flag: 'tab-json', label: 'entry' } } as const;
 const TOPIC = {
 	name: 'topic',
 	type: 'integer',
@@ -156,28 +168,32 @@ type OptionInput = string | { label: string; tab?: string };
 const isOptionInput = (value: unknown): value is OptionInput =>
 	isString(value) || (isRecord(value) && Object.keys(value).every((key) => key === 'label' || key === 'tab') && isString(value.label) && optional(isString)(value.tab));
 
-type TabEntry = { label: string; file: string; caption?: string };
+type TabEntry = { label: string; file: string; caption?: string; role?: TabRole; recommended?: boolean };
+const TAB_FIELDS = new Set(['label', 'file', 'caption', 'role', 'recommended']);
 const isTab = (value: unknown): value is TabEntry =>
-	isRecord(value) && isString(value.label) && isString(value.file) && optional(isString)(value.caption) && Object.keys(value).every((key) => key === 'label' || key === 'file' || key === 'caption');
+	isRecord(value) && isString(value.label) && isString(value.file) && optional(isString)(value.caption) && optional(isTabRole)(value.role) && optional(isBool)(value.recommended) && Object.keys(value).every((key) => TAB_FIELDS.has(key));
 
 function tabInputs(entries: readonly TabEntry[], context: Context): { ok: true; tabs: TabInput[] } | { ok: false; failure: Failure } {
 	const tabs: TabInput[] = [];
-	const galleries = new Map<string, { path: string; caption?: string }[]>();
-	for (const { label, file, caption } of entries) {
+	const galleries = new Map<string, { gallery: { path: string; caption?: string }[]; marks: string }>();
+	for (const { label, file, caption, role, recommended } of entries) {
+		const marked = { ...(role !== undefined ? { role } : {}), ...(recommended !== undefined ? { recommended } : {}) };
 		if (!isAbsolute(file) && context.cwd === undefined) return { ok: false, failure: { error: 'usage', message: `the file of tab "${label}" needs an absolute path` } };
 		const path = resolve(context.cwd ?? '/', file);
 		if (!isMediaType(typeOf(path))) {
 			if (caption !== undefined) return { ok: false, failure: { error: 'usage', message: `tab "${label}": a caption belongs to a png, jpg, jpeg, webp, gif or mp4 file of a gallery, and ${file} is none` } };
-			tabs.push({ label, content: { file: path } });
+			tabs.push({ label, content: { file: path }, ...marked });
 			continue;
 		}
-		let gallery = galleries.get(label);
-		if (!gallery) {
-			gallery = [];
-			galleries.set(label, gallery);
-			tabs.push({ label, content: { gallery } });
+		const marks = JSON.stringify([role, recommended === true]);
+		let tab = galleries.get(label);
+		if (!tab) {
+			tab = { gallery: [], marks };
+			galleries.set(label, tab);
+			tabs.push({ label, content: { gallery: tab.gallery }, ...marked });
 		}
-		gallery.push({ path, ...(caption !== undefined ? { caption } : {}) });
+		if (tab.marks !== marks) return { ok: false, failure: { error: 'usage', message: `the files of tab "${label}" name different values of role or recommended: give each file of a gallery the same` } };
+		tab.gallery.push({ path, ...(caption !== undefined ? { caption } : {}) });
 	}
 	return { ok: true, tabs };
 }
@@ -561,6 +577,7 @@ const viewPut = command({
 	params: [
 		{ name: 'title', type: 'string', description: 'The title above the tabs.', cli: { label: 'text' } },
 		TABS,
+		TAB_JSON,
 		{ name: 'ttl', type: 'integer', description: `The days the view lives: 7 by default, at most ${VIEW_TTL.most}.`, cli: { label: 'days' } },
 		{ name: 'replace', type: 'string', description: 'The id of a view to replace. It keeps its id, so a button sent before opens the new view.', cli: { label: 'id' } },
 		{ name: 'raw', type: 'boolean', description: "Shows each page tab as its file has it, without the theme's colours, font and body margin." },
@@ -568,7 +585,8 @@ const viewPut = command({
 		DRY_RUN,
 	],
 	async run(input, context) {
-		if (!input.tabs.every(isTab)) return failed({ error: 'usage', message: 'each tab is { label, file, caption? }' });
+		const odd = input.tabs.find((tab) => !isTab(tab));
+		if (odd !== undefined) return failed({ error: 'usage', message: `each tab is { label, file, caption?, role?, recommended? } with a role of option or comparison and a recommended of true or false, and this one is ${JSON.stringify(odd)}` });
 		const read = tabInputs(input.tabs.filter(isTab), context);
 		if (!read.ok) return failed(read.failure);
 		if (input.ttl !== undefined && (input.ttl < 1 || input.ttl > VIEW_TTL.most)) return failed({ error: 'usage', message: `--ttl takes 1 to ${VIEW_TTL.most} days` });
@@ -580,6 +598,11 @@ const viewPut = command({
 			const dropped = bound.flatMap(({ ref, tabs }) => tabs.filter((tab) => !labels.has(tab)).map((tab) => `"${tab}" of question ${ref}`));
 			if (dropped.length > 0) {
 				return failed({ error: 'refused', code: 'shape', message: `the view ${input.replace} keeps every tab that an open question answered in it binds, and this one lacks ${dropped.join(', ')}: keep those tabs, or close the questions first` });
+			}
+			const options = optionTabs(read.tabs);
+			const moved = options ? bound.filter(({ tabs }) => !sameTabs(tabs, options)).map(({ ref }) => ref) : [];
+			if (moved.length > 0) {
+				return failed({ error: 'refused', code: 'shape', message: `the open questions ${moved.join(', ')} are answered in the view ${input.replace} with other options or another order: keep the options, or close the questions first` });
 			}
 			const expiresAt = Date.now() + (input.ttl ?? VIEW_TTL.default) * DAY;
 			const outlived = bound.filter((question) => question.expiresAt === undefined || question.expiresAt > expiresAt).map((question) => question.ref);
@@ -650,7 +673,7 @@ const viewContext = command({
 
 const viewStatus = command({
 	name: 'view status',
-	description: 'Prints the tab labels and the expiry of a view on the view host, or missing: true when it has none of that id.',
+	description: 'Prints the tab labels, the options with the recommended one, and the expiry of a view on the view host, or missing: true when it has none of that id.',
 	params: [VIEW_ID_PARAM],
 	async run(input, context) {
 		if (!VIEW_ID.test(input.id)) return failed({ error: 'usage', message: `the view id "${input.id}" is not 22 base64url characters` });
@@ -662,7 +685,7 @@ const viewStatus = command({
 		} catch (error) {
 			return failed({ error: 'uncertain', message: `${error instanceof Error ? error.message : String(error)}. Nothing changed: run view status again`, id: input.id });
 		}
-		if (found.kind === 'present') return done({ id: input.id, tabs: found.tabs, expiresAt: found.expiresAt });
+		if (found.kind === 'present') return done({ id: input.id, tabs: found.tabs, ...(found.options ? { options: found.options } : {}), ...(found.recommended !== undefined ? { recommended: found.recommended } : {}), expiresAt: found.expiresAt });
 		if (found.kind === 'missing') return done({ id: input.id, missing: true });
 		return failed({ error: 'refused', code: 'view-host', message: found.reason });
 	},

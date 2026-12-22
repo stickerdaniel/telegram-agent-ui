@@ -1,11 +1,11 @@
 import { arrayOf, isBool, isInt, isNat, isRecord, isString, optional, storable } from '../core/check.ts';
 import { isBody, isUser } from '../core/guards.ts';
 import { CHOICE_ID, LIMITS, questionBodyIssue, REF, VIEW_ID } from '../core/shape.ts';
-import type { Body, ChoiceBinding, StoredView, StoredChoice } from '../core/types.ts';
+import type { Body, ChoiceBinding, StoredView, StoredChoice, TabRole } from '../core/types.ts';
 
 export const VERSION = '0.1.3';
 export const VIEW_FORMATS: readonly number[] = [1];
-export const HOST_FORMATS: readonly (number | string)[] = [...VIEW_FORMATS, 'answers'];
+export const HOST_FORMATS: readonly (number | string)[] = [...VIEW_FORMATS, 'answers', 'roles'];
 export const CHOICE_LIMITS = { perRef: 32, life: 86_400_000, deskIndex: 79, comment: 2000 } as const;
 
 const MIB = 1024 * 1024;
@@ -95,6 +95,25 @@ function contentIssue(content: unknown, media: readonly MediaEntry[]): string | 
 	return undefined;
 }
 
+const MOST_OPTIONS = 26;
+export const isTabRole = (value: unknown): value is TabRole => value === 'option' || value === 'comparison';
+
+export function rolesIssue(tabs: readonly { label: string; role?: unknown; recommended?: unknown }[]): string | undefined {
+	const wrong = tabs.find((tab) => tab.role !== undefined && !isTabRole(tab.role));
+	if (wrong) return `tab "${wrong.label}": role is option or comparison`;
+	const stray = tabs.find((tab) => tab.recommended === true && tab.role !== 'option');
+	if (stray) return `tab "${stray.label}" is recommended, and only a tab with the role option can be`;
+	const bare = tabs.find((tab) => tab.role === undefined);
+	const roled = tabs.find((tab) => tab.role !== undefined);
+	if (bare && roled) return `tab "${bare.label}" has no role, and tab "${roled.label}" has one: give every tab the role option or comparison, or none`;
+	const [first, second] = tabs.filter((tab) => tab.recommended === true);
+	if (first && second) return `the tabs "${first.label}" and "${second.label}" are both recommended, and a view recommends one option`;
+	const options = tabs.filter((tab) => tab.role === 'option').length;
+	return options > MOST_OPTIONS ? `a view has at most ${MOST_OPTIONS} options, this one ${options}` : undefined;
+}
+
+const TAB_KEYS = new Set(['label', 'content', 'role', 'recommended']);
+
 const LONGEST_RECORD = { generation: '-'.repeat(32), expiresAt: 9_999_999_999_999 };
 
 const viewBytes = (media: readonly MediaEntry[]) => VIEW_LIMITS.valueBytes - encode({ v: 1, ...LONGEST_RECORD, media, view: 0 }).length + 1;
@@ -106,14 +125,19 @@ export function viewIssue(view: unknown, media: readonly MediaEntry[]): string |
 	const { tabs } = view;
 	if (!Array.isArray(tabs) || tabs.length < 1) return 'a view has 1 tab or more';
 	const labels = new Set<string>();
+	const checked: { label: string; role?: unknown; recommended?: unknown }[] = [];
 	for (const tab of tabs) {
-		if (!isRecord(tab) || Object.keys(tab).length !== 2 || !isString(tab.label)) return 'a tab is { label, content }';
+		if (!isRecord(tab) || Object.keys(tab).some((key) => !TAB_KEYS.has(key)) || !isString(tab.label)) return 'a tab is { label, content, role?, recommended? }';
+		if (tab.recommended !== undefined && tab.recommended !== true) return `tab "${tab.label}": recommended is true or absent`;
 		if (tab.label.length < 1) return 'a tab label has 1 character or more';
 		if (labels.has(tab.label)) return `the tab label "${tab.label}" is used twice`;
 		labels.add(tab.label);
+		checked.push({ label: tab.label, role: tab.role, recommended: tab.recommended });
 		const issue = contentIssue(tab.content, media);
 		if (issue) return issue;
 	}
+	const roles = rolesIssue(checked);
+	if (roles !== undefined) return roles;
 	const bytes = new TextEncoder().encode(JSON.stringify(view)).length;
 	const most = viewBytes(media);
 	if (bytes > most) return `a view without its media has at most ${most} bytes as JSON next to ${media.length} media, this one ${bytes}`;
@@ -171,6 +195,11 @@ export function bindingIssue(binding: unknown, tabs: readonly string[]): string 
 	}
 	return undefined;
 }
+
+export const optionTabs = (tabs: readonly { label: string; role?: TabRole }[]): string[] | undefined =>
+	tabs.some((tab) => tab.role !== undefined) ? tabs.flatMap((tab) => (tab.role === 'option' ? [tab.label] : [])) : undefined;
+
+export const sameTabs = (one: readonly string[], other: readonly string[]) => one.length === other.length && one.every((tab, index) => tab === other[index]);
 
 export const isBinding = (value: unknown, tabs: readonly string[]): value is ChoiceBinding => bindingIssue(value, tabs) === undefined;
 
