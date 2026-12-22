@@ -810,6 +810,15 @@ function applyTheme() {
 	themed = Object.keys(vars);
 	themed.forEach(function (name) { root.style.setProperty('--' + name, vars[name]); });
 }
+function tintHeader() {
+	try {
+		if (!app.isVersionAtLeast('6.9')) return;
+		var paint = document.createElement('canvas').getContext('2d');
+		paint.fillStyle = getComputedStyle(document.body).backgroundColor;
+		paint.fillRect(0, 0, 1, 1);
+		app.setHeaderColor('rgb(' + Array.from(paint.getImageData(0, 0, 1, 1).data.subarray(0, 3)).join(', ') + ')');
+	} catch (error) {}
+}
 function resolved() {
 	var style = getComputedStyle(root);
 	return resolveVars(VARS.concat(themed), function (name) { return style.getPropertyValue('--' + name); });
@@ -1236,9 +1245,11 @@ if (app) {
 		try { app.requestFullscreen(); } catch (error) {}
 	}
 	try { app.disableVerticalSwipes(); } catch (error) {}
+	tintHeader();
 	bottom();
 	app.onEvent('themeChanged', function () {
 		applyTheme();
+		tintHeader();
 		frames.forEach(function (entry) { if (!entry.script) drawFrame(entry); });
 	});
 	app.onEvent('activated', check);
