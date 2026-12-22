@@ -64,7 +64,7 @@ screenshots on Telegram.
 
 ## Approve tool calls on Telegram
 
-`hook init` sends every permission prompt of Claude Code or Codex to Telegram as `Allow` and `Deny`. A prompt without an answer is denied after 570 s, 30 s before the harness gives up on the hook.
+`hook init` writes the hook into Claude Code or Codex settings. The hook sends permission prompts to Telegram: tool name and input with `Allow` and `Deny`. Oversized calls get a Telegram note without buttons: Claude Code asks in the terminal and Codex denies them. Unanswered prompts are denied after 570 s, before the harness cancels the hook at 600 s.
 
 ```sh
 telegram-agent-ui hook init --client claude
