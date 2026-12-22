@@ -290,7 +290,7 @@ test('malformed stdin, no config, no listener and a refused send each print a de
 	expect(decision(unconfigured.out)).toEqual(denied(/no config/));
 });
 
-test('an input over the body limit gets no decision and sends labels.tooLong, and one that fits goes out whole', async () => {
+test('an input over the body limit sends a note without buttons, and one that fits goes out whole', async () => {
 	const at = await machine();
 	await listener(at);
 	const input = (command: string) => ({ ...(isRecord(CLAUDE_INPUT) ? CLAUDE_INPUT : {}), tool_input: { command } });
@@ -314,6 +314,7 @@ test('an input over the body limit gets no decision and sends labels.tooLong, an
 	expect(codex.code).toBe(0);
 	expect(decision(codex.out)).toEqual(denied(/the input was too long to approve on Telegram/));
 	expect(at.server.calls('sendRichMessage')).toHaveLength(3);
+	expect(at.server.calls('sendRichMessage')[2]?.payload).toMatchObject({ rich_message: { blocks: [{ type: 'paragraph' }, { type: 'paragraph', text: 'This request is too long for Telegram, so it was denied.' }] } });
 	expect(await fileStore(paths(at.env).store(222)).list('q:')).toEqual([]);
 
 	const fits = `echo ${'y'.repeat(3_000)}`;

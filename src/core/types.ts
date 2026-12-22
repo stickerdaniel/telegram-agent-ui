@@ -144,6 +144,7 @@ export type Labels = {
 	deny: string;
 	expired: string;
 	tooLong: string;
+	tooLongDenied: string;
 	choose: string;
 	chooseChanged: string;
 	confirmChanged: string;
@@ -174,6 +175,7 @@ export const defaultLabels: Readonly<Labels> = Object.freeze({
 	deny: 'Deny',
 	expired: 'Expired without an answer.',
 	tooLong: 'This request is too long for Telegram. Answer it in the terminal.',
+	tooLongDenied: 'This request is too long for Telegram, so it was denied.',
 	choose: 'Choose {option}',
 	chooseChanged: '{option} with changes',
 	confirmChanged: 'Choose {option} with changes',

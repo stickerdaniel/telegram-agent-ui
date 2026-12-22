@@ -125,8 +125,9 @@ export async function permissionRequest(input: { client: HookClient; seconds?: n
 	const labels: Labels = mergeLabels(session.config.labels);
 	const body = approvalBody(call);
 	if (questionBodyIssue(body) !== undefined) {
-		await quietly(() => chat.send(message({ blocks: [{ type: 'paragraph', text: { type: 'bold', text: call.tool } }, { type: 'paragraph', text: labels.tooLong }] })));
-		return done(input.client === 'codex' ? denial('the input was too long to approve on Telegram') : {});
+		const denied = input.client === 'codex';
+		await quietly(() => chat.send(message({ blocks: [{ type: 'paragraph', text: { type: 'bold', text: call.tool } }, { type: 'paragraph', text: denied ? labels.tooLongDenied : labels.tooLong }] })));
+		return done(denied ? denial('the input was too long to approve on Telegram') : {});
 	}
 	const ref = hookRef();
 	const expiresAt = Date.now() + seconds * 1000;
