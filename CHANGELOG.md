@@ -2,6 +2,18 @@
 
 <!-- towncrier release notes start -->
 
+## 0.1.4 (2026-12-22)
+
+### Features
+
+- A tapped answer button turns green with its check mark. ([#27](https://github.com/stickerdaniel/telegram-agent-ui/pull/27))
+- A view letters its options A, B, C and marks the recommended one from fields of its tabs. ([#28](https://github.com/stickerdaniel/telegram-agent-ui/pull/28))
+
+### Bug Fixes
+
+- The clock and Close stay readable above a view in light mode on iOS. ([#30](https://github.com/stickerdaniel/telegram-agent-ui/pull/30))
+
+
 ## 0.1.3 (2026-12-21)
 
 ### Features
