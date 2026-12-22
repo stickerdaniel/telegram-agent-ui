@@ -5,30 +5,14 @@
 [![publish](https://github.com/stickerdaniel/telegram-agent-ui/actions/workflows/publish.yml/badge.svg?branch=main)](https://github.com/stickerdaniel/telegram-agent-ui/actions/workflows/publish.yml?query=branch%3Amain)
 [![license Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 
-Answer your coding agent from your phone. Claude Code, Codex or any other MCP client asks in your Telegram chat, you tap a button or reply, and the agent gets a typed answer. Mocks, diffs and screenshots open as a Telegram Mini App, where you pick one as it is or with changes. The permission hook moves tool approvals from the terminal to Telegram.
+Answer your coding agent from your phone. Claude Code, Codex or another agent asks in your private Telegram chat. You tap a button or reply, and the agent gets a typed answer. Mocks, diffs and screenshots open as a Telegram Mini App, where you pick one as it is or with changes. A hook sends Claude Code and Codex permission prompts to Telegram with `Allow` and `Deny`.
 
-## Ask your agent
-
-`ask_question` and `get_answer` ask in the chat and wait for your tap:
-
-```text
-Ask me on Telegram whether to merge fix/lock now or wait,
-then go on with my answer.
-```
-
-`publish_view` and `ask_question` with `answerIn: 'view'` let you pick inside a view:
-
-```text
-Put the three layout mocks into a Telegram view
-and let me pick one there.
-```
-
-`send_message` with `files` sends the result with its images:
-
-```text
-When the build passes, send me the before and after
-screenshots on Telegram.
-```
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/banner/banner-dark.webp">
+    <img src="docs/banner/banner-light.webp" width="100%" alt="Animation of three Telegram cards: tapping 'Merge now' on 'Merge it now or wait for the CI run?' turns the button green, a permission prompt for git push origin fix/lock is allowed, and a Mini App view switches between layouts A, B and C before one is picked.">
+  </picture>
+</p>
 
 ## Install
 
@@ -49,15 +33,34 @@ TELEGRAM_BOT_TOKEN=<token> telegram-agent-ui init
 telegram-agent-ui listen
 ```
 
-## Connect Claude Code, Codex, Cursor, VS Code or OpenCode
-
-`mcp init` writes the entry `npx telegram-agent-ui@latest mcp` into the client's user config and keeps every other setting:
+Add the [telegram-agent-ui skill](skills/telegram-agent-ui/SKILL.md) to your agent. It tells the agent when to reach you on Telegram and which command to run:
 
 ```sh
-telegram-agent-ui mcp init --client claude
+npx skills add stickerdaniel/telegram-agent-ui
 ```
 
-`--client` takes `claude`, `codex`, `cursor`, `vscode` or `opencode`. [MCP](docs/reference.md#mcp) lists the tools and the file of each client.
+## Ask your agent
+
+`ask` sends a question. `wait` waits for your answer:
+
+```text
+Ask me on Telegram whether to merge fix/lock now or wait,
+then go on with my answer.
+```
+
+`view put` publishes a view. `ask --answer-in view` lets you pick inside it:
+
+```text
+Put the three layout mocks into a Telegram view
+and let me pick one there.
+```
+
+`send --file` sends a message with files:
+
+```text
+When the build passes, send me the before and after
+screenshots on Telegram.
+```
 
 ## Approve tool calls on Telegram
 
@@ -80,6 +83,17 @@ telegram-agent-ui ask --view <id> --answer-in view -o Compact -o Wide question.m
 ```
 
 With `--answer-in view` each option opens its tab. The bottom of the view shows `Choose Compact` and `Compact with changes`, which takes a comment that the answer carries. A tab can say that it is an option, a comparison or the option you recommend: the view then puts A, B, C before the options and marks the recommended one. [Views](docs/reference.md#views) covers themes, routes, expiry and replacement.
+
+## Connect a client over MCP
+
+<a id="connect-claude-code-codex-cursor-vs-code-or-opencode"></a>
+The skill is the default. Clients without skills send, ask, publish views and fetch files over MCP. You still run `init`, `listen` and `view deploy` in the shell. `mcp init` writes the entry `npx telegram-agent-ui@latest mcp` into the client's user config and keeps every other setting:
+
+```sh
+telegram-agent-ui mcp init --client claude
+```
+
+`--client` takes `claude`, `codex`, `cursor`, `vscode` or `opencode`. [MCP](docs/reference.md#mcp) lists the tools and each client's config file.
 
 ## FAQ
 
