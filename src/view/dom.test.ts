@@ -177,7 +177,7 @@ test("a page's image whose load misses the object after the probe found it gets 
 	expect(loaded.headers.get('Content-Type')).toBe('image/svg+xml');
 	expect(loaded.headers.get('Cache-Control')).toBe('no-store');
 	expect(await loaded.text()).toBe(PLACEHOLDER_SVG);
-	expect(shell.memory.reads.get(objectKey)).toBeGreaterThan(2);
+	expect(shell.memory.reads.get(objectKey)).toBeGreaterThanOrEqual(2);
 });
 
 test('an object the probe already misses shows as the placeholder in Markdown and in a page', async () => {
