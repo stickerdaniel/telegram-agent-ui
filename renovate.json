@@ -19,6 +19,11 @@
 			"matchUpdateTypes": ["major"],
 			"matchPackageNames": ["!stickerdaniel/pr-guardrails"],
 			"automerge": false
+		},
+		{
+			"groupName": "Playwright",
+			"matchPackageNames": ["playwright-core", "mcr.microsoft.com/playwright"],
+			"prConcurrentLimit": 0
 		}
 	]
 }
