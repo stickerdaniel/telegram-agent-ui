@@ -54,7 +54,7 @@ test('a grammY bot with grammyHandler answers a question and makes no getUpdates
 
 	expect(parseQuestion(await store.get('q:g1'))).toMatchObject({ status: 'answered', answer: { label: 'Merge' } });
 	expect(delivered).toMatchObject([{ ref: 'g1', delivery: 'g1:1' }]);
-	expect(server.messages.get(1001)?.reply_markup).toEqual({ inline_keyboard: [[{ text: '✓ Merge', callback_data: 'q:g1:0' }], [{ text: 'Wait', callback_data: 'q:g1:1' }]] });
+	expect(server.messages.get(1001)?.reply_markup).toEqual({ inline_keyboard: [[{ text: '✓ Merge', callback_data: 'q:g1:0', style: 'success' }], [{ text: 'Wait', callback_data: 'q:g1:1' }]] });
 	expect(passed).toEqual(['not for the package']);
 	expect(server.received.map((call) => call.method)).toEqual(['sendRichMessage', 'answerCallbackQuery', 'editMessageText']);
 	expect(server.calls('getUpdates')).toHaveLength(0);

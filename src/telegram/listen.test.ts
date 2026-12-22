@@ -87,7 +87,7 @@ test('a tap answers the question, shows the mark, moves the cursor and reaches o
 	const update = server.tap(1001, 1);
 	await until(() => delivered.length === 1, 'the delivery');
 	expect(delivered[0]).toMatchObject({ ref: 'q1', seq: 1, answer: { kind: 'choice', index: 1, label: 'Wait' }, delivery: 'q1:1' });
-	expect(server.messages.get(1001)?.reply_markup).toEqual({ inline_keyboard: [[{ text: 'Merge', callback_data: 'q:q1:0' }], [{ text: '✓ Wait', callback_data: 'q:q1:1' }]] });
+	expect(server.messages.get(1001)?.reply_markup).toEqual({ inline_keyboard: [[{ text: 'Merge', callback_data: 'q:q1:0' }], [{ text: '✓ Wait', callback_data: 'q:q1:1', style: 'success' }]] });
 	expect(server.calls('answerCallbackQuery')[0]?.payload).toMatchObject({ text: '✓ Wait' });
 	await until(async () => isRecord(await store.get('cursor')), 'the cursor');
 	expect(await store.get('cursor')).toMatchObject({ v: 1, offset: update.update_id + 1 });

@@ -190,7 +190,7 @@ describe('choices made in a view', () => {
 		if (!result.question) throw new Error('no question');
 		expect(result.question.applied).toEqual([`view:v${'1'.padStart(21, '0')}`]);
 		expect(result.question.shown.want).toBe(views.open.shown.want + 1);
-		expect(renderEdit(result.question).payload.reply_markup).toEqual({ inline_keyboard: [[{ text: '✓ Wide', web_app: { url: `${ORIGIN}/?v=${VIEW}&q=${REF}&t=Wide` } }]] });
+		expect(renderEdit(result.question).payload.reply_markup).toEqual({ inline_keyboard: [[{ text: '✓ Wide', web_app: { url: `${ORIGIN}/?v=${VIEW}&q=${REF}&t=Wide` }, style: 'success' }]] });
 	});
 
 	test('the first failing check wins: unknown, forbidden, closed, repeat', () => {
@@ -296,7 +296,7 @@ describe('a question whose message is unknown', () => {
 			reply_markup: {
 				inline_keyboard: [
 					[{ text: 'Small', callback_data: `q:${REF}:0` }],
-					[{ text: '✓ Large', callback_data: `q:${REF}:1` }],
+					[{ text: '✓ Large', callback_data: `q:${REF}:1`, style: 'success' }],
 					[{ text: defaultLabels.view, web_app: { url: `${ORIGIN}/?v=${VIEW}&q=${REF}&t=Large` } }],
 				],
 			},
@@ -360,7 +360,7 @@ describe('edit, close, shown and delivered', () => {
 		const open = step(asked(spec), { type: 'sent', sent: sentFor(asked(spec)) });
 		const closed = step(step(open, input(tap({ button: 1 }))), { type: 'close' });
 		expect(renderEdit(closed).payload.reply_markup).toEqual({
-			inline_keyboard: [[{ text: '✓ Large', callback_data: `q:${REF}:1` }], [{ text: defaultLabels.view, web_app: { url: `${ORIGIN}/?v=${VIEW}&q=${REF}&t=Large` } }]],
+			inline_keyboard: [[{ text: '✓ Large', callback_data: `q:${REF}:1`, style: 'success' }], [{ text: defaultLabels.view, web_app: { url: `${ORIGIN}/?v=${VIEW}&q=${REF}&t=Large` } }]],
 		});
 		expect(outcome(reduce(closed, input(tap({ button: 1, id: 'later' })), { now: NOW }).handled)).toBe('closed');
 	});

@@ -31,14 +31,15 @@ function answerRows(ref: string, answer: AnswerSpec, picked: number | undefined,
 	if (answer.type !== 'choice' || answer.in === 'view') return [];
 	const buttons = answer.options.flatMap((option, index): InlineKeyboardButton[] => {
 		if (onlyPicked && index !== picked) return [];
+		const style = picked === undefined ? option.style : index === picked ? 'success' : undefined;
 		const text = index === picked ? `✓ ${option.label}` : option.label;
-		return [{ text, callback_data: callbackData(ref, index), ...(option.style ? { style: option.style } : {}) }];
+		return [{ text, callback_data: callbackData(ref, index), ...(style ? { style } : {}) }];
 	});
 	if (buttons.length === 0) return [];
 	return answer.layout === 'row' ? [buttons] : buttons.map((button) => [button]);
 }
 
-const viewRow = (view: { id: string; origin: string }, labels: Labels, ref?: string, tab?: string, text = labels.view): InlineKeyboardButton[] => [{ text, web_app: { url: viewUrl(view, ref, tab) } }];
+const viewRow = (view: { id: string; origin: string }, labels: Labels, ref?: string, tab?: string, text = labels.view, picked = false): InlineKeyboardButton[] => [{ text, web_app: { url: viewUrl(view, ref, tab) }, ...(picked ? { style: 'success' as const } : {}) }];
 
 const markup = (rows: InlineKeyboardButton[][]) => (rows.length > 0 ? { reply_markup: { inline_keyboard: rows } } : {});
 
@@ -124,10 +125,10 @@ export function renderEdit(target: { sent: Sent; body: Body } | Question, labels
 	const option = picked !== undefined && spec.answer.type === 'choice' ? spec.answer.options[picked] : undefined;
 	const closed = question.status === 'closed';
 	const resolved = question.status === 'closed' ? question.resolved : undefined;
-	const viewText = option && inView(spec.answer) ? `✓ ${option.label}` : labels.view;
+	const pickedInView = option !== undefined && inView(spec.answer);
 	const rows = [
 		...(resolved || (closed && picked === undefined) ? [] : answerRows(question.ref, spec.answer, picked, closed)),
-		...(sent.view ? [viewRow(sent.view, labels, question.ref, option?.tab, viewText)] : []),
+		...(sent.view ? [viewRow(sent.view, labels, question.ref, option?.tab, pickedInView ? `✓ ${option.label}` : labels.view, pickedInView)] : []),
 	];
 	const body = resolved ? resolvedBody(spec.body, resolved, labels) : spec.body;
 	const issue = messageBodyIssue(body);

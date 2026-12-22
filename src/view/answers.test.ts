@@ -74,7 +74,7 @@ async function world(storage: Parameters<typeof memoryStorage>[0] = {}) {
 		choiceKeys: () => [...memory.entries.keys()].filter((key) => key.startsWith('a:')),
 		pass: () => applyChoices({ chat: harness.chat, views }),
 		markup: (message: number) => harness.server.shows.get(message)?.reply_markup,
-		viewRow: (ref: string, text: string, tab?: string) => ({ inline_keyboard: [[{ text, web_app: { url: viewUrl(view, ref, tab) } }]] }),
+		viewRow: (ref: string, text: string, tab?: string) => ({ inline_keyboard: [[{ text, web_app: { url: viewUrl(view, ref, tab) }, ...(tab ? { style: 'success' } : {}) }]] }),
 	};
 }
 
@@ -476,7 +476,7 @@ test('the listener applies a choice made in the view within its pass and hands t
 		expect(posted.status).toBe(200);
 		for (const deadline = Date.now() + 60_000; delivered.length === 0; await Bun.sleep(20)) if (Date.now() > deadline) throw new Error('no delivery within 60 s');
 		expect(delivered).toMatchObject([{ ref: 'live', seq: 1, answer: { index: 1, label: 'Wide' } }]);
-		expect(server.messages.get(sent.message)?.reply_markup).toEqual({ inline_keyboard: [[{ text: '✓ Wide', web_app: { url: viewUrl({ id: put.id, origin: ORIGIN }, 'live', 'Wide') } }]] });
+		expect(server.messages.get(sent.message)?.reply_markup).toEqual({ inline_keyboard: [[{ text: '✓ Wide', web_app: { url: viewUrl({ id: put.id, origin: ORIGIN }, 'live', 'Wide') }, style: 'success' }]] });
 		expect([...memory.entries.keys()].filter((key) => key.startsWith('a:'))).toEqual([]);
 	} finally {
 		controller.abort();

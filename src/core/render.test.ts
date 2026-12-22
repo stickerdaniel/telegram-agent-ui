@@ -40,7 +40,7 @@ describe('render', () => {
 	describe('a choice answered in its view', () => {
 		const options = [{ label: 'Compact', tab: 'Compact' }, { label: 'Wide', tab: 'Wide' }];
 		const spec = choice({ markdown: 'Which layout should stay?' }, options, { view: VIEW, in: 'view', once: true });
-		const row = (text: string, tab?: string) => ({ inline_keyboard: [[{ text, web_app: { url: `${ORIGIN}/?v=${VIEW}&q=${REF}${tab ? `&t=${tab}` : ''}` } }]] });
+		const row = (text: string, tab?: string) => ({ inline_keyboard: [[{ text, web_app: { url: `${ORIGIN}/?v=${VIEW}&q=${REF}${tab ? `&t=${tab}` : ''}` }, ...(tab ? { style: 'success' } : {}) }]] });
 
 		test('its message carries the view row alone, on send and on every edit, with the mark on the view button', () => {
 			expect(render(spec, { ...at, viewOrigin: ORIGIN }).steps[0]?.call.payload.reply_markup).toEqual(row(defaultLabels.view));
