@@ -79,7 +79,7 @@ telegram-agent-ui view put --tab Compact mocks/compact.html --tab Wide mocks/wid
 telegram-agent-ui ask --view <id> --answer-in view -o Compact -o Wide question.md
 ```
 
-With `--answer-in view` each option opens its tab. The bottom of the view shows `Choose Compact` and `Compact with changes`, which takes a comment that the answer carries. [Views](docs/reference.md#views) covers themes, routes, expiry and replacement.
+With `--answer-in view` each option opens its tab. The bottom of the view shows `Choose Compact` and `Compact with changes`, which takes a comment that the answer carries. A tab can say that it is an option, a comparison or the option you recommend: the view then puts A, B, C before the options and marks the recommended one. [Views](docs/reference.md#views) covers themes, routes, expiry and replacement.
 
 ## FAQ
 

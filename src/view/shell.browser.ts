@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { type Browser, type BrowserContext, type BrowserContextOptions, chromium, type Frame, type Page, webkit } from 'playwright-core';
-import type { ChoiceBinding, StoredContent } from '../core/types.ts';
+import type { ChoiceBinding, StoredContent, StoredView } from '../core/types.ts';
 import { BOT, ID, launchKey, MEDIA, MEDIA_KEY, memoryStorage, ORIGIN, UPLOAD_KEY, USER } from './fixtures.ts';
 import { createViewHandler } from './handler.ts';
 
@@ -14,10 +14,11 @@ const DEVICES = {
 	phone: { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true },
 } satisfies Record<string, BrowserContextOptions>;
 type Device = keyof typeof DEVICES;
-type Tab = { label: string; content: StoredContent };
+type Tab = StoredView['tabs'][number];
 type Options = { device?: Device; colorScheme?: 'light' | 'dark'; reducedMotion?: 'reduce'; wanted?: string; answer?: unknown; delayMedia?: number; holdImages?: Promise<void>; media?: { type: string; bytes: Uint8Array<ArrayBuffer> }[]; question?: string; choice?: ChoiceBinding; late?: boolean; query?: [string, string][]; permissions?: string[] };
 
 const page = (html: string): StoredContent => ({ page: html });
+const options = (...labels: string[]): Tab[] => labels.map((label, index) => ({ label, content: page('<h1>Mock</h1>'), role: 'option', ...(index === 0 ? { recommended: true } : {}) }));
 const STYLE = '<style>html, body { margin: 0; } p, a, button, div { display: block; width: 100%; height: 40px; margin: 0; padding: 0; border: 0; }</style>';
 const stacked = (heights: number[]): Tab[] =>
 	heights.map((height, i) => ({
@@ -775,7 +776,7 @@ for (const engine of [chromium, webkit])
 		const titled = (): Tab[] => ['A: Kompakt', 'B: Weit', 'C'].map((label) => ({ label, content: page(`<h1>${label}</h1>`) }));
 
 		test('a pill spaces its tag like a chip avatar and its title like a chip label', async () => {
-			const tabs: Tab[] = ['A: Kompakt', 'Weit', 'C'].map((label) => ({ label, content: page(`<h1>${label}</h1>`) }));
+			const tabs: Tab[] = [...options('Kompakt'), { label: 'Weit', content: page('<h1>Weit</h1>'), role: 'comparison' }];
 			const { page: view } = await open(tabs, { device: 'phone' });
 			const spacing = (name: string) => view.getByRole('tab', { name, exact: true }).evaluate((pill) => {
 				const box = pill.getBoundingClientRect();
@@ -795,7 +796,6 @@ for (const engine of [chromium, webkit])
 			});
 			expect(await spacing('A Kompakt')).toEqual({ tagStart: 8, tagTop: 8, tagEnd: undefined, between: 8, textStart: undefined, textEnd: 16 });
 			expect(await spacing('Weit')).toEqual({ tagStart: undefined, tagTop: undefined, tagEnd: undefined, between: undefined, textStart: 16, textEnd: 16 });
-			expect(await spacing('C')).toEqual({ tagStart: 8, tagTop: 8, tagEnd: 8, between: undefined, textStart: undefined, textEnd: undefined });
 		});
 
 		test('view answer buttons have round ends and no line above them', async () => {
@@ -822,24 +822,24 @@ for (const engine of [chromium, webkit])
 			['light', 'rgb(27, 143, 205)', 'rgb(50, 152, 61)', 'rgb(241, 241, 246)'],
 			['dark', 'rgb(59, 110, 193)', 'rgb(49, 158, 49)', 'rgb(54, 46, 57)'],
 		] as const)('Desk controls match Telegram button colors and white labels in %s', async (colorScheme, primary, success, neutral) => {
-			const { page: view } = await open(stacked([120, 120]), {
-				device: 'phone', colorScheme, question: 'Welche Variante?', query: [['r', 'A'], ['c', 'B']],
-				choice: { desk: true, once: false, options: [{ index: 0, label: 'A', tab: 'A' }, { index: 1, label: 'B', tab: 'B' }] },
+			const { page: view } = await open(options('Karten', 'Banner'), {
+				device: 'phone', colorScheme, question: 'Welche Variante?', query: [['r', ''], ['c', 'B: Banner']],
+				choice: { desk: true, once: false, options: [{ index: 0, label: 'A: Karten', tab: 'Karten' }, { index: 1, label: 'B: Banner', tab: 'Banner' }] },
 			});
 			const fill = (control: ReturnType<Page['getByRole']>) => control.evaluate((node) => getComputedStyle(node).backgroundColor);
-			expect(await fill(view.getByRole('tab', { name: 'A' }).locator('b'))).toBe(primary);
-			expect(await fill(view.getByRole('tab', { name: 'B' }))).toBe(success);
+			expect(await fill(view.getByRole('tab', { name: 'A Karten' }).locator('b'))).toBe(primary);
+			expect(await fill(view.getByRole('tab', { name: 'B Banner' }))).toBe(success);
 			expect(await fill(view.getByRole('button', { name: 'Choose B', exact: true }))).toBe(success);
 			expect(await fill(view.getByRole('button', { name: 'B with changes', exact: true }))).toBe(neutral);
 			const ink = (control: ReturnType<Page['getByRole']>) => control.evaluate((node) => getComputedStyle(node).color);
-			expect(await ink(view.getByRole('tab', { name: 'A' }).locator('b'))).toBe('rgb(255, 255, 255)');
-			expect(await ink(view.getByRole('tab', { name: 'B' }))).toBe('rgb(255, 255, 255)');
+			expect(await ink(view.getByRole('tab', { name: 'A Karten' }).locator('b'))).toBe('rgb(255, 255, 255)');
+			expect(await ink(view.getByRole('tab', { name: 'B Banner' }))).toBe('rgb(255, 255, 255)');
 			expect(await ink(view.getByRole('button', { name: 'Choose B', exact: true }))).toBe('rgb(255, 255, 255)');
 		});
 
 		test('wrapping from the last tab restores the first tab’s launch inset', async () => {
-			const labels = ['A: Eine Zeile', 'B: Zwei Zeilen', 'C: PNG-Knopf', 'Heute: Umschalter oben'];
-			const { page: tab } = await open(labels.map((label) => ({ label, content: page('<h1>Mock</h1>') })), { device: 'phone' });
+			const tabs: Tab[] = [...options('Eine Zeile', 'Zwei Zeilen', 'PNG-Knopf'), { label: 'Heute: Umschalter oben', content: page('<h1>Mock</h1>'), role: 'comparison' }];
+			const { page: tab } = await open(tabs, { device: 'phone' });
 			const row = tab.locator('#tabs');
 			const firstInset = () => row.evaluate((nav) => nav.querySelector('[role=tab]')!.getBoundingClientRect().left - nav.getBoundingClientRect().left);
 			await selected(tab, 'A Eine Zeile');
@@ -856,8 +856,7 @@ for (const engine of [chromium, webkit])
 		});
 
 		test('the open tab is filled, the recommended badge is blue and the choice stays checked', async () => {
-			const tabs = ['A: Cards', 'B: Banner', 'C: Links'].map((label) => ({ label, content: page('<h1>Mock</h1>') }));
-			const { page: tab } = await open(tabs, { device: 'phone', question: 'Which mock?', query: [['r', 'A'], ['c', 'B']] });
+			const { page: tab } = await open(options('Cards', 'Banner', 'Links'), { device: 'phone', question: 'Which mock?', query: [['r', ''], ['c', 'B: Banner']] });
 			const states = () => tab.getByRole('tab').evaluateAll((buttons) => buttons.map((button) => {
 				const paint = getComputedStyle(button);
 				const check = getComputedStyle(button, '::after');
@@ -885,10 +884,10 @@ for (const engine of [chromium, webkit])
 		});
 
 		test.each([
-			['its tag', [['c', 'B']], 'B Weit'],
-			['its full label', [['c', 'B: Weit']], 'B Weit'],
+			['its tag', [['c', 'B']], 'B: Weit'],
+			['its full label', [['c', 'B: Weit']], 'B: Weit'],
 			['a tag without a title', [['c', 'C']], 'C'],
-			['t before c', [['t', 'A: Kompakt'], ['c', 'B']], 'A Kompakt'],
+			['t before c', [['t', 'A: Kompakt'], ['c', 'B']], 'A: Kompakt'],
 		] as const)('an old desk button opens the tab of %s', async (_, query, label) => {
 			const { page: tab, requests } = await open(titled(), { query: query.map(([name, value]) => [name, value]) });
 			await selected(tab, label);
@@ -905,7 +904,7 @@ for (const engine of [chromium, webkit])
 				['l', `${question.indexOf('this')},${question.indexOf('this') + 4},javascript:alert(1)`],
 			];
 			const { page: tab, requests } = await open(titled(), { query: [['q', question], ...links, ['c', 'B']] });
-			await selected(tab, 'B Weit');
+			await selected(tab, 'B: Weit');
 			await tab.locator('#ask').click();
 			expect(await tab.locator('#question p').evaluateAll((nodes) => nodes.map((node) => (node as HTMLElement).innerText))).toEqual(['Which one?\nA: Fast\n  B: Thorough', 'See the docs and this.']);
 			expect(await tab.locator('#question .link').allTextContents()).toEqual(['the docs']);

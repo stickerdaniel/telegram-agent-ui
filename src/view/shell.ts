@@ -70,7 +70,6 @@ body { background: var(--background); color: var(--foreground); font: 16px/1.5 s
 #tabs b { flex: none; min-width: 24px; height: 24px; display: grid; place-items: center; border-radius: 50%; background: var(--choice-neutral); color: var(--foreground); font-size: 14px; font-weight: 700; }
 #tabs button[data-recommended] b { background: var(--choice-primary); color: var(--choice-on-primary); }
 #tabs button.lead { padding-inline-start: 8px; }
-#tabs button.bare { padding-inline-end: 8px; }
 #tabs [role="tablist"] { flex: none; display: flex; gap: 6px; }
 #actions :focus-visible, #tabs button:focus-visible, #ask:focus-visible, .link:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 #question { flex: none; margin: 12px 12px 0; padding: 11px 10px 11px 16px; border-radius: 20px; background: var(--secondary); color: var(--secondary-foreground); font-size: 15px; line-height: 22px; }
@@ -202,12 +201,15 @@ function pagePrefix(origin, vars, dark, raw, bridge, script) {
 	return head + '<style>:root { ' + lines + ' color-scheme: ' + (dark ? 'dark' : 'light') + '; } body { margin: 16px; background: var(--background); color: var(--foreground); font: 16px/1.5 system-ui, -apple-system, sans-serif; }</style>';
 }
 
-// A tab label as a pill draws it: a tag of one or two characters, alone or before ': <title>', as
-// { badge, title }; any other label as { title }.
-function pillParts(label) {
-	var found = /^([^\s:]+)(?:: (.+))?$/.exec(label);
-	if (found && Array.from(found[1]).length <= 2) return found[2] === undefined ? { badge: found[1] } : { badge: found[1], title: found[2] };
-	return { title: label };
+// The letter of each tab: A, B, C by order among the options, and '' for a tab that is none.
+function optionLetters(tabs) {
+	var count = 0;
+	return tabs.map(function (tab) { return tab.role === 'option' ? String.fromCharCode(65 + count++) : ''; });
+}
+
+// The index of the option drawn as name, such as 'A: Compact', else -1.
+function optionNamed(tabs, letters, name) {
+	return tabs.findIndex(function (tab, index) { return letters[index] !== '' && letters[index] + ': ' + tab.label === name; });
 }
 
 // A CSS value that cannot end a declaration, a rule or the style block, else null.
@@ -644,10 +646,11 @@ var frames = [];
 // The share of its scroll range the shown page is at; every other page follows it.
 var ratio = 0;
 var probes = {};
-// The tabs and the open one, the binding of the question once visible, and the state of a choice:
+// The tabs, their letters and the open one, the binding of the question once visible, and the state of a choice:
 // sending while the host has not answered, done once it stored one, and the option and choice id
 // of the last tap, which a second tap on the same option sends again.
 var tabs = [];
+var letters = [];
 var current = 0;
 var binding = null;
 var sending = false;
@@ -705,7 +708,8 @@ function choose(option, comment) {
 			if (desk) {
 				var answeredUrl = new URL(location.href);
 				if (!answeredUrl.searchParams.has('r')) answeredUrl.searchParams.set('r', '');
-				answeredUrl.searchParams.set('c', option.tab);
+				var letter = letters[tabs.findIndex(function (tab) { return tab.label === option.tab; })];
+				answeredUrl.searchParams.set('c', letter ? letter + ': ' + option.tab : option.tab);
 				history.replaceState(null, '', answeredUrl.href);
 				app.close();
 				return;
@@ -756,8 +760,7 @@ function choiceActions() {
 		active = option;
 		bar.hidden = !option;
 		if (!option) return;
-		var pill = pillParts(option.tab);
-		var name = pill.badge || option.label;
+		var name = letters[current] || option.label;
 		pick.textContent = named(labels.choose, name);
 		change.textContent = named(labels.chooseChanged, name);
 		submit.textContent = named(labels.confirmChanged, name);
@@ -1089,9 +1092,11 @@ function draw(answer) {
 	}
 	var buttons = [];
 	var named = tabs.findIndex(function (tab) { return tab.label === wanted; });
-	var recommendation = legacyTab(tabs, recommended);
-	var selection = legacyTab(tabs, chosen);
-	var matched = annotated ? [selection, named, recommendation] : [named, selection];
+	var roled = tabs.some(function (tab) { return tab.role !== undefined; });
+	letters = optionLetters(tabs);
+	var recommendation = roled ? tabs.findIndex(function (tab) { return tab.recommended === true; }) : legacyTab(tabs, recommended);
+	var selection = roled ? optionNamed(tabs, letters, chosen) : legacyTab(tabs, chosen);
+	var matched = roled || annotated ? [selection, named, recommendation] : [named, selection];
 	var initial = matched.find(function (index) { return index >= 0; });
 	current = initial === undefined ? 0 : initial;
 	var strip = element('div');
@@ -1119,17 +1124,16 @@ function draw(answer) {
 	}
 	var row = element('nav');
 	row.id = 'tabs';
-	if (tabs.length > 1) {
+	if (tabs.length > 1 || letters.join('')) {
 		var list = element('div');
 		list.setAttribute('role', 'tablist');
 		tabs.forEach(function (tab, index) {
 			var button = element('button');
-			var pill = pillParts(tab.label);
-			if (pill.badge !== undefined) button.classList.add('lead');
-			if (pill.title === undefined) button.classList.add('bare');
-			if (pill.badge !== undefined) button.append(element('b', '', pill.badge));
-			if (pill.badge !== undefined && pill.title !== undefined) button.append(' ');
-			if (pill.title !== undefined) button.append(element('span', '', pill.title));
+			if (letters[index]) {
+				button.classList.add('lead');
+				button.append(element('b', '', letters[index]), ' ');
+			}
+			button.append(element('span', '', tab.label));
 			var status = [];
 			if (index === recommendation) {
 				button.setAttribute('data-recommended', '');

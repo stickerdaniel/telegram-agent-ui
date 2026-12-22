@@ -1,13 +1,13 @@
 import { homedir } from 'node:os';
 import { dirname, extname, resolve } from 'node:path';
-import { isRecord, isString } from '../core/check.ts';
-import type { PreparedView, Publishable, StoredContent, StoredView, Warning } from '../core/types.ts';
+import { isBool, isRecord, isString, optional } from '../core/check.ts';
+import type { PreparedView, Publishable, StoredContent, StoredView, TabRole, Warning } from '../core/types.ts';
 import { FileRefused, type FileRefusal, openPublishable, typeOf } from '../files/roots.ts';
 import { htmlAttributes, type ImageRef, markdownImages } from './images.ts';
-import { inlineScripts, isMediaType, type MediaEntry, type MediaType, mediaIssue, sniff, VIEW_LIMITS, viewIssue } from './stored.ts';
+import { inlineScripts, isMediaType, type MediaEntry, type MediaType, mediaIssue, rolesIssue, sniff, VIEW_LIMITS, viewIssue } from './stored.ts';
 
 export type ViewInput = { title?: string; tabs: TabInput[] };
-export type TabInput = { label: string; content: ContentInput };
+export type TabInput = { label: string; content: ContentInput; role?: TabRole; recommended?: boolean };
 export type ContentInput =
 	| { markdown: string; base?: string }
 	| { diff: string }
@@ -45,15 +45,18 @@ function inputIssue(value: unknown): string | undefined {
 	const { tabs } = value;
 	if (!Array.isArray(tabs) || tabs.length < 1) return 'a view has 1 tab or more';
 	const labels = new Set<string>();
+	const checked: { label: string; role?: unknown; recommended?: unknown }[] = [];
 	for (const tab of tabs) {
-		if (!isRecord(tab) || Object.keys(tab).some((key) => key !== 'label' && key !== 'content') || !isString(tab.label)) return 'a tab is { label, content }';
+		if (!isRecord(tab) || Object.keys(tab).some((key) => key !== 'label' && key !== 'content' && key !== 'role' && key !== 'recommended') || !isString(tab.label)) return 'a tab is { label, content, role?, recommended? }';
+		if (!optional(isBool)(tab.recommended)) return `tab "${tab.label}": recommended is true or false`;
 		if (tab.label.length < 1) return 'a tab label has 1 character or more';
 		if (labels.has(tab.label)) return `the tab label "${tab.label}" is used twice`;
 		labels.add(tab.label);
+		checked.push({ label: tab.label, role: tab.role, recommended: tab.recommended });
 		const issue = contentIssue(tab.content);
 		if (issue) return `tab "${tab.label}": ${issue}`;
 	}
-	return undefined;
+	return rolesIssue(checked);
 }
 
 function contentIssue(content: unknown): string | undefined {
@@ -212,7 +215,7 @@ export async function prepareView(input: ViewInput, options: { roots: string[]; 
 		for (const tab of input.tabs) {
 			const content = await contentOf(tab);
 			if ('kind' in content) return content;
-			tabs.push({ label: tab.label, content });
+			tabs.push({ label: tab.label, content, ...(tab.role !== undefined ? { role: tab.role } : {}), ...(tab.recommended ? { recommended: true } : {}) });
 		}
 		const rewritten = (script: string) => [...script.matchAll(MEDIA_REF)].some((ref) => Number(ref[1]) < media.length);
 		const named = tabs.find(({ content }) => 'page' in content && content.script === true && inlineScripts(content.page).some(rewritten));

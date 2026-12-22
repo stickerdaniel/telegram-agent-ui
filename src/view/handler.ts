@@ -22,12 +22,14 @@ import {
 	isRef,
 	isViewId,
 	keys,
+	optionTabs,
 	parseChoiceKey,
 	parseChoiceRecord,
 	parseContext,
 	parseManifest,
 	parseUpload,
 	parseViewRecord,
+	sameTabs,
 	sniff,
 	tabLabels,
 	VERSION,
@@ -324,6 +326,10 @@ export function createViewHandler(config: ViewHandlerConfig): (request: Request)
 		if (!record) return refuse(404, 'no such view');
 		const tabs = isRecord(choice) && choice.closed === true ? boundTabs(choice) : tabLabels(record.view);
 		if (choice !== undefined && !isBinding(choice, tabs)) return refuse(400, bindingIssue(choice, tabs) ?? 'the binding breaks its type');
+		const options = optionTabs(record.view.tabs);
+		if (choice !== undefined && choice.closed !== true && options && !sameTabs(boundTabs(choice), options)) {
+			return refuse(400, options.length === 0 ? 'every tab of the view is a comparison, so no question can be answered in it' : `a question answered in this view has its options in the order of the view: ${options.map((tab) => `"${tab}"`).join(', ')}`);
+		}
 		await storage.put(keys.context(id, ref), encode({ v: 1, expiresAt: record.expiresAt, body, ...(choice !== undefined ? { choice } : {}) }), { expiresAt: record.expiresAt });
 		return json({ id, ref });
 	}
@@ -389,7 +395,14 @@ export function createViewHandler(config: ViewHandlerConfig): (request: Request)
 	async function headView(id: string): Promise<Response> {
 		const record = await viewOf(id);
 		if (!record) return bare(404);
-		return bare(200, { 'View-Tabs': encodeURIComponent(JSON.stringify(tabLabels(record.view))), 'View-Expires-At': String(record.expiresAt) });
+		const options = optionTabs(record.view.tabs);
+		const recommended = record.view.tabs.find((tab) => tab.recommended)?.label;
+		const header = (value: unknown) => encodeURIComponent(JSON.stringify(value));
+		return bare(200, {
+			'View-Tabs': header(tabLabels(record.view)),
+			'View-Expires-At': String(record.expiresAt),
+			...(options ? { 'View-Options': header({ options, recommended }) } : {}),
+		});
 	}
 
 	async function deleteView(id: string): Promise<Response> {

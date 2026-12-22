@@ -413,6 +413,29 @@ test('view put --replace keeps the id and warns for each tab label of the earlie
 	expect(await run(at, ['view', 'put', '--tab', 'A'], { env })).toMatchObject({ code: EXIT.usage, out: { error: 'usage', message: expect.stringContaining('--tab needs <label> <file>') } });
 });
 
+test('view put takes tabs with roles as JSON beside --tab, view status names the options, and --replace keeps their order for an open question', async () => {
+	const at = await machine({ fresh: true });
+	const env = { TELEGRAM_AGENT_UI_FAKE: join(at.work, 'fake') };
+	for (const name of ['a.html', 'b.html', 'c.html']) file(at, name, `<h1>${name}</h1>`);
+	const entry = (label: string, name: string, more: Record<string, unknown>) => ['--tab-json', JSON.stringify({ label, file: name, ...more })];
+	const now = entry('Now', 'a.html', { role: 'comparison' });
+	const slim = entry('Slim', 'b.html', { role: 'option', recommended: false });
+	const wide = entry('Wide', 'c.html', { role: 'option', recommended: true });
+	const put = (...args: string[]) => run(at, ['view', 'put', ...args], { env });
+	expect((await put()).out.message).toContain('(--tab <label> <file>... | --tab-json <entry>)...');
+	const first = await put(...now, ...slim, ...wide);
+	expect(first.code).toBe(0);
+	const id = String(first.out.id);
+	expect(await run(at, ['view', 'status', id], { env })).toMatchObject({ code: 0, out: { tabs: ['Now', 'Slim', 'Wide'], options: ['Slim', 'Wide'], recommended: 'Wide' } });
+	expect(await put('--tab', 'Now', 'a.html', ...wide)).toMatchObject({ code: EXIT.refused, out: { message: expect.stringContaining('tab "Now" has no role') } });
+	expect(await put(...entry('Now', 'a.html', { role: 'before' }))).toMatchObject({ code: EXIT.usage, out: { message: expect.stringContaining('"role":"before"') } });
+
+	const question = file(at, 'q.md', 'Which layout should stay?');
+	expect((await run(at, ['ask', '--view', id, '--answer-in', 'view', '-o', 'Slim', '-o', 'Wide', '--strict', question], { env })).code).toBe(0);
+	expect(await put('--replace', id, '--ttl', '30', ...now, ...wide, ...slim)).toMatchObject({ code: EXIT.refused, out: { code: 'shape', message: expect.stringContaining('another order') } });
+	expect((await put('--replace', id, '--ttl', '30', ...slim, ...now, ...wide)).code).toBe(0);
+});
+
 test('ask --answer-in view binds each option to its tab, fake mode answers it, and view put --replace keeps the tabs an open question binds', async () => {
 	const at = await machine({ fresh: true });
 	const env = { TELEGRAM_AGENT_UI_FAKE: join(at.work, 'fake') };

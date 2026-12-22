@@ -70,14 +70,21 @@ export const kebab = (name: string) => name.replace(/[A-Z]/g, (letter) => `-${le
 export const labelOf = (param: Param) => param.cli?.label ?? (param.cli?.file ? 'file or -' : kebab(param.name));
 
 export function usage(name: string, params: readonly Param[]): string {
+	const spell = (param: Param) => {
+		const { cli = {} } = param;
+		const label = labelOf(param);
+		const flag = cli.short ? `-${cli.short}` : `--${cli.flag ?? kebab(param.name)}`;
+		return param.type === 'boolean' ? flag : cli.pair ? `${flag} ${cli.pair.map((name) => `<${name}>`).join(' ')}${cli.more ? '...' : ''}` : `${flag} <${label}>`;
+	};
 	const parts = params.map((param) => {
 		const { cli = {} } = param;
 		const label = labelOf(param);
 		if (cli.positional) return param.required ? `<${label}>` : `[<${label}>]`;
 		if (cli.switches) return `[${Object.keys(cli.switches).map((flag) => `--${flag}`).join(' | ')}]`;
-		const flag = cli.short ? `-${cli.short}` : `--${cli.flag ?? kebab(param.name)}`;
-		const spelled = param.type === 'boolean' ? flag : cli.pair ? `${flag} ${cli.pair.map((name) => `<${name}>`).join(' ')}${cli.more ? '...' : ''}` : `${flag} <${label}>`;
-		const shown = param.required ? (cli.more ? `(${spelled})` : spelled) : `[${spelled}]`;
+		const same = params.filter((other) => other.name === param.name);
+		if (same[0] !== param) return undefined;
+		const spelled = same.map(spell).join(' | ');
+		const shown = param.required ? (cli.more || same.length > 1 ? `(${spelled})` : spelled) : `[${spelled}]`;
 		return param.many ? `${shown}...` : shown;
 	});
 	const positional = params.map((param, index) => (param.cli?.positional ? parts[index] : undefined)).filter((part) => part !== undefined);
