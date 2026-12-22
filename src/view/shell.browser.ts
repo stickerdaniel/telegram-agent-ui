@@ -38,7 +38,7 @@ sessionStorage.setItem('__telegram__initParams', JSON.stringify({ tgWebAppData: 
 window.Telegram = { WebApp: {
 	initData: ${JSON.stringify(initData)}, colorScheme: ${JSON.stringify(colorScheme)},
 	ready() {}, expand() {}, disableVerticalSwipes() {}, close() {},
-	isVersionAtLeast() { return true; }, setHeaderColor(color) { headerColors.push(Object.assign(new Option().style, { color }).color); },
+	isVersionAtLeast() { return true; }, setHeaderColor(color) { if (/^#[0-9a-f]{6}$|^rgb\\(\\d+, \\d+, \\d+\\)$/i.test(color)) headerColors.push(Object.assign(new Option().style, { color }).color); },
 	openLink(url) { opened.push(url); }, openTelegramLink(url) { opened.push(url); },
 	onEvent(name, handler) { tgHandlers[name] = handler; },
 } };`;
