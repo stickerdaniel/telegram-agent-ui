@@ -39,7 +39,7 @@ test('walk 2: a question with 3 options and a view opens on the picked tab', () 
 	expect(renderEdit(tapped.question).payload.reply_markup).toEqual({
 		inline_keyboard: [
 			[{ text: 'feat/views', callback_data: `q:${REF}:0` }],
-			[{ text: '✓ fix/lock', callback_data: `q:${REF}:1` }],
+			[{ text: '✓ fix/lock', callback_data: `q:${REF}:1`, style: 'success' }],
 			[{ text: 'Neither', callback_data: `q:${REF}:2` }],
 			[{ text: defaultLabels.view, web_app: { url: `${ORIGIN}/?v=${VIEW}&q=${REF}&t=Lock` } }],
 		],

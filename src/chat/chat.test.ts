@@ -356,7 +356,7 @@ describe('edit and close', () => {
 		expect(await chat.edit(sent, { markdown: 'Deploy at 18:00?' })).toMatchObject({ kind: 'ok', status: 'answered' });
 		expect(server.shows.get(BODY)).toEqual({
 			rich_message: { markdown: 'Deploy at 18:00?' },
-			reply_markup: { inline_keyboard: [[{ text: 'Deploy', callback_data: `q:${REF}:0`, style: 'primary' }], [{ text: '✓ Wait', callback_data: `q:${REF}:1` }]] },
+			reply_markup: { inline_keyboard: [[{ text: 'Deploy', callback_data: `q:${REF}:0` }], [{ text: '✓ Wait', callback_data: `q:${REF}:1`, style: 'success' }]] },
 		});
 		await chat.close(REF);
 		expect(await chat.edit(sent, { markdown: 'Too late?' })).toMatchObject({ kind: 'refused', code: 'closed' });
