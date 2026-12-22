@@ -2,6 +2,13 @@
 
 <!-- towncrier release notes start -->
 
+## 0.1.5 (2026-12-22)
+
+### Bug Fixes
+
+- The note for an oversized Codex call says that the call was denied. ([#33](https://github.com/stickerdaniel/telegram-agent-ui/pull/33))
+
+
 ## 0.1.4 (2026-12-22)
 
 ### Features
