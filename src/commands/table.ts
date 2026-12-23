@@ -14,6 +14,7 @@ import { typeOf } from '../files/roots.ts';
 import { fetchFile, type FileSource } from '../telegram/fetch-file.ts';
 import { CURSOR_KEY, listen, parseCursor } from '../telegram/listen.ts';
 import { MESSAGE_PREFIX, parseStoredMessage, type StoredMessage, storedKey } from '../telegram/messages.ts';
+import { type ReactResult, react } from '../telegram/react.ts';
 import { createTopic, setTopicIcon, type TopicRefused, type TopicUncertain, topicIcons, topicMode } from '../telegram/topics.ts';
 import { parseStoredUpdate, type StoredUpdate, UPDATE_ATTEMPTS, UPDATE_PREFIX } from '../telegram/updates.ts';
 import { VIEW_TTL } from '../view/client.ts';
@@ -522,11 +523,25 @@ const fetchCommand = command({
 	},
 });
 
-function topicFailure(result: TopicRefused | TopicUncertain, uncertain: string): Result {
+function telegramFailure(result: Exclude<ReactResult, { kind: 'ok' }> | TopicRefused | TopicUncertain, uncertain: string): Result {
 	if (result.kind === 'uncertain') return failed({ error: 'uncertain', message: `${result.reason}: ${uncertain}` });
 	if (result.code === 'token') return failed({ error: 'no-config', message: `${result.reason}. Run init with a new token` });
 	return failed({ error: 'refused', code: result.code, message: result.reason });
 }
+
+const reactCommand = command({
+	name: 'react',
+	description: 'Puts one emoji on a message of the chat, such as 👀 for seen or 👍 for done, in place of the one it had. Without an emoji it takes that one off.',
+	params: [
+		{ name: 'message', type: 'integer', required: true, description: 'The id of the message, as send or a message command printed it.', cli: { positional: true, label: 'message id' } },
+		{ name: 'emoji', type: 'string', description: 'One emoji that Telegram allows as a reaction.', cli: { positional: true } },
+	],
+	async run(input, context) {
+		const session = await openSession(context);
+		const set = await react(session.call, session.config.chat, input.message, input.emoji);
+		return set.kind === 'ok' ? done({ message: input.message, emoji: input.emoji ?? null }) : telegramFailure(set, 'run react again, which changes nothing if the reaction is set');
+	},
+});
 
 const topicCreate = command({
 	name: 'topic create',
@@ -536,7 +551,7 @@ const topicCreate = command({
 		const session = await openSession(context);
 		const made = await createTopic(session.call, session.config.chat, input.name);
 		if (made.kind === 'ok') return done({ topic: made.topic, name: made.name });
-		return topicFailure(made, 'the topic may exist; it is not made again, since a second call could make a second one');
+		return telegramFailure(made, 'the topic may exist; it is not made again, since a second call could make a second one');
 	},
 });
 
@@ -547,7 +562,7 @@ const topicIconsCommand = command({
 	async run(_input, context) {
 		const session = await openSession(context);
 		const listed = await topicIcons(session.call);
-		return listed.kind === 'ok' ? done({ icons: listed.icons }) : topicFailure(listed, 'run topic icons again');
+		return listed.kind === 'ok' ? done({ icons: listed.icons }) : telegramFailure(listed, 'run topic icons again');
 	},
 });
 
@@ -561,7 +576,7 @@ const topicIcon = command({
 	async run(input, context) {
 		const session = await openSession(context);
 		const set = await setTopicIcon(session.call, session.config.chat, input.id, input.icon);
-		return set.kind === 'ok' ? done({ topic: input.id, icon: input.icon, changed: set.changed }) : topicFailure(set, 'the icon may be set: run topic icon again, which changes nothing then');
+		return set.kind === 'ok' ? done({ topic: input.id, icon: input.icon, changed: set.changed }) : telegramFailure(set, 'the icon may be set: run topic icon again, which changes nothing then');
 	},
 });
 
@@ -792,6 +807,7 @@ export const commands: readonly Command[] = [
 	viewDeployCommand,
 	listenCommand,
 	fetchCommand,
+	reactCommand,
 	topicCreate,
 	topicIconsCommand,
 	topicIcon,
