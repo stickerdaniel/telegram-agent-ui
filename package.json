@@ -103,6 +103,7 @@
 		"!src/cli/fast-clock.ts",
 		"!src/cli/roots-race.ts",
 		"!src/commands/wrangler-standin.ts",
+		"!src/secret/fixtures.ts",
 		"!src/store/lock-child.ts",
 		"!src/telegram/fake-server.ts",
 		"!src/telegram/fetch-child.ts",
