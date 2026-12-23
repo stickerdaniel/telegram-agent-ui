@@ -2,6 +2,13 @@
 
 <!-- towncrier release notes start -->
 
+## 0.1.6 (2026-12-23)
+
+### Bug Fixes
+
+- A tap on a link in a view opens the link through Telegram. ([#36](https://github.com/stickerdaniel/telegram-agent-ui/pull/36))
+
+
 ## 0.1.5 (2026-12-22)
 
 ### Bug Fixes
