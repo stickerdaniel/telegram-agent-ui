@@ -5,6 +5,7 @@ import { NOT_MODIFIED } from '../core/classify.ts';
 export const TOKEN = '222:fake-token';
 const BOT = { id: 222, is_bot: true, first_name: 'Probe', username: 'probe_bot' };
 const PERSON = { id: 111, is_bot: false, first_name: 'Dana' };
+export const GROUP = -1001234567890;
 const DATE = 1794908513;
 const CONFLICT = 'Conflict: terminated by other getUpdates request; make sure that only one bot instance is running';
 const WEBHOOK_CONFLICT = "Conflict: can't use getUpdates method while webhook is active; use deleteWebhook to delete the webhook first";
@@ -13,7 +14,7 @@ const CAPTION_LIMIT = 1_024;
 
 export type Received = { method: string; payload: Record<string, unknown>; files: { field: string; name: string; type: string; bytes: Uint8Array }[]; at: number };
 export type Scripted = { status: number; description?: string; retryAfter?: number };
-type Message = Record<string, unknown> & { message_id: number; chat: { id: number; type: string; first_name: string } };
+type Message = Record<string, unknown> & { message_id: number; chat: { id: number; type: string } };
 export type FakeUpdate = Record<string, unknown> & { update_id: number };
 
 const json = (status: number, body: unknown) => Response.json(body, { status });
@@ -80,6 +81,7 @@ export function fakeBotApi() {
 	let webhook = '';
 	let revoked = false;
 	let topics = false;
+	let miniApp = false;
 	const served = new Map<string, { unique: string; path: string; bytes: Uint8Array; size?: number; end?: 'redirect' | 'cut' | 'unsized' }>();
 	const ICONS = [
 		{ custom_emoji_id: '5312536423851630001', emoji: '💡' },
@@ -87,7 +89,8 @@ export function fakeBotApi() {
 	];
 	let poll: { respond: (response: Response) => void; timer: ReturnType<typeof setTimeout> } | undefined;
 
-	const chatOf = (id: unknown) => ({ id: typeof id === 'number' ? id : 111, first_name: PERSON.first_name, type: 'private' });
+	const chatOf = (id: unknown) => (typeof id === 'number' && id < 0 ? { id, title: 'Crew', type: 'supergroup' } : { id: typeof id === 'number' ? id : 111, first_name: PERSON.first_name, type: 'private' });
+	const opensNowhere = (payload: Record<string, unknown>) => chatOf(payload.chat_id).type !== 'private' && isRecord(payload.reply_markup) && JSON.stringify(payload.reply_markup).includes('"web_app"');
 
 	function newMessage(payload: Record<string, unknown>, content: Record<string, unknown>): Message {
 		const stored: Message = { message_id: ++nextMessage, from: BOT, chat: chatOf(payload.chat_id), date: DATE, ...content };
@@ -140,9 +143,10 @@ export function fakeBotApi() {
 	}
 
 	function answer(method: string, payload: Record<string, unknown>, files: Received['files']): Response | Promise<Response> {
+		if (opensNowhere(payload)) return refusal(400, 'Bad Request: BUTTON_TYPE_INVALID');
 		switch (method) {
 			case 'getMe':
-				return ok({ ...BOT, ...(topics ? { has_topics_enabled: true } : {}) });
+				return ok({ ...BOT, has_main_web_app: miniApp, ...(topics ? { has_topics_enabled: true } : {}) });
 			case 'getFile': {
 				const file = served.get(String(payload.file_id));
 				if (!file) return refusal(400, 'Bad Request: invalid file_id');
@@ -239,6 +243,9 @@ export function fakeBotApi() {
 		},
 		setTopics(on: boolean) {
 			topics = on;
+		},
+		setMiniApp(on: boolean) {
+			miniApp = on;
 		},
 		received,
 		messages,

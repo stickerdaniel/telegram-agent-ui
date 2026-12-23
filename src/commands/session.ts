@@ -216,6 +216,7 @@ export async function openSession(context: Context, options: { onAnswer?: (answe
 		chat: config.chat,
 		allow: config.users,
 		labels: config.labels,
+		botUsername: config.bot.username,
 		...(origin !== undefined ? { viewOrigin: origin } : {}),
 		...(views ? { views } : {}),
 		files: fileReader(roots, context),

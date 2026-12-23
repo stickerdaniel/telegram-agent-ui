@@ -25,6 +25,7 @@ import { denial, HOOK_CLIENTS, HOOK_REF_PREFIX, HOOK_SECONDS, isHookRef, notific
 import { hookInit } from './hook-init.ts';
 import { init } from './init.ts';
 import { MCP_CLIENTS, mcpInit } from './mcp-init.ts';
+import { miniAppOf } from './mini-app.ts';
 import { type InputOf, inputIssue, isInput, type Param, usage } from './params.ts';
 import { done, Failed, type Failure, failed, failureOf, fromOutcome, type Result } from './result.ts';
 import { type Context, openSession, type Session } from './session.ts';
@@ -295,7 +296,7 @@ const info = command({
 					.filter((stored) => stored.attempts >= UPDATE_ATTEMPTS)
 					.map(({ key, epoch, updateId, attempts, retryAt, error }) => ({ key, epoch, updateId, attempts, ...(retryAt !== undefined ? { retryAt } : {}), ...(error !== undefined ? { error: session.scrub(error) } : {}) })),
 			},
-			viewHost: config.views.origin !== undefined ? { origin: config.views.origin } : null,
+			viewHost: config.views.origin !== undefined ? { origin: config.views.origin, ...(await miniAppOf(session.call, config, config.views.origin)) } : null,
 		});
 	},
 });

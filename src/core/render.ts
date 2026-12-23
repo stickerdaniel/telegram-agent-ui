@@ -13,6 +13,21 @@ export function viewUrl(view: { id: string; origin: string }, ref?: string, tab?
 	return url.href;
 }
 
+export const isGroup = (chat: number) => chat < 0;
+
+const TAB_KEY = 7;
+export function tabKey(tab: string): string {
+	let key = 0;
+	for (let index = 0; index < tab.length; index++) key = (Math.imul(key, 31) + tab.charCodeAt(index)) >>> 0;
+	return key.toString(36).padStart(TAB_KEY, '0');
+}
+
+export function groupViewUrl(botUsername: string | undefined, view: string, ref?: string, tab?: string): string {
+	if (!/^\w{1,32}$/.test(botUsername ?? '')) throw new ShapeError('a view opens from a group through the link of its bot, and no botUsername is given');
+	const question = ref === undefined ? '' : `${tab === undefined ? '-'.repeat(TAB_KEY) : tabKey(tab)}${ref}`;
+	return `https://t.me/${botUsername}?startapp=${view}${question}`;
+}
+
 export const inView = (answer: AnswerSpec | undefined) => answer?.type === 'choice' && answer.in === 'view';
 
 export function bindingOf(question: Pick<Question, 'spec' | 'expiresAt' | 'status'>): ChoiceBinding | undefined {
@@ -39,7 +54,12 @@ function answerRows(ref: string, answer: AnswerSpec, picked: number | undefined,
 	return answer.layout === 'row' ? [buttons] : buttons.map((button) => [button]);
 }
 
-const viewRow = (view: { id: string; origin: string }, labels: Labels, ref?: string, tab?: string, text = labels.view, picked = false): InlineKeyboardButton[] => [{ text, web_app: { url: viewUrl(view, ref, tab) }, ...(picked ? { style: 'success' as const } : {}) }];
+type Place = { chat: number; botUsername?: string | undefined };
+
+function viewRow(place: Place, view: { id: string; origin: string }, labels: Labels, ref?: string, tab?: string, text = labels.view, picked = false): InlineKeyboardButton[] {
+	const opens = isGroup(place.chat) ? { url: groupViewUrl(place.botUsername, view.id, ref, tab) } : { web_app: { url: viewUrl(view, ref, tab) } };
+	return [{ text, ...opens, ...(picked ? { style: 'success' as const } : {}) }];
+}
 
 const markup = (rows: InlineKeyboardButton[][]) => (rows.length > 0 ? { reply_markup: { inline_keyboard: rows } } : {});
 
@@ -69,13 +89,13 @@ function filesCall(group: { file: Attachment; kind: Kind }[], base: Record<strin
 	return { method: 'sendMediaGroup', payload: { ...base, media }, files: group.map(({ file }, index) => ({ field: `file${index}`, path: file.path })) };
 }
 
-export function render(spec: Spec, at: { chat: number; topic?: number; ref?: string; viewOrigin?: string; labels?: Labels }): { steps: Step[]; warnings: Warning[] } {
+export function render(spec: Spec, at: { chat: number; topic?: number; ref?: string; viewOrigin?: string; botUsername?: string; labels?: Labels }): { steps: Step[]; warnings: Warning[] } {
 	checkSpec(spec, at);
 	const labels = at.labels ? checkLabels(at.labels) : defaultLabels;
 	const base = { chat_id: at.chat, ...(at.topic !== undefined ? { message_thread_id: at.topic } : {}), ...(spec.silent ? { disable_notification: true } : {}) };
 	const rows = [
 		...(spec.answer && at.ref !== undefined ? answerRows(at.ref, spec.answer, undefined, false) : []),
-		...(spec.view !== undefined && at.viewOrigin !== undefined ? [viewRow({ id: spec.view, origin: at.viewOrigin }, labels, at.ref)] : []),
+		...(spec.view !== undefined && at.viewOrigin !== undefined ? [viewRow(at, { id: spec.view, origin: at.viewOrigin }, labels, at.ref)] : []),
 	];
 	const steps: Step[] = [{ role: 'body', call: { method: 'sendRichMessage', payload: { ...base, rich_message: spec.body, ...markup(rows) } } }];
 	const files = (spec.attach ?? []).map((file) => ({ file, kind: kindOf(file) }));
@@ -107,13 +127,13 @@ function resolvedBody(original: Body, resolved: Body, labels: Labels): Body {
 	return messageBodyIssue(whole) ? resolved : whole;
 }
 
-export function renderEdit(target: { sent: Sent; body: Body } | Question, labels: Labels = defaultLabels): Call {
+export function renderEdit(target: { sent: Sent; body: Body } | Question, labels: Labels = defaultLabels, botUsername?: string): Call {
 	if (labels !== defaultLabels) checkLabels(labels);
 	if (!('v' in target)) {
 		const { sent, body } = target;
 		const issue = messageBodyIssue(body);
 		if (issue) throw new ShapeError(issue);
-		const rows = sent.view ? [viewRow(sent.view, labels, sent.ref)] : [];
+		const rows = sent.view ? [viewRow({ chat: sent.chat, botUsername }, sent.view, labels, sent.ref)] : [];
 		return { method: 'editMessageText', payload: { chat_id: sent.chat, message_id: sent.message, rich_message: body, ...markup(rows) } };
 	}
 	const question = target;
@@ -128,7 +148,7 @@ export function renderEdit(target: { sent: Sent; body: Body } | Question, labels
 	const pickedInView = option !== undefined && inView(spec.answer);
 	const rows = [
 		...(resolved || (closed && picked === undefined) ? [] : answerRows(question.ref, spec.answer, picked, closed)),
-		...(sent.view ? [viewRow(sent.view, labels, question.ref, option?.tab, pickedInView ? `✓ ${option.label}` : labels.view, pickedInView)] : []),
+		...(sent.view ? [viewRow({ chat: sent.chat, botUsername }, sent.view, labels, question.ref, option?.tab, pickedInView ? `✓ ${option.label}` : labels.view, pickedInView)] : []),
 	];
 	const body = resolved ? resolvedBody(spec.body, resolved, labels) : spec.body;
 	const issue = messageBodyIssue(body);

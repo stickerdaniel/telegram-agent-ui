@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, wri
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parse } from 'smol-toml';
+import { fakeBotApi, GROUP, TOKEN } from '../telegram/fake-server.ts';
 import { type Config, findSecret, paths, readConfig, writeConfig } from './config.ts';
 import { KEY_NAMES } from './deploy.ts';
 import type { Result } from './result.ts';
@@ -21,7 +22,7 @@ afterEach(() => {
 
 type Call = { args: string[]; account: string | null; botToken: boolean; config?: string; secrets?: Record<string, unknown> };
 
-async function machine(scenario?: string) {
+async function machine(scenario?: string, chat = CONFIG.chat) {
 	const root = mkdtempSync(join(tmpdir(), 'tau-deploy-test-'));
 	roots.push(root);
 	const work = join(root, 'work');
@@ -37,7 +38,7 @@ async function machine(scenario?: string) {
 		WRANGLER_STANDIN_DIR: standin,
 		...(scenario ? { WRANGLER_STANDIN_FAIL: scenario } : {}),
 	};
-	await writeConfig(env, CONFIG, '222:secret');
+	await writeConfig(env, { ...CONFIG, chat }, '222:secret');
 	const command = commands.find((entry) => entry.name === 'view deploy');
 	if (!command) throw new Error('view deploy is in the table');
 	const log: string[] = [];
@@ -204,6 +205,25 @@ test('a failed namespace step deploys nothing, and a failed deploy is uncertain 
 	expect((await readConfig(deploying.env)).views).toEqual({});
 	const sent = deploying.calls().at(-1)?.secrets;
 	expect(sent?.UPLOAD_KEY).toBe(await findSecret(deploying.env, KEY_NAMES.upload));
+});
+
+test('a deploy for a group says what a person sets in @BotFather until the bot has its Mini App, and again when the host moves', async () => {
+	const server = fakeBotApi();
+	try {
+		const at = await machine(undefined, GROUP);
+		const deploy = () => at.deploy({}, { TELEGRAM_BOT_TOKEN: TOKEN, TELEGRAM_AGENT_UI_API_URL: server.url });
+		const missing = output(await deploy());
+		expect(missing.miniApp).toBe(false);
+		expect(missing.next).toContain('Enable Mini App, then send https://telegram-agent-ui-222.dana.workers.dev');
+		server.setMiniApp(true);
+		const set = output(await deploy());
+		expect(set.miniApp).toBe(true);
+		expect(set).not.toHaveProperty('next');
+		const moved = output(await at.deploy({ route: 'views.example.com/*' }, { TELEGRAM_BOT_TOKEN: TOKEN, TELEGRAM_AGENT_UI_API_URL: server.url }));
+		expect(moved.next).toContain('then send https://views.example.com');
+	} finally {
+		server.stop();
+	}
 });
 
 test('fake mode refuses to deploy', async () => {

@@ -1,8 +1,10 @@
 import { afterAll, afterEach, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { type Browser, type BrowserContext, type BrowserContextOptions, chromium, type Frame, type Page, type Route, webkit } from 'playwright-core';
+import { groupViewUrl } from '../core/render.ts';
 import type { ChoiceBinding, StoredContent, StoredView } from '../core/types.ts';
 import { BOT, ID, launchKey, MEDIA, MEDIA_KEY, memoryStorage, ORIGIN, UPLOAD_KEY, USER } from './fixtures.ts';
+import { viewClient } from './client.ts';
 import { createViewHandler } from './handler.ts';
 
 setDefaultTimeout(30_000);
@@ -15,7 +17,7 @@ const DEVICES = {
 } satisfies Record<string, BrowserContextOptions>;
 type Device = keyof typeof DEVICES;
 type Tab = StoredView['tabs'][number];
-type Options = { device?: Device; colorScheme?: 'light' | 'dark'; reducedMotion?: 'reduce'; wanted?: string; answer?: unknown; delayMedia?: number; holdImages?: Promise<void>; media?: { type: string; bytes: Uint8Array<ArrayBuffer> }[]; question?: string; choice?: ChoiceBinding; late?: boolean; query?: [string, string][]; permissions?: string[]; clock?: 'runs' | 'stands'; start?: string; serve?: (url: URL, route: Route) => Promise<boolean> };
+type Options = { device?: Device; colorScheme?: 'light' | 'dark'; reducedMotion?: 'reduce'; wanted?: string; answer?: unknown; delayMedia?: number; holdImages?: Promise<void>; media?: { type: string; bytes: Uint8Array<ArrayBuffer> }[]; question?: string; choice?: ChoiceBinding; late?: boolean; query?: [string, string][]; permissions?: string[]; clock?: 'runs' | 'stands'; start?: string; group?: { tab?: string; user?: number }; serve?: (url: URL, route: Route) => Promise<boolean> };
 
 const page = (html: string): StoredContent => ({ page: html });
 const scripted = (html: string): Tab[] => [{ label: 'A', content: { page: html, script: true } }];
@@ -87,7 +89,8 @@ for (const engine of [chromium, webkit])
 			context.setDefaultTimeout(5000);
 			if (opts.clock) await context.clock.install();
 			if (opts.clock === 'stands') await context.clock.pauseAt(Date.now() + 1_000);
-			const initData = await launch();
+			const startParam = opts.group && (new URL(groupViewUrl('probe_bot', ID, opts.question !== undefined ? 'ask1' : undefined, opts.group.tab)).searchParams.get('startapp') ?? '');
+			const initData = await launch({ ...(startParam !== undefined ? { start: startParam } : {}), ...(opts.group?.user !== undefined ? { userId: opts.group.user } : {}) });
 			const requests: string[] = [];
 			await context.route('**/*', async (route) => {
 				const request = route.request();
@@ -110,11 +113,11 @@ for (const engine of [chromium, webkit])
 			});
 			const tab = await context.newPage();
 			tab.on('websocket', (socket) => requests.push(socket.url()));
-			const search = new URLSearchParams({ v: ID, ...(opts.wanted ? { t: opts.wanted } : {}), ...(opts.question !== undefined ? { q: 'ask1' } : {}) });
+			const search = new URLSearchParams(startParam !== undefined ? { tgWebAppStartParam: startParam } : { v: ID, ...(opts.wanted ? { t: opts.wanted } : {}), ...(opts.question !== undefined ? { q: 'ask1' } : {}) });
 			for (const [name, value] of opts.query ?? []) search.append(name, value);
 			await tab.goto(`${ORIGIN}/?${search}#tgWebAppData=${encodeURIComponent(initData)}`, { waitUntil: 'domcontentloaded' });
 			await tab.locator(opts.start ?? '#panels').first().waitFor();
-			return { page: tab, requests, ask, answers: () => [...memory.entries.keys()].filter((key) => key.startsWith('a:')) };
+			return { page: tab, requests, ask, views: viewClient({ origin: ORIGIN, uploadKey: UPLOAD_KEY, fetch: handle }), answers: () => [...memory.entries.keys()].filter((key) => key.startsWith('a:')) };
 		}
 
 		const opened = (tab: Page): Promise<string[]> => tab.evaluate(() => Reflect.get(window, 'opened'));
@@ -239,6 +242,29 @@ for (const engine of [chromium, webkit])
 			);
 			await drain(tab);
 		}
+
+		const MOCKS: ChoiceBinding = { once: false, options: ['Cards', 'Banner', 'Links'].map((label, index) => ({ index, label, tab: label })) };
+
+		test('a view opened from a group shows its question, opens the tab of the choice already made and takes another choice', async () => {
+			const { page: tab, views } = await open(options('Cards', 'Banner', 'Links'), { device: 'phone', question: 'Which mock?', choice: MOCKS, group: { tab: 'Banner' } });
+			await selected(tab, 'B Banner');
+			expect(await tab.locator('#question').textContent()).toBe('Which mock?');
+			await tab.locator('#tabs [role="tab"]').nth(2).click();
+			await tab.getByRole('button', { name: 'C with changes' }).click();
+			await tab.locator('#actions textarea').fill('Larger icons');
+			await tab.getByRole('button', { name: 'Choose C with changes' }).click();
+			await tab.locator('.hint', { hasText: 'Sent.' }).waitFor();
+			expect(await views.choices()).toMatchObject({ kind: 'ok', choices: [{ view: ID, ref: 'ask1', index: 2, comment: 'Larger icons', user: { id: USER } }] });
+		});
+
+		test('a view opened from a group opens on the recommended tab before a choice, and shows nothing to a user who is not allowed', async () => {
+			const { page: tab } = await open(options('Cards', 'Banner', 'Links'), { device: 'phone', question: 'Which mock?', choice: MOCKS, group: {} });
+			await selected(tab, 'A Cards');
+			await context?.close();
+			const refused = await open(options('Cards', 'Banner', 'Links'), { device: 'phone', question: 'Which mock?', choice: MOCKS, group: { user: 999 }, start: '.state' });
+			expect(await refused.page.locator('#view').textContent()).toBe('This view expired. Open it again from the chat.');
+			expect(refused.answers()).toEqual([]);
+		});
 
 		test.each([
 			['phone', true],

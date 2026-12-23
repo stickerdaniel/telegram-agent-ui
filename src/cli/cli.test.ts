@@ -9,7 +9,7 @@ import { isRecord } from '../core/check.ts';
 import { parseQuestion } from '../core/parse.ts';
 import type { Store } from '../core/types.ts';
 import { fileStore } from '../store/file.ts';
-import { type FakeBotApi, fakeBotApi, TOKEN } from '../telegram/fake-server.ts';
+import { type FakeBotApi, fakeBotApi, GROUP, TOKEN } from '../telegram/fake-server.ts';
 import { MEDIA } from '../view/fixtures.ts';
 
 setDefaultTimeout(240_000);
@@ -813,4 +813,17 @@ test('the topic commands refuse without topic mode, make a topic and set its ico
 	await at.store.set('listener', { v: 1, heartbeat: Date.now() });
 	expect(await run(at, ['ask', '--yes-no', '--topic', '41', file(at, 'q.md', 'Deploy now?')])).toMatchObject({ code: 0 });
 	expect(at.server.calls('sendRichMessage').map((call) => call.payload.message_thread_id)).toEqual([41, 41]);
+});
+
+test('in a group info says whether the bot has its Mini App and what a person sets in @BotFather', async () => {
+	const at = await machine();
+	const origin = 'https://views.example.com';
+	await writeConfig(at.env, { ...CONFIG, chat: GROUP, users: [111, 112], apiUrl: at.server.url, views: { origin } }, TOKEN);
+	const missing = await run(at, ['info']);
+	expect(missing).toMatchObject({ code: 0, out: { chat: GROUP, viewHost: { origin, miniApp: false } } });
+	expect(JSON.stringify(missing.out.viewHost)).toContain(`@probe_bot, Bot Settings, Configure Mini App, Enable Mini App, then send ${origin}`);
+	at.server.setMiniApp(true);
+	expect((await run(at, ['info'])).out.viewHost).toEqual({ origin, miniApp: true });
+	at.server.fail('getMe', { status: 500 }, { status: 500 });
+	expect((await run(at, ['info'])).out.viewHost).toMatchObject({ origin, miniApp: null });
 });

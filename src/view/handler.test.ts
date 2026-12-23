@@ -122,11 +122,11 @@ async function expectPlaceholder(response: Response) {
 	expect(await response.text()).toBe(PLACEHOLDER_SVG);
 }
 
-test('GET /api/version names this version, the view formats, answers and roles, with the headers of every answer', async () => {
+test('GET /api/version names this version, the view formats, answers, roles and start, with the headers of every answer', async () => {
 	const at = host();
 	const response = await at.handle(raw('GET /api/version HTTP/1.1\nHost: views.example.com'));
 	expect(response.status).toBe(200);
-	expect(await response.json()).toEqual({ version: VERSION, formats: [1, 'answers', 'roles'] });
+	expect(await response.json()).toEqual({ version: VERSION, formats: [1, 'answers', 'roles', 'start'] });
 	const manifest: unknown = JSON.parse(readFileSync(join(import.meta.dir, '..', '..', 'package.json'), 'utf8'));
 	expect(VERSION).toBe((manifest as { version: string }).version);
 	for (const answer of [response, await at.handle(raw('GET /nothing HTTP/1.1\nHost: views.example.com'))]) {

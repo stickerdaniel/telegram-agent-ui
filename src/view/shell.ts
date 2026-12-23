@@ -184,6 +184,12 @@ async function fetchContext(url, init, io) {
 	}
 }
 
+function tabKey(label) {
+	var key = 0;
+	for (var i = 0; i < label.length; i++) key = (Math.imul(key, 31) + label.charCodeAt(i)) >>> 0;
+	return key.toString(36).padStart(7, '0');
+}
+
 // The option of a binding whose tab has this label, else null.
 function boundOption(binding, label) {
 	var options = binding && Array.isArray(binding.options) ? binding.options : [];
@@ -665,6 +671,11 @@ var recommended = query.get('r');
 var chosen = query.get('c');
 if (legacy) ref = null;
 var initData = app ? app.initData : '';
+var start = /^([\w-]{22})(?:([\w-]{7})([\w-]{1,32}))?$/.exec(new URLSearchParams(initData).get('start_param') || '');
+if (start && !viewId) {
+	viewId = start[1];
+	ref = start[3] || null;
+}
 // The SDK has read the launch data from the fragment, and keeps it in sessionStorage. Without the
 // SDK the fragment stays for the next load.
 if (app) history.replaceState(null, '', location.pathname + location.search);
@@ -1387,7 +1398,7 @@ function draw(answer) {
 		parts.push(element('h1', 'title', answer.view.title));
 	}
 	var buttons = [];
-	var named = tabs.findIndex(function (tab) { return tab.label === wanted; });
+	var named = tabs.findIndex(function (tab) { return tab.label === wanted || (start && tabKey(tab.label) === start[2]); });
 	var roled = tabs.some(function (tab) { return tab.role !== undefined; });
 	letters = optionLetters(tabs);
 	var recommendation = roled ? tabs.findIndex(function (tab) { return tab.recommended === true; }) : legacyTab(tabs, recommended);

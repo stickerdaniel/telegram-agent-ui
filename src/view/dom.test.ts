@@ -1,6 +1,7 @@
 import { afterEach, expect, setSystemTime, test } from 'bun:test';
 import { Window } from 'happy-dom';
 import { mergeLabels } from '../core/labels.ts';
+import { groupViewUrl } from '../core/render.ts';
 import type { Labels } from '../core/types.ts';
 import { BOT, ID, launchKey, MEDIA, MEDIA_KEY, memoryStorage, ORIGIN, UPLOAD_KEY, USER } from './fixtures.ts';
 import { viewClient } from './client.ts';
@@ -390,6 +391,26 @@ test('on a bound tab the view shows Choose and with changes for its option; an u
 	await until(() => plain.document.querySelector('iframe'));
 	expect(shown(plain.document)).toEqual([]);
 	expect(hintOf(plain.document)).toBeNull();
+});
+
+test('a start parameter names the view, the tab and the question, and v in the address wins over it', async () => {
+	for (const label of ['Entwürfe: größer 🧭', 'Mock']) {
+		const published = { media: [], tabs: ['Notes', label].map((name) => ({ label: name, content: { markdown: name } })) };
+		const binding = { ...BINDING, options: [{ index: 0, label: 'Keep notes', tab: 'Notes' }, { index: 1, label: 'Use mock', tab: label }] };
+		const start = new URL(groupViewUrl('probe_bot', ID, 'ask1', label)).searchParams.get('startapp') ?? '';
+		const shell = await openShell('/', () => false, { published, binding, initData: await launch({ start }) });
+		(await button(shell.document, 'Choose Use mock')).click();
+		await until(() => hintOf(shell.document) === labels.chosen);
+		expect(shell.requests[0]).toBe(`/api/view?v=${ID}&q=ask1`);
+	}
+	const message = await openShell('/', () => false, { initData: await launch({ start: ID }) });
+	await until(() => message.document.querySelector('#tabs'));
+	expect(message.requests[0]).toBe(`/api/view?v=${ID}`);
+	const addressed = await openShell(`/?v=${ID}`, () => false, { initData: await launch({ start: `${'B'.repeat(22)}-------ask1` }) });
+	await until(() => addressed.document.querySelector('#tabs'));
+	expect(addressed.requests[0]).toBe(`/api/view?v=${ID}`);
+	const other = await openShell('/', () => false, { initData: await launch({ start: 'probe-0123456789abcdef-' }) });
+	expect(other.document.getElementById('view')?.textContent).toBe(labels.viewOutside);
 });
 
 test('a tap on Choose posts the choice with the launch data and no comment, shows labels.chosen and closes', async () => {
