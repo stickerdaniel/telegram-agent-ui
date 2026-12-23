@@ -52,6 +52,8 @@ test.each(['-W1w9gYt68k9bkl2D_9rpA', '--AAAAAAAAAAAAAAAAAAAA'])('the view id %s 
 
 test('every malformed argument list names its fault', () => {
 	expect(parse(['send', '--loud', 'm.md'])).toBe('unknown flag --loud');
+	expect(parse(['view', 'status', '--AAAAAAAAAAAAAAAAAAAA=value'])).toBe('unknown flag --AAAAAAAAAAAAAAAAAAAA');
+	expect(parse(['view', 'status', '--AAAAAAAAAAAAAAAAAAAA='])).toBe('unknown flag --AAAAAAAAAAAAAAAAAAAA');
 	expect(parse(['ask', '--yes-no', '--text', 'q.md'])).toBe('--yes-no and --text exclude each other');
 	expect(parse(['ask', '--ref', 'a', '--ref', 'b', 'q.md'])).toBe('--ref is given twice');
 	expect(parse(['wait', 'merge1', '--seconds', 'ten'])).toBe('--seconds needs an integer, not "ten"');
