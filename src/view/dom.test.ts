@@ -79,8 +79,10 @@ async function openShell(
 	Object.assign(window, { Telegram: { WebApp: app } });
 	const requests: string[] = [];
 	const answers: number[] = [];
+	let offline = false;
 	const fetchHost = async (url: string, init?: RequestInit) => {
 		requests.push(url);
+		if (offline) throw new TypeError('Load failed');
 		const scripted = url.startsWith('/api/answer') ? answers.shift() : undefined;
 		if (scripted !== undefined) return Response.json({ error: 'scripted' }, { status: scripted });
 		return handle(new Request(new URL(url, ORIGIN).href, init));
@@ -88,7 +90,7 @@ async function openShell(
 	const timeout = (run: () => void, ms: number) => (ms > 10_000 ? 0 : setTimeout(run, 0));
 	const globals = { window, document: window.document, location: window.location, history: window.history, fetch: fetchHost, getComputedStyle: window.getComputedStyle.bind(window), DOMParser: window.DOMParser, setTimeout: timeout, clearTimeout };
 	new Function(...Object.keys(globals), SHELL_SCRIPT)(...Object.values(globals));
-	return { window, document: window.document, app, requests, memory, fetchHost, views: viewClient({ origin: ORIGIN, uploadKey: UPLOAD_KEY, fetch: handle }), answer: (status: number) => void answers.push(status) };
+	return { window, document: window.document, app, requests, memory, fetchHost, views: viewClient({ origin: ORIGIN, uploadKey: UPLOAD_KEY, fetch: handle }), answer: (status: number) => void answers.push(status), offline: (value: boolean) => void (offline = value) };
 }
 
 const objectKey = `m:${ID}:g1:0`;
@@ -201,7 +203,33 @@ test('an object the probe already misses shows as a placeholder and a line with 
 	expect(notes.getAttribute('src')).toBe(placeholderUrl);
 	for (const line of ['.markdown .notice', '#stage > .notice']) {
 		expect(shell.document.querySelector(line)?.textContent).toBe(labels.viewMediaError + labels.viewRetry);
+		shell.document.querySelector(line)?.querySelector('button')?.click();
+		await until(() => shell.document.querySelector(line)?.textContent === labels.viewMediaGone);
 	}
+});
+
+test('an image on another site that still fails while the host answers loses its button, and keeps it while the phone is offline', async () => {
+	const shell = await openShell(`/?v=${ID}`, () => false, { published: { media: [], tabs: [{ label: 'Notes', content: { markdown: '![shot](https://example.com/shot.png)' } }] } });
+	const line = () => shell.document.querySelector('.markdown .notice');
+	const fail = async () => (await until(() => shell.document.querySelector('.markdown img[src^="https:"]'))).dispatchEvent(new shell.window.Event('error'));
+	await fail();
+	for (const offline of [true, false]) {
+		shell.offline(offline);
+		expect(line()?.textContent).toBe(labels.viewMediaError + labels.viewRetry);
+		line()?.querySelector('button')?.click();
+		if (offline) await until(() => line()?.textContent === labels.viewMediaError + labels.viewRetry);
+	}
+	await fail();
+	expect(line()?.textContent).toBe(labels.viewMediaGone);
+});
+
+test('a view that is deleted says so without a button, also after coming back to it', async () => {
+	const gone = await openShell(`/?v=${'B'.repeat(22)}`);
+	setSystemTime(new Date(Date.now() + 11_000));
+	await until(() => gone.document.querySelector('.state')?.textContent === labels.viewGone);
+	setSystemTime();
+	gone.app.handlers.get('activated')?.();
+	expect(gone.document.querySelector('.state')?.textContent).toBe(labels.viewGone);
 });
 
 test('a gallery tab draws its images and an mp4 video that plays inline, each caption as text, and the video seeks through Range', async () => {
@@ -457,10 +485,10 @@ const submit = async (shell: Awaited<ReturnType<typeof openShell>>, name: string
 const pill = (document: Window['document'], label: string) => until(() => [...(document.querySelector('#tabs')?.querySelectorAll('button') ?? [])].find((node) => node.textContent === label));
 const visibleText = (document: Window['document']) => [...document.querySelectorAll('textarea')].filter((field) => !field.closest('[hidden]')).map((field) => [field.value, field.readOnly, field.disabled]);
 
-test('an answer without a reply says so, and Try again sends the same choice id with the comment still typed', async () => {
+test.each([429, 500, 503])('an answer without a reply (%p) says so, and Try again sends the same choice id with the comment still typed', async (status) => {
 	const shell = await openShell(`/?v=${ID}&q=ask1&t=Mock`, () => false, { binding: BINDING });
 	await typed(shell, 'Use mock', 'Darker header');
-	shell.answer(503);
+	shell.answer(status);
 	await submit(shell, 'Use mock');
 	await until(() => hintOf(shell.document) === labels.viewUnsent + labels.viewRetry);
 	expect(visibleText(shell.document)).toEqual([['Darker header', false, false]]);
@@ -477,7 +505,7 @@ test('an answer without a reply says so, and Try again sends the same choice id 
 	expect(await shell.views.choices()).toMatchObject({ kind: 'ok', choices: [{ index: 1, comment: 'Darker header' }] });
 });
 
-test.each([[401, labels.viewExpired], [410, labels.closed]])('after a refusal with %p a typed comment stays in sight below the reason, and nothing can be sent', async (status, reason) => {
+test.each([[400, labels.viewExpired], [401, labels.viewExpired], [404, labels.viewGone], [410, labels.closed]])('after a refusal with %p a typed comment stays in sight below the reason, and nothing can be sent', async (status, reason) => {
 	const shell = await openShell(`/?v=${ID}&q=ask1&t=Mock`, () => false, { binding: BINDING });
 	await typed(shell, 'Use mock', 'Darker header');
 	shell.answer(status);

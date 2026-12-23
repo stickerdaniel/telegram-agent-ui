@@ -777,8 +777,9 @@ function named(label, name) {
 	return placed(label, '{option}', name);
 }
 // Posts the choice of option with the launch data. A 2xx means the host stored it: the shell
-// says so and closes. Old launch data and a closed question end the choice and keep its comment in
-// sight; any other failure keeps the view open for another tap, which sends the same choice id.
+// says so and closes. Old launch data, a closed question and a view that is gone or has other
+// options now end the choice and keep its comment in sight; any other failure keeps the view open
+// for another tap, which sends the same choice id.
 function choose(option, comment) {
 	if (sending) return;
 	var desk = binding.desk;
@@ -805,9 +806,8 @@ function choose(option, comment) {
 			setTimeout(function () { app.close(); }, CLOSE_DELAY);
 			return;
 		}
-		if (response.status === 401) refused = labels.viewExpired;
-		else if (response.status === 410) refused = labels.closed;
-		else unsent = true;
+		refused = { 400: labels.viewExpired, 401: labels.viewExpired, 404: labels.viewGone, 410: labels.closed }[response.status] || '';
+		unsent = !refused;
 		bottom();
 	}, function () {
 		sending = false;
@@ -973,12 +973,13 @@ function noteBlocked(index, href) {
 }
 
 // What stands for an image or video that did not load. Its URL lives MEDIA_LIFE, and after that
-// only a new launch of the view loads it.
-function lostLine(place, load) {
-	return Date.now() < mediaUntil ? [labels.viewMediaError, reloadButton(place, load)] : [labels.viewMediaOld];
+// only a new launch of the view loads it. One that failed again although the host answered is gone.
+function lostLine(place, load, gone) {
+	if (Date.now() >= mediaUntil) return [labels.viewMediaOld];
+	return gone ? [labels.viewMediaGone] : [labels.viewMediaError, reloadButton(place, load)];
 }
-function showLost(entry) {
-	entry.line = entry.lost.size ? lostLine(entry, function () { findLost(entry); }) : null;
+function showLost(entry, gone) {
+	entry.line = entry.lost.size ? lostLine(entry, function () { findLost(entry); }, gone) : null;
 	showNotice();
 }
 // Asks again for the media a page lacks and puts what came into the page, which stays as it is.
@@ -994,7 +995,7 @@ function findLost(entry) {
 			entry.frame.contentWindow.postMessage({ type: 'view-media', from: pageSource(entry.urls[index], index), to: urls[at] }, '*');
 			entry.urls[index] = urls[at];
 		});
-		showLost(entry);
+		showLost(entry, urls.indexOf('') < 0);
 	});
 }
 
@@ -1109,7 +1110,7 @@ function build(node, images) {
 		var source = imageSource(node.src, images);
 		if (source === undefined) return element('span', 'muted', node.alt || '');
 		var index = imageIndex(node.src, images.map);
-		return picture('image', source, node.alt || '', function () { return index === undefined ? Promise.resolve(source) : probeAgain(index); });
+		return picture('image', source, node.alt || '', function () { return index === undefined ? online(source) : probeAgain(index); });
 	}
 	var made = document.createElement(node.t);
 	if (node.k && CLASSES.indexOf(node.k) > -1) made.className = node.k;
@@ -1136,13 +1137,20 @@ var io = {
 	sleep: function (ms) { return new Promise(function (resolve) { setTimeout(resolve, ms); }); },
 	now: function () { return Date.now(); },
 };
-// The URL of each media index a text names, once its first byte arrived, or '' when it did not.
-// The host waits up to 10 s for a media object its view committed, on this request and on every
-// later load of it, so one ask covers a late key; an object that stays missing comes back as the
-// placeholder image, which counts as missing here.
+// The address of an image on another site once the host answers, or '' while it does not.
+function online(source) {
+	return io.fetch('/api/version').then(function (response) { return response.ok ? source : ''; }, function () { return ''; });
+}
+// The URL of each media index a text names, once its first byte arrived, '' without an answer, or
+// null for an object the host lacks. The host waits up to 10 s for a media object its view
+// committed, on this request and on every later load of it, so one ask covers a late key; an
+// object that stays missing comes back as the placeholder image.
 function probeAgain(index) {
 	probes[index] = io.fetch(media[index], { headers: { Range: 'bytes=0-0' } }).then(
-		function (response) { return response.ok && response.headers.get('Content-Type') !== 'image/svg+xml' ? media[index] : ''; },
+		function (response) {
+			if (!response.ok) return '';
+			return response.headers.get('Content-Type') === 'image/svg+xml' ? null : media[index];
+		},
 		function () { return ''; }
 	);
 	return probes[index];
@@ -1152,19 +1160,23 @@ function probeAll(indexes) {
 		return typeof media[index] === 'string' ? probes[index] || probeAgain(index) : undefined;
 	})).then(function (found) {
 		var urls = [];
-		indexes.forEach(function (index, position) { if (found[position] !== undefined) urls[index] = found[position]; });
+		indexes.forEach(function (index, position) { if (found[position] !== undefined) urls[index] = found[position] || ''; });
 		return urls;
 	});
 }
 
 // An image or video at src: a video plays inline with the native controls and loads its metadata
 // alone until played. One that does not load, or has no src, is the placeholder image with a line
-// below it whose button asks again() for a src.
-function picture(kind, src, alt, again) {
+// below it whose button asks again() for a src. gone says that the host answered such an ask, so
+// a further failure is final until the image has loaded once.
+function picture(kind, src, alt, again, gone) {
 	var shown = document.createElement(src && kind === 'video' ? 'video' : 'img');
 	if (shown.tagName === 'IMG') shown.alt = alt;
 	else ['controls', 'playsinline', 'preload'].forEach(function (name) { shown.setAttribute(name, name === 'preload' ? 'metadata' : ''); });
-	if (src) shown.addEventListener('error', function () { shown.replaceWith(picture(kind, '', alt, again)); });
+	if (src) {
+		shown.addEventListener(kind === 'video' ? 'loadedmetadata' : 'load', function () { gone = false; });
+		shown.addEventListener('error', function () { shown.replaceWith(picture(kind, '', alt, again, gone)); });
+	}
 	shown.src = src || PLACEHOLDER;
 	if (src) return shown;
 	var line = element('div', 'notice');
@@ -1172,9 +1184,9 @@ function picture(kind, src, alt, again) {
 		line.replaceChildren(labels.viewLoading);
 		again().then(function (found) {
 			line.remove();
-			shown.replaceWith(picture(kind, found, alt, again));
+			shown.replaceWith(picture(kind, found, alt, again, found !== ''));
 		});
-	}));
+	}, gone));
 	var parts = document.createDocumentFragment();
 	parts.append(shown, line);
 	return parts;
@@ -1546,7 +1558,8 @@ function load() {
 	var loaded = loading(view);
 	fetchRetry(viewUrl, viewInit, io).then(function (response) {
 		if (response.status === 401) return state(labels.viewExpired);
-		if (!response.ok) return state(response.status === 404 ? labels.viewGone : labels.viewError, reloadButton('view', load));
+		if (response.status === 404) return state(labels.viewGone);
+		if (!response.ok) return state(labels.viewError, reloadButton('view', load));
 		return response.json().then(draw);
 	}).catch(function () {
 		state(labels.viewError, reloadButton('view', load));
@@ -1591,6 +1604,7 @@ export function shellPage(options: { labels: Labels; theme?: CssVars | undefined
 		viewOutside: labels.viewOutside,
 		viewMediaError: labels.viewMediaError,
 		viewMediaOld: labels.viewMediaOld,
+		viewMediaGone: labels.viewMediaGone,
 		choose: labels.choose,
 		chooseChanged: labels.chooseChanged,
 		confirmChanged: labels.confirmChanged,

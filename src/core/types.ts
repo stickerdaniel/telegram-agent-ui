@@ -164,6 +164,7 @@ export type Labels = {
 	viewOutside: string;
 	viewMediaError: string;
 	viewMediaOld: string;
+	viewMediaGone: string;
 	hintWords: readonly string[];
 };
 
@@ -180,7 +181,7 @@ export const defaultLabels: Readonly<Labels> = Object.freeze({
 	view: 'Open view',
 	viewRecommended: 'Recommended',
 	viewSelected: 'Chosen',
-	viewGone: 'This view is gone.',
+	viewGone: 'This view is gone. Ask for a new one in the chat.',
 	viewExpired: 'This view expired. Open it again from the chat.',
 	viewError: 'This view could not load.',
 	allow: 'Allow',
@@ -207,5 +208,6 @@ export const defaultLabels: Readonly<Labels> = Object.freeze({
 	viewOutside: 'This view opens from its button in the chat.',
 	viewMediaError: 'This image or video could not load.',
 	viewMediaOld: 'Open the view again from the chat to see this image or video.',
+	viewMediaGone: 'This image or video is not available. Ask for it in the chat.',
 	hintWords: Object.freeze(['tap', 'press', 'click', 'button', 'buttons', 'reply with']),
 });
