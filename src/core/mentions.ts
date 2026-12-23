@@ -9,22 +9,24 @@ const JOIN = '\x01';
 
 const HTTP = String.raw`https?:\/\/(?:[a-z\d-]+\.)+[a-z]{2,}(?::\d{2,4})?(?:[\/?#][^\s()<>"'\x60\\]*)?`;
 const GAP = String.raw`[ \t\n]`;
-const TAG = String.raw`<!---?>|<!--[\s\S]*?-->|<[a-z][a-z\d+.-]+:[^\s<>]*>|<[\w.+-]+@[\w.-]+>|<\/?[a-z][\w-]*(?:${GAP}+[a-z_:][\w:.-]*(?:${GAP}*=${GAP}*(?:"[^"]*"|'[^']*'|[^\s"'=<>\x60]+))?)*${GAP}*\/?>`;
+const TAG = String.raw`<!---?>|<!--[\s\S]*?-->|<\/?[a-z][\w-]*(?:${GAP}+[a-z_:][\w:.-]*(?:${GAP}*=${GAP}*(?:"[^"]*"|'[^']*'|[^\s"'=<>\x60]+))?)*${GAP}*\/?>`;
 const elements = (inside: string) => String.raw`<(?<element>code|pre)(?:${GAP}+class="[\w -]*")?${GAP}*>${inside}*<\/\k<element>${GAP}*>|<a${GAP}+href=(?<quote>["'])${HTTP}\k<quote>${GAP}*>${inside}*<\/a${GAP}*>`;
 const SPAN = String.raw`(?<ticks>\x60+)(?!\x60)[\s\S]*?[^\x60]\k<ticks>(?!\x60)`;
-const TORN = String.raw`(?<torn>\\?<[a-z\/!?])`;
+const AUTOLINK = String.raw`<${HTTP}>|<(?:[\w.+-]*[a-z\d])@(?:[a-z\d-]+\.)+[a-z]{2,}>`;
+const torn = (before: string) => `(?<torn>${before}<[a-z\\/!?])`;
+const TORN = torn(String.raw`\\?`);
 const LINK = String.raw`(?<!!)\[(?:[^[\]\x60\\<]|\\[^<]|\x60[^\x60]+\x60(?!\x60))*\]\(${HTTP}\)`;
 const MATH = String.raw`(?<![\w$])\$[^\s$\x60\\<]+\$(?![\w$])`;
 const ESCAPE = String.raw`\\[!-%'-\/:;=-?[-\x60{-~]`;
 
 const reader = (...parts: string[]) => new RegExp(parts.join('|'), 'gi');
 const IN_HTML = reader(`(?<safe>${elements('[^<]')})`, TAG);
-const IN_MARKDOWN = reader(ESCAPE, `(?<safe>${elements(String.raw`[^<\x60\\]`)}|${SPAN}|${LINK}|${MATH})`, TAG, TORN, String.raw`(?<open>\x60+)`, String.raw`[*~[\]]`);
+const IN_MARKDOWN = reader(ESCAPE, `(?<safe>${elements(String.raw`[^<\x60\\]`)}|${SPAN}|${AUTOLINK}|${LINK}|${MATH})`, TAG, TORN, String.raw`(?<open>\x60+)`, String.raw`[*~[\]]`);
 const IN_DOUBT = reader(ESCAPE, `(?<safe>${elements(String.raw`[^<\x60\\]`)})`, TAG, TORN, String.raw`[*~[\]]`);
-const IN_RAW = reader(ESCAPE, TAG, String.raw`[*~[\]]`);
+const IN_RAW = reader(ESCAPE, TAG, torn(''), String.raw`[*~[\]]`);
 
 const BLOCK_TAG = /^<\/?(?:aside|blockquote|br|caption|cite|details|figcaption|figure|footer|h[1-6]|hr|li|ol|p|pre|summary|table|td|th|tr|ul)(?![\w-])/i;
-const HTML_LINE = /^(?:[\s>*+\-\d.)]|\[[ x]\])*<[a-z\/!?]/i;
+const HTML_LINE = /^(?:[\s>*+\-\d.)]|\[[ x]\])*<(?!https?:)[a-z\/!?]/i;
 const COMMENT_LINE = /^(?:[\s>*+\-\d.)]|\[[ x]\])*<[!?]/i;
 const PRE_LINE = /^(?:[\s>*+\-\d.)]|\[[ x]\])*<(?:pre|script|style|textarea)(?:[\s>]|$)/i;
 const PRE_END = /<\/(?:pre|script|style|textarea)>/i;
