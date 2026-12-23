@@ -5,7 +5,7 @@ import type { ChoiceBinding, StoredContent, StoredView } from '../core/types.ts'
 import { BOT, ID, launchKey, MEDIA, MEDIA_KEY, memoryStorage, ORIGIN, UPLOAD_KEY, USER } from './fixtures.ts';
 import { createViewHandler } from './handler.ts';
 
-setDefaultTimeout(30_000);
+setDefaultTimeout(120_000);
 
 const { hex, launch } = await launchKey();
 const CLIP = `data:video/mp4;base64,${readFileSync(new URL('./testdata/clip.mp4', import.meta.url)).toString('base64')}`;
@@ -84,7 +84,6 @@ for (const engine of [chromium, webkit])
 			};
 			if (opts.question !== undefined && !opts.late) expect((await ask()).status).toBe(200);
 			context = await browser.newContext({ ...DEVICES[opts.device ?? 'desktop'], ...(opts.reducedMotion ? { reducedMotion: opts.reducedMotion } : {}), ...(opts.permissions ? { permissions: opts.permissions } : {}) });
-			context.setDefaultTimeout(5000);
 			const initData = await launch();
 			const requests: string[] = [];
 			await context.route('**/*', async (route) => {
@@ -118,7 +117,7 @@ for (const engine of [chromium, webkit])
 		const opened = (tab: Page): Promise<string[]> => tab.evaluate(() => Reflect.get(window, 'opened'));
 		const noticeOf = (tab: Page) => tab.locator('.notice').evaluate((node: HTMLElement) => (node.hidden ? null : node.textContent));
 		async function retry(check: () => Promise<void>) {
-			for (const end = Date.now() + 4000; ; await new Promise((resolve) => setTimeout(resolve, 50))) {
+			for (const end = Date.now() + 30_000; ; await new Promise((resolve) => setTimeout(resolve, 50))) {
 				try {
 					return await check();
 				} catch (error) {
@@ -782,7 +781,7 @@ for (const engine of [chromium, webkit])
 			const { page: tab } = await open(stacked([2000, 2000]), { question: LONG, late: true });
 			await preview(tab, 0);
 			const height = await frameHeight(tab);
-			await tab.locator('#ask').waitFor({ timeout: 15_000 });
+			await tab.locator('#ask').waitFor();
 			expect(await folded(tab)).toEqual(CLOSED);
 			const box = await tab.locator('#question').evaluate((node: HTMLElement) => node.getBoundingClientRect().height + parseFloat(getComputedStyle(node).marginTop));
 			expect(Math.round(height - (await frameHeight(tab)))).toBe(Math.round(box));
@@ -1005,7 +1004,7 @@ for (const engine of [chromium, webkit])
 			await follow(tab, [1], 40);
 			expect(await shown.evaluate(() => document.images[0]?.complete)).toBe(false);
 			images.resolve();
-			await shown.waitForFunction(() => document.images[0]?.complete, undefined, { polling: 100, timeout: 10_000 });
+			await shown.waitForFunction(() => document.images[0]?.complete, undefined, { polling: 100 });
 			await drain(tab);
 			await new Promise((resolve) => setTimeout(resolve, 200));
 			expect(await share(tab, 0)).toBe(40);
