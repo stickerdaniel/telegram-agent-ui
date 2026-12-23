@@ -1,11 +1,13 @@
 import type { Labels } from '../core/types.ts';
-import { NAVIGATION_KEY, PAGE_BRIDGE, PAGE_BRIDGE_HASH, PAGE_LINKS, PAGE_LINKS_HASH } from './bridge.ts';
+import { NAVIGATION_KEY, PAGE_BRIDGE, PAGE_BRIDGE_HASH, PAGE_LINKS, PAGE_LINKS_HASH, PAGE_STORAGE } from './bridge.ts';
+import { PAGE_SANDBOX } from './frame.ts';
 import { MEDIA_URL_LIFE, PLACEHOLDER_SVG } from './media.ts';
 import { CHOICE_LIMITS } from './stored.ts';
 import type { CssVars } from './theme.ts';
 
 export const LATE_KEY = { window: 10_000, pause: 1_000 } as const;
 export const CHOSEN_CLOSE = 1_500;
+export const AWAY = 1_000;
 
 const VARIABLES: readonly [name: string, telegram: string | undefined, light: string, dark: string][] = [
 	['background', 'bg-color', 'oklch(1 0 0)', 'oklch(0.145 0 0)'],
@@ -71,7 +73,7 @@ body { background: var(--background); color: var(--foreground); font: 16px/1.5 s
 #tabs button[data-recommended] b { background: var(--choice-primary); color: var(--choice-on-primary); }
 #tabs button.lead { padding-inline-start: 8px; }
 #tabs [role="tablist"] { flex: none; display: flex; gap: 6px; }
-#actions :focus-visible, #tabs button:focus-visible, #ask:focus-visible, .link:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+#actions :focus-visible, #tabs button:focus-visible, #ask:focus-visible, .link:focus-visible, .notice button:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 #question { flex: none; margin: 12px 12px 0; padding: 11px 10px 11px 16px; border-radius: 20px; background: var(--secondary); color: var(--secondary-foreground); font-size: 15px; line-height: 22px; }
 #question + #stage { margin-top: 12px; }
 #question:focus { outline: none; }
@@ -118,8 +120,10 @@ pre, code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-si
 .gallery figure { margin: 0; }
 .gallery img, .gallery video { display: block; width: 100%; height: auto; max-height: 70vh; object-fit: contain; border-radius: var(--radius); background: var(--muted); }
 .gallery figcaption { margin-top: 6px; color: var(--muted-foreground); font-size: 14px; overflow-wrap: anywhere; }
-.hint { flex: none; margin: 0; padding: 8px 16px 12px; color: var(--muted-foreground); font-size: 13px; text-align: center; }
-.hint[hidden] { display: none; }
+.hint, .notice { flex: none; margin: 0; padding: 8px 16px 12px; color: var(--muted-foreground); font-size: 13px; text-align: center; overflow-wrap: anywhere; }
+.hint[hidden], .notice[hidden] { display: none; }
+.notice .link { font-size: 15px; }
+.notice button { display: block; min-height: 40px; margin: 8px auto 0; padding: 0 16px; border: 0; border-radius: 20px; background: var(--choice-neutral); color: var(--foreground); font: 600 15px/1.2 system-ui, -apple-system, sans-serif; cursor: pointer; }
 #actions { flex: none; padding: 10px 12px 12px; background: var(--background); }
 #actions [hidden] { display: none; }
 .action-row { display: flex; gap: 8px; }
@@ -139,6 +143,7 @@ var BRIDGE = ${JSON.stringify(PAGE_BRIDGE)};
 var BRIDGE_HASH = '${PAGE_BRIDGE_HASH}';
 var LINKS = ${JSON.stringify(PAGE_LINKS)};
 var LINKS_HASH = '${PAGE_LINKS_HASH}';
+var STORAGE = ${JSON.stringify(PAGE_STORAGE)};
 
 ${NAVIGATION_KEY}
 
@@ -186,21 +191,18 @@ function choiceId(bytes) {
 	return btoa(text).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
-// The policy of a page, as the meta element in front of its markup states it.
-function pagePolicy(origin, script) {
-	return "default-src 'none'; script-src " + (script ? "'unsafe-inline'" : "'" + BRIDGE_HASH + "' '" + LINKS_HASH + "'") + "; style-src 'unsafe-inline'; img-src data: " + origin + '; media-src data: ' + origin + '; font-src data:';
+var STATIC_POLICY = "default-src 'none'; script-src '" + BRIDGE_HASH + "' '" + LINKS_HASH + "'; style-src https: 'unsafe-inline'; img-src https: data: blob:; media-src https: data: blob:; font-src https: data:";
+
+function themeCss(vars, dark) {
+	var lines = Object.keys(vars).map(function (name) { return '--' + name + ': ' + vars[name] + ';'; }).join(' ');
+	return ':root { ' + lines + ' color-scheme: ' + (dark ? 'dark' : 'light') + '; } body { margin: 16px; background: var(--background); color: var(--foreground); font: 16px/1.5 system-ui, -apple-system, sans-serif; }';
 }
 
-// What a page's srcdoc starts with: the doctype, the page policy, a viewport, the link script, the
-// bridge in a view of several tabs, and, unless the page is raw, the resolved theme as a :root
-// block with a base rule for the body. A script page runs inline scripts as far as the shell
-// policy, which it inherits, lists their hashes.
-function pagePrefix(origin, vars, dark, raw, bridge, script) {
-	var head = '<!doctype html><meta http-equiv="Content-Security-Policy" content="' + pagePolicy(origin, script) + '"><meta name="viewport" content="width=device-width, initial-scale=1"><script>' + LINKS + '<\/script>' +
-		(bridge ? '<script>' + BRIDGE + '<\/script>' : '');
-	if (raw) return head;
-	var lines = Object.keys(vars).map(function (name) { return '--' + name + ': ' + vars[name] + ';'; }).join(' ');
-	return head + '<style>:root { ' + lines + ' color-scheme: ' + (dark ? 'dark' : 'light') + '; } body { margin: 16px; background: var(--background); color: var(--foreground); font: 16px/1.5 system-ui, -apple-system, sans-serif; }</style>';
+function pagePrefix(vars, dark, raw, bridge, script) {
+	var wrap = function (text) { return '<script>' + text + '<\/script>'; };
+	return '<!doctype html>' + (script ? '' : '<meta http-equiv="Content-Security-Policy" content="' + STATIC_POLICY + '">') +
+		'<meta name="viewport" content="width=device-width, initial-scale=1">' + wrap(LINKS) + (script ? wrap(STORAGE) : '') + (bridge ? wrap(BRIDGE) : '') +
+		(raw ? '' : '<style data-view-theme>' + themeCss(vars, dark) + '</style>');
 }
 
 // The letter of each tab: A, B, C by order among the options, and '' for a tab that is none.
@@ -243,22 +245,19 @@ function resolveVars(names, read) {
 	return vars;
 }
 
-// The media indexes a text refers to as media:<index>.
 function mediaIndexes(text) {
 	var found = [];
-	String(text).replace(/\bmedia:(\d{1,2})(?!\d)/g, function (whole, index) {
+	String(text).replace(/["'=(]media:(\d{1,2})(?!\d)/g, function (whole, index) {
 		if (found.indexOf(Number(index)) < 0) found.push(Number(index));
 		return whole;
 	});
 	return found;
 }
 
-// The text with each media:<index> replaced by urls[index], or by the placeholder when that is
-// empty. An index without an entry stays as written.
 function resolveMedia(text, urls) {
-	return String(text).replace(/\bmedia:(\d{1,2})(?!\d)/g, function (whole, index) {
+	return String(text).replace(/(["'=(])media:(\d{1,2})(?!\d)/g, function (whole, before, index) {
 		var url = urls[Number(index)];
-		return url === undefined ? whole : url || PLACEHOLDER;
+		return url === undefined ? whole : before + (url || PLACEHOLDER);
 	});
 }
 
@@ -275,15 +274,14 @@ function mapIndexes(map) {
 	return found;
 }
 
-// The address an image of typed content loads: for a destination that the tab's map names, the
-// probed URL of its media index, or the placeholder when its probe found it missing. Undefined
-// for any other destination, which shows its alt text. images is { urls, map }, or nothing.
 function imageSource(src, images) {
+	if (!images) return undefined;
 	var key = String(src || '');
-	var map = images && images.map;
-	var index = map && Object.prototype.hasOwnProperty.call(map, key) ? map[key] : undefined;
+	var index = Object.prototype.hasOwnProperty.call(images.map, key) ? images.map[key] : undefined;
 	var url = typeof index === 'number' ? images.urls[index] : undefined;
-	return url === undefined ? undefined : url || PLACEHOLDER;
+	if (url !== undefined) return url || PLACEHOLDER;
+	var remote = /^(?:https?:)?\/\/(.+)$/i.exec(key);
+	return remote ? 'https://' + remote[1] : undefined;
 }
 
 // A link the shell may open: an http or https URL, or t.me without a scheme. Null for any other.
@@ -298,6 +296,14 @@ function safeLink(href) {
 	}
 	if (url.protocol !== 'https:' && url.protocol !== 'http:') return null;
 	return { href: url.href, telegram: url.hostname === 't.me' };
+}
+
+function pageLink(href) {
+	return safeLink(href) || (/^(mailto|tel):./i.test(href) ? { href: href, contact: true } : null);
+}
+
+function addressText(href) {
+	return href.length > 200 ? href.slice(0, 200) + '\u2026' : href;
 }
 
 // [label](target) at text[i], with nested brackets and parentheses, or null.
@@ -612,6 +618,8 @@ const SHELL_MAIN = String.raw`
 var app = window.Telegram && window.Telegram.WebApp;
 var root = document.documentElement;
 var view = document.getElementById('view');
+var SANDBOX = '${PAGE_SANDBOX}';
+var AWAY = ${AWAY};
 var VARS = ${JSON.stringify(THEME_VARIABLES)};
 var CLASSES = ['wide', 'diff', 'add', 'del', 'hunk', 'meta', 'ctx', 'markdown', 'context', 'muted', 'plain'];
 
@@ -659,6 +667,7 @@ var sending = false;
 var done = false;
 var pending = null;
 var hint = null;
+var notice = null;
 var actions = null;
 
 function element(tag, className, text) {
@@ -689,8 +698,11 @@ function bottom() {
 	}
 	if (actions) actions.update(option);
 }
+function placed(label, slot, value) {
+	return label.indexOf(slot) > -1 ? label.split(slot).join(value) : label + ' ' + value;
+}
 function named(label, name) {
-	return label.indexOf('{option}') > -1 ? label.split('{option}').join(name) : label + ' ' + name;
+	return placed(label, '{option}', name);
 }
 // Posts the choice of option with the launch data. A 2xx means the host stored it: the shell
 // says so and closes. Old launch data ends the choice until the view opens again, and a closed
@@ -825,24 +837,115 @@ function resolved() {
 	var style = getComputedStyle(root);
 	return resolveVars(VARS.concat(themed), function (name) { return style.getPropertyValue('--' + name); });
 }
-function drawFrame(entry) {
-	entry.frame.srcdoc = pagePrefix(location.origin, resolved(), dark(), entry.raw, tabs.length > 1, entry.script) + entry.page;
+function sendPage(entry) {
+	entry.frame.contentWindow.postMessage({ type: 'view-page', html: pagePrefix(resolved(), dark(), entry.raw, tabs.length > 1, entry.script) + entry.page }, '*');
+}
+function sendTheme(entry) {
+	if (!entry.raw) entry.frame.contentWindow.postMessage({ type: 'view-theme', css: themeCss(resolved(), dark()) }, '*');
 }
 function place(entry) {
 	if (entry && entry.frame.contentWindow) entry.frame.contentWindow.postMessage({ type: 'view-position', ratio: ratio }, '*');
 }
 
-function openPageLink(event) {
+function shownEntry() {
+	return frames.find(function (entry) { return entry.index === current; });
+}
+function showNotice() {
+	var entry = shownEntry();
+	var nodes = (entry && entry.notice) || [];
+	notice.replaceChildren.apply(notice, nodes);
+	notice.hidden = nodes.length === 0;
+}
+function note(entry, nodes) {
+	entry.notice = nodes;
+	showNotice();
+}
+function noteBlocked(entry, href) {
+	note(entry, [placed(labels.viewLinkBlocked, '{address}', addressText(href))]);
+}
+function noteLink(entry, link) {
+	var shown = build({ t: 'a', href: link.href, telegram: link.telegram, contact: link.contact, c: [addressText(link.href)] });
+	shown.addEventListener('click', function () { note(entry, []); });
+	note(entry, [shown]);
+}
+
+function frameSearch(entry) {
+	return '?' + entry.index;
+}
+function restorePage(entry) {
+	entry.frame.contentWindow.location.replace('/frame' + frameSearch(entry));
+}
+function awaitPage(entry) {
+	entry.ready = false;
+	clearTimeout(entry.timer);
+	entry.timer = setTimeout(function () {
+		if (entry.ready || frames.indexOf(entry) < 0) return;
+		if (!entry.restored) {
+			entry.restored = true;
+			restorePage(entry);
+			return;
+		}
+		var button = element('button', '', labels.viewRestore);
+		button.type = 'button';
+		button.addEventListener('click', function () {
+			note(entry, []);
+			restorePage(entry);
+		});
+		note(entry, [labels.viewLeft, button]);
+	}, AWAY);
+}
+
+function pageMessage(event) {
+	if (!event.data) return;
+	if (event.data.type === 'view-leave') {
+		var left = frames.find(function (candidate) { return frameSearch(candidate) === event.data.frame; });
+		if (left) awaitPage(left);
+		return;
+	}
 	var entry = frames.find(function (candidate) { return candidate.frame.contentWindow === event.source; });
-	if (!entry || entry.index !== current || !event.data || event.data.type !== 'view-link') return;
-	if (entry.script && !(navigator.userActivation && navigator.userActivation.isActive)) return;
-	var link = safeLink(event.data.href);
-	if (link) openLink(link);
+	if (!entry) return;
+	if (event.data.type === 'view-ready') {
+		entry.ready = true;
+		sendPage(entry);
+	}
+	if (event.data.type === 'view-form') note(entry, [labels.viewFormBlocked]);
+	if (event.data.type === 'view-link') followLink(entry, String(event.data.href));
+}
+function followLink(entry, href) {
+	var link = pageLink(href);
+	if (!link) return noteBlocked(entry, href);
+	if (entry.index !== current || (entry.script && !(navigator.userActivation && navigator.userActivation.isActive))) return noteLink(entry, link);
+	note(entry, []);
+	openLink(link);
+}
+function blockedNavigation(event) {
+	var entry = shownEntry();
+	if (entry && event.effectiveDirective === 'frame-src') noteBlocked(entry, event.blockedURI);
+}
+
+function openContact(href) {
+	var entry = shownEntry();
+	var left = false;
+	var leave = function () { left = true; };
+	window.addEventListener('blur', leave);
+	document.addEventListener('visibilitychange', leave);
+	location.href = href;
+	setTimeout(function () {
+		window.removeEventListener('blur', leave);
+		document.removeEventListener('visibilitychange', leave);
+		if (left || !entry || !navigator.clipboard) return;
+		var address = href.replace(/^[^:]+:/, '').split('?')[0];
+		navigator.clipboard.writeText(address).then(
+			function () { note(entry, [placed(labels.viewCopied, '{address}', addressText(address))]); },
+			function () { noteBlocked(entry, href); }
+		);
+	}, AWAY);
 }
 
 function openLink(node) {
 	if (!app) return;
-	if (node.telegram) app.openTelegramLink(node.href);
+	if (node.contact) openContact(node.href);
+	else if (node.telegram) app.openTelegramLink(node.href);
 	else app.openLink(node.href);
 }
 function htmlText(html) {
@@ -850,8 +953,8 @@ function htmlText(html) {
 }
 // A node of the Markdown, diff and context functions as DOM: text nodes and a fixed set of
 // elements. A link is a span that opens through Telegram, so the shell never navigates. An image
-// shows only a destination of the tab's media map, as its probed URL or the placeholder; any other
-// shows its alt text. images is { urls, map } for a Markdown tab, and nothing for a context.
+// shows a destination of the tab's media map as its probed URL or the placeholder, and one on another
+// host over https; any other shows its alt text. images is { urls, map } for a Markdown tab, and nothing for a context.
 function build(node, images) {
 	if (typeof node === 'string') return document.createTextNode(node);
 	if (TAGS.indexOf(node.t) < 0) return document.createTextNode('');
@@ -966,12 +1069,16 @@ function fill(panel, content, media, index) {
 		if (expired) return;
 		if (page) {
 			var frame = document.createElement('iframe');
-			frame.setAttribute('sandbox', 'allow-scripts');
-			if (content.script === true) frame.setAttribute('allow', 'clipboard-write');
-			var entry = { frame: frame, page: resolveMedia(content.page, urls), raw: content.raw === true, script: content.script === true, index: index };
-			frame.addEventListener('load', function () { place(entry); });
+			frame.setAttribute('sandbox', SANDBOX);
+			frame.setAttribute('allow', 'fullscreen *; clipboard-write *; autoplay *');
+			frame.setAttribute('allowfullscreen', '');
+			var entry = { frame: frame, page: resolveMedia(content.page, urls), raw: content.raw === true, script: content.script === true, index: index, ready: false, restored: false, timer: 0, notice: [] };
+			frame.addEventListener('load', function () {
+				if (entry.ready) place(entry);
+				else awaitPage(entry);
+			});
 			frames.push(entry);
-			drawFrame(entry);
+			frame.src = '/frame' + frameSearch(entry);
 			panel.classList.add('page');
 			panel.append(frame);
 		} else {
@@ -1124,7 +1231,8 @@ function draw(answer) {
 		current = index;
 		buttons.forEach(function (button, position) { button.setAttribute('aria-selected', String(position === index)); });
 		if (buttons[index]) buttons[index].scrollIntoView({ block: 'nearest', inline: 'nearest' });
-		place(frames.find(function (entry) { return entry.index === index; }));
+		place(shownEntry());
+		showNotice();
 		bottom();
 	}
 	// A pill, a key and a tap jump to the tab; only a swipe moves the strip through the tabs between.
@@ -1178,9 +1286,12 @@ function draw(answer) {
 		fill(panel, tab.content, answer.media, index);
 	});
 	hint = element('p', 'hint');
+	notice = element('div', 'notice');
+	notice.setAttribute('role', 'status');
+	notice.hidden = true;
 	var stage = element('div');
 	stage.id = 'stage';
-	stage.append(strip);
+	stage.append(strip, notice);
 	parts.push(stage, hint);
 	say(binding && binding.closed ? labels.closed : '');
 	view.replaceChildren.apply(view, parts);
@@ -1249,7 +1360,8 @@ function draw(answer) {
 applyTheme();
 arm();
 document.addEventListener('visibilitychange', check);
-window.addEventListener('message', openPageLink);
+window.addEventListener('message', pageMessage);
+document.addEventListener('securitypolicyviolation', blockedNavigation);
 if (app) {
 	try { app.ready(); app.expand(); } catch (error) {}
 	if (['ios', 'android', 'android_x'].indexOf(app.platform) > -1 && typeof app.isVersionAtLeast === 'function' && app.isVersionAtLeast('8.0')) {
@@ -1261,7 +1373,7 @@ if (app) {
 	app.onEvent('themeChanged', function () {
 		applyTheme();
 		tintHeader();
-		frames.forEach(function (entry) { if (!entry.script) drawFrame(entry); });
+		frames.forEach(sendTheme);
 	});
 	app.onEvent('activated', check);
 }
@@ -1284,19 +1396,14 @@ if (!initData || !viewId) {
 
 export const SHELL_SCRIPT = `\n(function () {\n'use strict';\n${SHELL_LIB}${SHELL_MAIN}})();\n`;
 
-export async function sourceHash(text: string): Promise<string> {
-	const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
-	return `sha256-${btoa(String.fromCharCode(...new Uint8Array(digest)))}`;
-}
-
 let hashed: Promise<string> | undefined;
 export function shellScriptHash(): Promise<string> {
-	hashed ??= sourceHash(SHELL_SCRIPT);
+	hashed ??= crypto.subtle.digest('SHA-256', new TextEncoder().encode(SHELL_SCRIPT)).then((digest) => `sha256-${btoa(String.fromCharCode(...new Uint8Array(digest)))}`);
 	return hashed;
 }
 
-export const shellPolicy = (origin: string, hash: string, pages: readonly string[] = []) =>
-	`default-src 'none'; script-src '${hash}' '${PAGE_BRIDGE_HASH}' '${PAGE_LINKS_HASH}'${pages.map((page) => ` '${page}'`).join('')} https://telegram.org; style-src 'unsafe-inline'; img-src data: ${origin}; media-src data: ${origin}; font-src data:; connect-src 'self'; frame-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'`;
+export const shellPolicy = (origin: string, hash: string) =>
+	`default-src 'none'; script-src '${hash}' https://telegram.org; style-src 'unsafe-inline'; img-src https: data: ${origin}; media-src data: ${origin}; font-src data:; connect-src 'self'; frame-src 'self'; form-action 'none'; base-uri 'none'; object-src 'none'`;
 
 const dataBlock = (value: unknown) => JSON.stringify(value).replaceAll('<', '\\u003c');
 
@@ -1309,6 +1416,11 @@ export function shellPage(options: { labels: Labels; theme?: CssVars | undefined
 		viewExpired: labels.viewExpired,
 		viewError: labels.viewError,
 		viewLate: labels.viewLate,
+		viewLinkBlocked: labels.viewLinkBlocked,
+		viewFormBlocked: labels.viewFormBlocked,
+		viewCopied: labels.viewCopied,
+		viewLeft: labels.viewLeft,
+		viewRestore: labels.viewRestore,
 		choose: labels.choose,
 		chooseChanged: labels.chooseChanged,
 		confirmChanged: labels.confirmChanged,

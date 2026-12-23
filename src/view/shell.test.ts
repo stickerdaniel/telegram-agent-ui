@@ -10,7 +10,7 @@ type Io = { fetch: (url: string, init: RequestInit) => Promise<Response>; sleep:
 type Lib = {
 	fetchRetry(url: string, init: RequestInit, io: Io): Promise<Response>;
 	fetchContext(url: string, init: RequestInit, io: Io): Promise<unknown>;
-	pagePrefix(origin: string, vars: Record<string, string>, dark: boolean, raw: boolean, bridge: boolean): string;
+	pagePrefix(vars: Record<string, string>, dark: boolean, raw: boolean, bridge: boolean, script: boolean): string;
 	themeBlocks(theme: unknown, dark: boolean): Record<string, string>;
 	resolveVars(names: string[], read: (name: string) => string): Record<string, string>;
 	mediaIndexes(text: string): number[];
@@ -90,24 +90,19 @@ test('a context that a storage shows after its view is asked for again, for up t
 	expect(never.clock).toEqual({ now: 10_000, asks: 10 });
 });
 
-const policy = `<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src '${PAGE_BRIDGE_HASH}' '${PAGE_LINKS_HASH}'; style-src 'unsafe-inline'; img-src data: ${ORIGIN}; media-src data: ${ORIGIN}; font-src data:">`;
-const theme = ':root { --background: #101010; --foreground: #fafafa; color-scheme: dark; }';
+const STATIC = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src '${PAGE_BRIDGE_HASH}' '${PAGE_LINKS_HASH}'; style-src https: 'unsafe-inline'; img-src https: data: blob:; media-src https: data: blob:; font-src https: data:">`;
+const VARS = { background: '#101010', foreground: '#fafafa' };
 
-test('a page starts with the doctype, the page policy of its origin and the resolved theme', () => {
-	const prefix = lib.pagePrefix(ORIGIN, { background: '#101010', foreground: '#fafafa' }, true, false, false);
-	expect(prefix.startsWith(policy)).toBe(true);
-	expect(prefix).toContain(theme);
-	expect(prefix.match(/<script/g)).toHaveLength(1);
-	expect(prefix).toContain(`<script>${PAGE_LINKS}</script>`);
+test('a page without scripts starts with the doctype, the policy that runs the scripts of the view alone, and the theme', () => {
+	const prefix = lib.pagePrefix(VARS, true, false, true, false);
+	expect(prefix).toStartWith(`<!doctype html>${STATIC}`);
+	expect(prefix).toContain(':root { --background: #101010; --foreground: #fafafa; color-scheme: dark; }');
+	expect([...prefix.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((match) => match[1])).toEqual([PAGE_LINKS, PAGE_BRIDGE]);
 });
 
-test('a page of a view of several tabs runs the bridge, and a raw page gets no theme and no body rule', () => {
-	const several = lib.pagePrefix(ORIGIN, { background: '#101010', foreground: '#fafafa' }, true, false, true);
-	expect(several.startsWith(policy)).toBe(true);
-	expect(several).toContain(`<script>${PAGE_BRIDGE}</script>`);
-	expect(several).toContain(theme);
-	const raw = lib.pagePrefix(ORIGIN, { background: '#101010', foreground: '#fafafa' }, true, true, true);
-	expect(raw).toBe(`${policy}<meta name="viewport" content="width=device-width, initial-scale=1"><script>${PAGE_LINKS}</script><script>${PAGE_BRIDGE}</script>`);
+test('a script page gets no policy of its own, a view of one tab no bridge, and a raw page no theme', () => {
+	expect(lib.pagePrefix(VARS, true, true, false, true)).not.toContain('Content-Security-Policy');
+	expect(lib.pagePrefix(VARS, true, true, false, false)).toBe(`<!doctype html>${STATIC}<meta name="viewport" content="width=device-width, initial-scale=1"><script>${PAGE_LINKS}</script>`);
 });
 
 test.each([
@@ -125,7 +120,7 @@ test('a theme block wins in its own colour scheme, and a value that could leave 
 	expect(lib.resolveVars(['a', 'b', 'c'], (name) => ({ a: ' #fff ', b: '', c: 'x{y' })[name] ?? '')).toEqual({ a: '#fff' });
 });
 
-test('Markdown is drawn as text nodes: raw HTML stays text, a link opens only http, https or t.me, an image only a media reference', () => {
+test('Markdown is drawn as text nodes: raw HTML stays text, a link opens only http, https or t.me, an image only a media reference or a remote address', () => {
 	const nodes = lib.markdownBlocks(
 		[
 			'# Title <b>bold</b>',
@@ -162,7 +157,8 @@ test('Markdown is drawn as text nodes: raw HTML stays text, a link opens only ht
 	const urls = [`${ORIGIN}/m/${ID}/g1/0?e=1&s=x`, ''];
 	const map = { 'shot.png': 0, 'gone.png': 1 };
 	expect(lib.mapIndexes({ ...map, 'again.png': 0 })).toEqual([0, 1]);
-	expect(images.map((image) => lib.imageSource(image.src ?? '', { urls, map }))).toEqual([urls[0], undefined, lib.PLACEHOLDER, undefined, undefined]);
+	expect(images.map((image) => lib.imageSource(image.src ?? '', { urls, map }))).toEqual([urls[0], 'https://evil.example/x.png', lib.PLACEHOLDER, undefined, undefined]);
+	expect(['http://a.example/x.png', '//a.example/x.png', 'file:///x.png'].map((src) => lib.imageSource(src, { urls, map }))).toEqual(['https://a.example/x.png', 'https://a.example/x.png', undefined]);
 	expect(lib.imageSource('shot.png')).toBeUndefined();
 	expect(lib.imageSource('toString', { urls, map })).toBeUndefined();
 	expect(elements(nodes).map((node) => node.t)).toEqual(expect.arrayContaining(['h1', 'table', 'th', 'td', 'code', 'strong', 'ul', 'li', 'pre']));
@@ -177,6 +173,7 @@ test('media references resolve to their URL, to the placeholder after a failed p
 	expect(lib.mediaIndexes(page)).toEqual([0, 1, 7]);
 	const urls: (string | undefined)[] = ['https://a/0', ''];
 	expect(lib.resolveMedia(page, urls)).toBe(`<img src="https://a/0"><video src="${lib.PLACEHOLDER}"></video><img src="media:7">`);
+	expect(lib.resolveMedia('<style>a { background: url(media:0) }</style><script>x = {media:0}</script>', urls)).toBe('<style>a { background: url(https://a/0) }</style><script>x = {media:0}</script>');
 });
 
 test('a diff is one text line each, classed by its kind', () => {

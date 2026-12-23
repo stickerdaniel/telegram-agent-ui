@@ -18,6 +18,15 @@ type Tab = StoredView['tabs'][number];
 type Options = { device?: Device; colorScheme?: 'light' | 'dark'; reducedMotion?: 'reduce'; wanted?: string; answer?: unknown; delayMedia?: number; holdImages?: Promise<void>; media?: { type: string; bytes: Uint8Array<ArrayBuffer> }[]; question?: string; choice?: ChoiceBinding; late?: boolean; query?: [string, string][]; permissions?: string[] };
 
 const page = (html: string): StoredContent => ({ page: html });
+const scripted = (html: string): Tab[] => [{ label: 'A', content: { page: html, script: true } }];
+const ELSEWHERE = 'https://elsewhere.example';
+const DOT = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+const REMOTE: Record<string, { contentType: string; body: string | Buffer }> = {
+	'/dot.png': { contentType: 'image/png', body: DOT },
+	'/style.css': { contentType: 'text/css', body: 'h1 { color: rgb(1, 2, 3); }' },
+	'/lib.js': { contentType: 'text/javascript', body: "document.documentElement.dataset.remote = 'ran';" },
+	'/data': { contentType: 'text/plain', body: 'got' },
+};
 const options = (...labels: string[]): Tab[] => labels.map((label, index) => ({ label, content: page('<h1>Mock</h1>'), role: 'option', ...(index === 0 ? { recommended: true } : {}) }));
 const STYLE = '<style>html, body { margin: 0; } p, a, button, div { display: block; width: 100%; height: 40px; margin: 0; padding: 0; border: 0; }</style>';
 const stacked = (heights: number[]): Tab[] =>
@@ -83,6 +92,8 @@ for (const engine of [chromium, webkit])
 				requests.push(url.href);
 				if (url.href === 'https://telegram.org/js/telegram-web-app.js') return route.fulfill({ contentType: 'text/javascript', body: telegramStub(initData, opts.colorScheme) });
 				if (url.href === 'https://telegram.org/probe.js') return route.fulfill({ contentType: 'text/javascript', body: "document.documentElement.dataset.probe = 'ran';" });
+				const remote = url.origin === ELSEWHERE ? REMOTE[url.pathname] : undefined;
+				if (remote) return route.fulfill({ ...remote, headers: { 'access-control-allow-origin': '*' } });
 				if (url.origin !== ORIGIN) return route.abort();
 				if (opts.answer !== undefined && url.pathname === '/api/view') return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(opts.answer) });
 				if (opts.delayMedia && url.pathname.startsWith('/m/')) await new Promise((resolve) => setTimeout(resolve, opts.delayMedia));
@@ -102,6 +113,17 @@ for (const engine of [chromium, webkit])
 			return { page: tab, requests };
 		}
 
+		const opened = (tab: Page): Promise<string[]> => tab.evaluate(() => Reflect.get(window, 'opened'));
+		const noticeOf = (tab: Page) => tab.locator('.notice').evaluate((node: HTMLElement) => (node.hidden ? null : node.textContent));
+		async function retry(check: () => Promise<void>) {
+			for (const end = Date.now() + 4000; ; await new Promise((resolve) => setTimeout(resolve, 50))) {
+				try {
+					return await check();
+				} catch (error) {
+					if (Date.now() > end) throw error;
+				}
+			}
+		}
 		const frameSelector = (index: number) => `#panels > section:nth-child(${index + 1}) iframe`;
 		const position = (tab: Page) => tab.locator('#panels').evaluate((strip: HTMLElement) => Math.round(strip.scrollLeft / strip.clientWidth));
 		async function preview(tab: Page, index?: number): Promise<Frame> {
@@ -970,33 +992,39 @@ for (const engine of [chromium, webkit])
 			const shown = await preview(tab, 0);
 			await scrollToShare(tab, 0, 0.4);
 			expect(await share(tab, 1)).toBe(40);
-			expect(await shown.evaluate(() => document.readyState)).not.toBe('complete');
+			expect(await shown.evaluate(() => document.images[0]?.complete)).toBe(false);
 			images.resolve();
-			await shown.waitForFunction(() => document.readyState === 'complete', undefined, { polling: 100, timeout: 10_000 });
+			await shown.waitForFunction(() => document.images[0]?.complete, undefined, { polling: 100, timeout: 10_000 });
 			await drain(tab);
 			await new Promise((resolve) => setTimeout(resolve, 200));
 			expect(await share(tab, 0)).toBe(40);
 		});
 
-		test('pages that reload on a theme change take the share again', async () => {
-			const { page: tab } = await open(stacked([3000, 1500]), { device: 'phone' });
-			await preview(tab, 0);
-			await preview(tab, 1);
-			await scrollToShare(tab, 0, 0.4);
-			const before = await (await preview(tab, 0)).evaluate(() => document.documentElement.dataset.generation ?? 'first');
-			expect(before).toBe('first');
-			await tab.evaluate(() => {
+		const darken = (tab: Page) =>
+			tab.evaluate(() => {
 				Reflect.set(Reflect.get(window, 'Telegram').WebApp, 'colorScheme', 'dark');
 				Reflect.get(window, 'tgHandlers').themeChanged();
 			});
-			await tab.waitForFunction(() => document.querySelector('#panels iframe')?.getAttribute('srcdoc')?.includes('color-scheme: dark'));
-			for (const index of [0, 1]) {
-				const frame = await preview(tab, index);
-				await frame.waitForFunction(() => getComputedStyle(document.documentElement).colorScheme === 'dark', undefined, { polling: 100 });
-			}
-			await drain(tab);
-			await new Promise((resolve) => setTimeout(resolve, 200));
+
+		test.each([false, true])('a theme change recolours a page and keeps its typed text and its place, with script %p', async (script) => {
+			const { page: tab } = await open(['A', 'B'].map((label) => ({ label, content: { page: `<h1>${label}</h1><input id="field"><div style="height: 3000px"></div>`, ...(script ? { script } : {}) } })), { device: 'phone' });
+			const frame = await preview(tab, 0);
+			await frame.locator('#field').fill('half a sentence');
+			await scrollToShare(tab, 0, 0.4);
+			await darken(tab);
+			for (const index of [0, 1]) await (await preview(tab, index)).waitForFunction(() => getComputedStyle(document.documentElement).colorScheme === 'dark', undefined, { polling: 100 });
+			expect(await frame.locator('#field').inputValue()).toBe('half a sentence');
 			expect([await share(tab, 0), await share(tab, 1)]).toEqual([40, 40]);
+		});
+
+		test('a theme change leaves a raw page as its file has it', async () => {
+			const { page: tab } = await open([{ label: 'A', content: { page: '<style>body { background: rgb(9, 9, 9); }</style><h1>A</h1><input id="field">', raw: true } }]);
+			const frame = await preview(tab, 0);
+			await frame.locator('#field').fill('kept');
+			await darken(tab);
+			await drain(tab);
+			expect(await frame.evaluate(() => [getComputedStyle(document.documentElement).colorScheme, getComputedStyle(document.body).backgroundColor])).toEqual(['normal', 'rgb(9, 9, 9)']);
+			expect(await frame.locator('#field').inputValue()).toBe('kept');
 		});
 
 		test('Telegram gets the page color for its header at the start and after every theme change', async () => {
@@ -1012,82 +1040,154 @@ for (const engine of [chromium, webkit])
 			expect(await tab.evaluate(() => Reflect.get(window, 'headerColors'))).toEqual(['rgb(255, 255, 255)', 'rgb(252, 248, 240)', 'rgb(18, 26, 36)']);
 		});
 
-		test('a page plays a data: video, and loads no media from another host', async () => {
-			const tabs: Tab[] = [
-				{ label: 'A', content: page(`<h1>A</h1><video id="clip" muted playsinline src="${CLIP}"></video><img src="https://elsewhere.example/x.png"><video src="https://elsewhere.example/v.mp4"></video>`) },
-				{ label: 'B', content: page('<h1>B</h1>') },
-			];
-			const { page: tab, requests } = await open(tabs);
-			const frame = await preview(tab, 0);
-			const played = await frame.evaluate(async () => {
+		test('a page plays a data: video', async () => {
+			const { page: tab } = await open([{ label: 'A', content: page(`<h1>A</h1><video id="clip" muted playsinline src="${CLIP}"></video>`) }]);
+			const played = await (await preview(tab, 0)).evaluate(async () => {
 				const video = document.getElementById('clip') as HTMLVideoElement;
 				await video.play();
 				await new Promise((resolve) => setTimeout(resolve, 400));
 				return video.currentTime;
 			});
 			expect(played).toBeGreaterThan(0);
-			expect(requests.filter((url) => url.includes('elsewhere.example'))).toEqual([]);
 		});
 
-		test('a script page runs the scripts of its file alone, sends no request to another host, reaches no launch data, keeps its state through a theme change and copies', async () => {
-			const board = `<!-- <script> --><h1>A</h1><button id="count">0</button><button id="copy">Copy</button><img src="data:," onerror="document.documentElement.dataset.handler = 'ran'"><script>
-var root = document.documentElement;
-root.dataset.ran = 'yes';
-var count = document.getElementById('count');
-count.addEventListener('click', function () { count.textContent = String(Number(count.textContent) + 1); });
-document.getElementById('copy').addEventListener('click', function () {
-	navigator.clipboard.writeText('board state').then(function () { root.dataset.copied = 'yes'; }, function (error) { root.dataset.copied = String(error); });
-});
-var added = document.createElement('script');
-added.textContent = "document.documentElement.dataset.added = 'ran';";
-document.head.append(added);
-function attempt(send) { try { send(); } catch (error) {} }
-attempt(function () { fetch('https://elsewhere.example/fetch').catch(function () {}); });
-attempt(function () { var request = new XMLHttpRequest(); request.open('GET', 'https://elsewhere.example/xhr'); request.send(); });
-attempt(function () { new WebSocket('wss://elsewhere.example/socket'); });
-attempt(function () { new EventSource('https://elsewhere.example/events'); });
-attempt(function () { navigator.sendBeacon('https://elsewhere.example/beacon', 'x'); });
-attempt(function () { new Image().src = 'https://elsewhere.example/image.png'; });
-function read(get) { try { return String(get() || 'absent'); } catch (error) { return 'blocked'; } }
-root.dataset.reach = [read(function () { return sessionStorage.getItem('__telegram__initParams'); }), read(function () { return parent.sessionStorage.getItem('__telegram__initParams'); }), read(function () { return parent.document.title; }), read(function () { return Reflect.get(parent, 'Telegram'); })].join(' ');
-</script>`;
-			const away = "<h1>B</h1><script>setTimeout(function () { location.href = 'https://elsewhere.example/navigate'; }, 50);</script>";
-			const tabs: Tab[] = [
-				{ label: 'A', content: { page: board, script: true } },
-				{ label: 'B', content: { page: away, script: true } },
-			];
-			const { page: tab, requests } = await open(tabs, engine === chromium ? { permissions: ['clipboard-read', 'clipboard-write'] } : {});
+		test('images and styles of another host load in a page without scripts and in a Markdown tab', async () => {
+			const { page: tab } = await open([
+				{ label: 'A', content: page(`<link rel="stylesheet" href="${ELSEWHERE}/style.css"><h1>A</h1><img src="${ELSEWHERE}/dot.png">`) },
+				{ label: 'Notes', content: { markdown: `![dot](${ELSEWHERE}/dot.png)` } },
+			]);
 			const frame = await preview(tab, 0);
-			await frame.waitForFunction(() => document.documentElement.dataset.reach !== undefined);
-			await frame.locator('#count').click();
-			await frame.locator('#copy').click();
-			await frame.waitForFunction(() => document.documentElement.dataset.copied !== undefined);
-			await tab.evaluate(() => Reflect.get(Reflect.get(window, 'tgHandlers'), 'themeChanged')());
-			await new Promise((resolve) => setTimeout(resolve, 400));
-			const state: Record<string, string | null | undefined> = await frame.evaluate(() => ({ ...document.documentElement.dataset, count: document.getElementById('count')?.textContent }));
-			expect(state).toEqual({ ran: 'yes', reach: 'blocked blocked blocked blocked', copied: 'yes', count: '1' });
-			if (engine === chromium) expect(await tab.evaluate(() => navigator.clipboard.readText())).toBe('board state');
-			expect(await tab.locator(frameSelector(0)).getAttribute('allow')).toBe('clipboard-write');
-			expect(requests.filter((url) => url.includes('elsewhere.example'))).toEqual([]);
+			await frame.waitForFunction(() => document.querySelector('img')?.naturalWidth === 1);
+			expect(await frame.locator('h1').evaluate((node) => getComputedStyle(node).color)).toBe('rgb(1, 2, 3)');
+			await tab.waitForFunction(() => document.querySelector<HTMLImageElement>('.markdown img')?.naturalWidth === 1);
 		});
 
-		test('a script page runs its script behind a comment, an attribute, SVG CDATA or markup in a string', async () => {
-			const ready = (page: number) => `var page = ${page}; document.querySelector("h1").textContent = "Ready";`;
-			const pages = [
-				`<!-- The board uses <script> tags. --><h1>Loading</h1><script>${ready(1)}</script>`,
-				`<button title="Open the <style> editor">Open</button><h1>Loading</h1><script>${ready(2)}</script>`,
-				`<h1>Loading</h1><svg xmlns="http://www.w3.org/2000/svg"><script><![CDATA[${ready(3)}]]></script></svg>`,
-				`<h1>Loading</h1><script>const sample = "<!-- <script></script>"; ${ready(4)}</script>`,
-				`<h1>Loading</h1><textarea><script>no()</script></textarea><script>const stats = {media:2}; ${ready(5)}</script>`,
-			];
-			const { page: tab } = await open(pages.map((page, i) => ({ label: 'ABCDE'[i] ?? '', content: { page, script: true } })));
-			const shown: string[] = [];
-			for (const index of pages.keys()) {
-				const frame = await preview(tab, index);
-				await frame.waitForFunction(() => document.querySelector('h1')?.textContent !== 'Loading', null, { timeout: 2000 }).catch(() => undefined);
-				shown.push((await frame.locator('h1').textContent()) ?? '');
-			}
-			expect(shown).toEqual(pages.map(() => 'Ready'));
+		test('a script page runs every form of script', async () => {
+			const board = `<h1>A</h1><script>function mark(name) { var data = document.documentElement.dataset; data[name] = String(Number(data[name] || 0) + 1); }</script>
+<button id="handler" onclick="mark('handler')">H</button><a id="code" href="javascript:mark('code')">C</a><a id="self" href="javascript:void%20mark('self')" target="_self">S</a>
+<form action="javascript:mark('form')"><button id="form">F</button></form><img src="data:," onerror="mark('error')"><script src="${ELSEWHERE}/lib.js"></script><script type="module">mark('module')</script><script>
+mark('inline');
+var added = document.createElement('script');
+added.textContent = "mark('added')";
+document.head.append(added);
+eval("mark('eval')");
+fetch('${ELSEWHERE}/data').then(function (response) { return response.text(); }).then(function (text) { document.documentElement.dataset.fetched = text; });
+addEventListener('load', function () { mark('loaded'); });
+</script>`;
+			const { page: tab } = await open(scripted(board));
+			const frame = await preview(tab, 0);
+			for (const id of ['handler', 'code', 'self', 'form']) await frame.locator(`#${id}`).click();
+			await frame.waitForFunction(() => document.documentElement.dataset.fetched !== undefined && document.documentElement.dataset.loaded !== undefined);
+			const ran = Object.fromEntries(['handler', 'code', 'self', 'form', 'error', 'module', 'inline', 'added', 'eval', 'loaded'].map((name) => [name, '1']));
+			expect(await frame.evaluate(() => ({ ...document.documentElement.dataset }))).toEqual({ ...ran, remote: 'ran', fetched: 'got' });
+			expect(await noticeOf(tab)).toBeNull();
+		});
+
+		test('a script page asks with confirm, copies text and fills the screen', async () => {
+			const board = `<h1>A</h1><button id="ask" onclick="document.documentElement.dataset.sure = confirm('Sure?')">Ask</button>
+<button id="copy" onclick="navigator.clipboard.writeText('board state').then(function () { document.documentElement.dataset.copied = 'yes'; }, function (error) { document.documentElement.dataset.copied = String(error); })">Copy</button>
+<button id="full" onclick="document.documentElement.requestFullscreen().then(function () { document.documentElement.dataset.full = 'yes'; }, function (error) { document.documentElement.dataset.full = String(error); })">Full</button>`;
+			const { page: tab } = await open(scripted(board), engine === chromium ? { permissions: ['clipboard-read', 'clipboard-write'] } : {});
+			tab.on('dialog', (dialog) => void dialog.accept());
+			const frame = await preview(tab, 0);
+			for (const id of ['ask', 'copy', 'full']) await frame.locator(`#${id}`).click();
+			await frame.waitForFunction(() => document.documentElement.dataset.full !== undefined && document.documentElement.dataset.copied !== undefined);
+			expect(await frame.evaluate(() => ({ ...document.documentElement.dataset }))).toEqual({ sure: 'true', copied: 'yes', full: 'yes' });
+		});
+
+		test('localStorage and sessionStorage keep values in a script page until it loads again', async () => {
+			const board = `<h1>A</h1><script>
+localStorage.setItem('count', 1);
+localStorage.draft = 'text';
+sessionStorage.setItem('count', 2);
+document.documentElement.dataset.store = JSON.stringify([localStorage.getItem('count'), localStorage.getItem('draft'), localStorage.length, localStorage.key(0), sessionStorage.count, localStorage.getItem('gone'), Object.keys(localStorage)]);
+localStorage.removeItem('count');
+delete localStorage.draft;
+sessionStorage.clear();
+document.documentElement.dataset.left = String(localStorage.length + sessionStorage.length);
+</script>`;
+			const { page: tab } = await open(scripted(board));
+			const dataset = await (await preview(tab, 0)).evaluate(() => ({ ...document.documentElement.dataset }));
+			expect(JSON.parse(dataset.store ?? 'null')).toEqual(['1', 'text', 2, 'count', '2', null, ['count', 'draft']]);
+			expect(dataset.left).toBe('0');
+		});
+
+		test('a script page reaches no launch data: not in its storage, its parent, its address, a second copy of the view or the host', async () => {
+			const { page: tab } = await open([...scripted('<h1>A</h1>'), { label: 'B', content: page('<h1>B</h1>') }], { question: 'Ship it?', choice: { once: false, options: [{ index: 0, label: 'Yes', tab: 'A' }, { index: 1, label: 'No', tab: 'B' }] } });
+			const reach = () =>
+				tab.locator(frameSelector(0)).elementHandle().then((handle) => handle?.contentFrame()).then((frame) =>
+					frame?.evaluate(async (id) => {
+						const attempt = async (read: () => unknown) => {
+							try {
+								return String((await read()) ?? 'absent');
+							} catch {
+								return 'blocked';
+							}
+						};
+						return {
+							telegram: await attempt(() => Reflect.get(parent, 'Telegram')),
+							storage: await attempt(() => parent.sessionStorage.getItem('__telegram__initParams')),
+							dom: await attempt(() => parent.document.title),
+							address: [location.href, document.referrer, document.baseURI].some((text) => text.includes('tgWebAppData')) ? 'launch data' : 'clean',
+							view: await attempt(async () => (await fetch(`/api/view?v=${id}`)).text()),
+							answer: await attempt(async () => (await fetch(`/api/answer?v=${id}&q=ask1&n=0&c=${'x'.repeat(22)}`, { method: 'POST' })).text()),
+						};
+					}, ID),
+				);
+			const refusal = expect.stringMatching(/^(blocked|{"error":"Authorization is tma <initData>"})$/);
+			const blocked = { telegram: 'blocked', storage: 'blocked', dom: 'blocked', address: 'clean', view: refusal, answer: refusal };
+			await preview(tab, 0);
+			expect(await reach()).toEqual(blocked);
+			await (await preview(tab, 0)).evaluate(() => void (location.href = '/')).catch(() => undefined);
+			await tab.frameLocator(frameSelector(0)).locator('#view .state').waitFor();
+			expect(await reach()).toEqual({ ...blocked, view: refusal, answer: refusal });
+			expect(await tab.frameLocator(frameSelector(0)).locator('body').evaluate(() => { try { return sessionStorage.getItem('__telegram__initParams'); } catch { return 'blocked'; } })).toBe('blocked');
+		});
+
+		test('a page reloads and goes back to itself', async () => {
+			const { page: tab } = await open(scripted('<h1>A</h1><input id="field">'));
+			const shown = tab.frameLocator(frameSelector(0));
+			await shown.locator('#field').fill('typed');
+			await (await preview(tab, 0)).evaluate(() => location.reload()).catch(() => undefined);
+			await shown.locator('#field').waitFor();
+			await retry(async () => expect(await shown.locator('#field').inputValue()).toBe(''));
+			await (await preview(tab, 0)).evaluate(() => void (location.href = '/api/version')).catch(() => undefined);
+			await shown.getByText('formats').waitFor();
+			await tab.locator(frameSelector(0)).elementHandle().then((handle) => handle?.contentFrame()).then((frame) => frame?.evaluate(() => history.back())).catch(() => undefined);
+			await shown.locator('#field').waitFor({ timeout: 900 });
+			expect(await noticeOf(tab)).toBeNull();
+		});
+
+		test('a page that leaves the view comes back by itself once, and then at a tap', async () => {
+			const { page: tab } = await open(scripted('<h1>A</h1>'));
+			const shown = tab.frameLocator(frameSelector(0));
+			const leave = async () => {
+				await (await preview(tab, 0)).evaluate(() => void (location.href = '/api/version')).catch(() => undefined);
+				await shown.getByText('formats').waitFor();
+			};
+			await leave();
+			await shown.locator('h1').waitFor();
+			expect(await noticeOf(tab)).toBeNull();
+			await leave();
+			await tab.getByRole('button', { name: 'Show the page again' }).click();
+			await shown.locator('h1').waitFor();
+			expect(await noticeOf(tab)).toBeNull();
+		});
+
+		test('a script that sends the page to another address shows that address below the page, which stays', async () => {
+			const { page: tab, requests } = await open(scripted(`<h1>A</h1><button id="go" onclick="location.href = '${ELSEWHERE}/data'">Go</button>`));
+			await (await preview(tab, 0)).locator('#go').click();
+			await tab.getByText(`This link does not open here: ${ELSEWHERE}`).waitFor();
+			await tab.frameLocator(frameSelector(0)).locator('h1').waitFor();
+			expect(requests).not.toContain(`${ELSEWHERE}/data`);
+		});
+
+		test('in Telegram Web, which frames the view, a page shows', async () => {
+			const { page: tab } = await open(scripted('<h1>A</h1>'));
+			const address = tab.url();
+			await context?.route('https://web.telegram.org/**', (route) => route.fulfill({ contentType: 'text/html', body: `<iframe src="${address}"></iframe>` }));
+			await tab.goto('https://web.telegram.org/k/');
+			await tab.frameLocator('iframe').frameLocator('#panels iframe').locator('h1').waitFor({ state: 'attached' });
 		});
 
 		const LINKS = [
@@ -1101,7 +1201,91 @@ root.dataset.reach = [read(function () { return sessionStorage.getItem('__telegr
 			'<a id="path" href="/api/view">Path</a>',
 			'<a id="part" href="#r%C3%A9sum%C3%A9">Résumé</a><div style="height: 3000px"></div><p id="résumé">End</p><a id="up" href="#top">Top</a>',
 		].join('');
-		const opened = (tab: Page) => tab.evaluate(() => Reflect.get(window, 'opened'));
+		const FORMS = `<h1>A</h1>
+<form id="search" action="https://example.com/find?old=1"><input name="q" value="a b&c"><button id="find" name="by" value="date">Find</button></form>
+<form id="kept" action="https://example.com/kept"><button id="keep">Keep</button></form>
+<form id="posted" action="https://example.com/post" method="post"><button id="post">Post</button></form>
+<form id="bare"><button id="own">Own</button></form>
+<dialog id="box"><form method="dialog"><button id="close">Close</button></form></dialog>
+<button id="direct" onclick="document.getElementById('search').submit()">Direct</button><script>
+document.getElementById('kept').addEventListener('submit', function (event) { event.preventDefault(); document.documentElement.dataset.kept = 'ran'; });
+</script>`;
+
+		test('a form that asks another host opens the resulting address through Telegram, also when a script submits it', async () => {
+			const { page: tab } = await open(scripted(FORMS));
+			const frame = await preview(tab, 0);
+			await frame.locator('#find').click();
+			await tab.waitForFunction(() => Reflect.get(window, 'opened').length === 1);
+			await frame.locator('#direct').click();
+			await tab.waitForFunction(() => Reflect.get(window, 'opened').length === 2);
+			expect(await opened(tab)).toEqual(['https://example.com/find?q=a+b%26c&by=date', 'https://example.com/find?q=a+b%26c']);
+			expect(await frame.locator('h1').textContent()).toBe('A');
+			expect(await frame.locator('#search').getAttribute('target')).toBeNull();
+		});
+
+		test('a form that its page handles stays with the page, a dialog closes, and any other form shows a line', async () => {
+			const { page: tab } = await open(scripted(FORMS));
+			const frame = await preview(tab, 0);
+			await frame.locator('#keep').click();
+			await frame.waitForFunction(() => document.documentElement.dataset.kept === 'ran');
+			await frame.locator('#box').evaluate((box: HTMLDialogElement) => box.showModal());
+			await frame.locator('#close').click();
+			await frame.waitForFunction(() => !(document.getElementById('box') as HTMLDialogElement).open);
+			await new Promise((resolve) => setTimeout(resolve, 200));
+			expect(await noticeOf(tab)).toBeNull();
+			for (const id of ['post', 'own']) {
+				await frame.locator(`#${id}`).click();
+				await tab.getByText('This form cannot be sent here.').waitFor();
+				await frame.evaluate(() => void window.open('https://example.com/clear'));
+				await tab.getByText('This form cannot be sent here.').waitFor({ state: 'detached' });
+			}
+			expect((await opened(tab)).length).toBe(2);
+			expect(await frame.locator('h1').textContent()).toBe('A');
+		});
+
+		test('window.open opens through Telegram at once, and 6 s after the tap it offers the address as a link', async () => {
+			const { page: tab } = await open(scripted(`<h1>A</h1><button id="now" onclick="document.documentElement.dataset.got = String(window.open('https://example.com/now'))">Now</button><button id="late" onclick="setTimeout(function () { window.open('https://example.com/late'); }, 6000)">Late</button>`));
+			const frame = await preview(tab, 0);
+			await frame.locator('#now').click();
+			await tab.waitForFunction(() => Reflect.get(window, 'opened').length === 1);
+			expect(await frame.evaluate(() => document.documentElement.dataset.got)).toBe('null');
+			await frame.locator('#late').click();
+			const link = tab.getByRole('link', { name: 'https://example.com/late' });
+			await new Promise((resolve) => setTimeout(resolve, 6500));
+			await link.waitFor();
+			expect(await opened(tab)).toEqual(['https://example.com/now']);
+			await link.click();
+			expect(await opened(tab)).toEqual(['https://example.com/now', 'https://example.com/late']);
+			expect(await noticeOf(tab)).toBeNull();
+			expect(context?.pages().length).toBe(1);
+		});
+
+		test('a link that cannot open shows its address below its own page alone', async () => {
+			const { page: tab } = await open([{ label: 'A', content: page(LINKS) }, { label: 'B', content: page('<h1>B</h1>') }]);
+			const frame = await preview(tab, 0);
+			await frame.locator('#file').click();
+			await tab.getByText('This link does not open here: file:///etc/hosts').waitFor();
+			await tab.getByRole('tab', { name: 'B', exact: true }).click();
+			expect(await noticeOf(tab)).toBeNull();
+			await tab.getByRole('tab', { name: 'A', exact: true }).click();
+			expect(await noticeOf(tab)).toBe('This link does not open here: file:///etc/hosts');
+			await frame.locator('#path').click();
+			await tab.getByText('This link does not open here: /api/view').waitFor();
+			await frame.locator('#web').click();
+			await tab.waitForFunction(() => Reflect.get(window, 'opened').length === 1);
+			expect(await noticeOf(tab)).toBeNull();
+		});
+
+		test('a mail link that nothing opens copies its address or shows it, and the view stays', async () => {
+			const { page: tab } = await open([{ label: 'A', content: page('<h1>A</h1><a id="mail" href="mailto:dana@example.com?subject=Hi">Mail</a>') }], engine === chromium ? { permissions: ['clipboard-read', 'clipboard-write'] } : {});
+			await (await preview(tab, 0)).locator('#mail').click();
+			await tab.locator('.notice', { hasText: 'dana@example.com' }).waitFor();
+			if (engine === chromium) {
+				expect(await noticeOf(tab)).toBe('Copied: dana@example.com');
+				expect(await tab.evaluate(() => navigator.clipboard.readText())).toBe('dana@example.com');
+			}
+			expect(await tab.frameLocator(frameSelector(0)).locator('h1').textContent()).toBe('A');
+		});
 
 		test.each([
 			['one page', [page(LINKS)]],
@@ -1121,7 +1305,7 @@ root.dataset.reach = [read(function () { return sessionStorage.getItem('__telegr
 			await frame.waitForFunction(() => scrollY === 0);
 		});
 
-		test('a script page opens a link while the browser reports a tap, and none otherwise', async () => {
+		test('a script page opens a link while the browser reports a tap, and offers it otherwise', async () => {
 			const board = `<h1>A</h1><button id="go">Go</button><a id="own" href="https://example.com/own">Own</a> <a id="card" href="https://example.com/card">Card</a> <a id="late" href="#">Late</a><script>
 document.getElementById('go').addEventListener('click', function () { parent.postMessage({ type: 'view-link', href: 'https://example.com/go' }, '*'); });
 addEventListener('click', function (event) { if (event.target.id === 'own') event.preventDefault(); });
@@ -1133,7 +1317,7 @@ document.getElementById('late').addEventListener('click', function (event) { eve
 			const active = (isActive: boolean) => tab.evaluate((isActive) => Object.defineProperty(navigator, 'userActivation', { configurable: true, value: { isActive } }) && undefined, isActive);
 			await active(false);
 			await frame.locator('#go').click();
-			await drain(tab);
+			await tab.getByRole('link', { name: 'https://example.com/go' }).waitFor();
 			expect(await opened(tab)).toEqual([]);
 			await active(true);
 			await frame.locator('#go').click();

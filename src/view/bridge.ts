@@ -124,25 +124,41 @@ export const PAGE_BRIDGE_HASH = 'sha256-62YhffcvkfiEOkQ6fNnkw0VONR189GEtV3rgujGA
 
 export const PAGE_LINKS = `(function () {
 'use strict';
+function post(message) { parent.postMessage(message, '*'); }
 function address(node) {
 	if (!(node instanceof Element) || !node.matches('a, area')) return null;
 	var href = node.getAttribute('href');
 	return href === null ? node.getAttributeNS('http://www.w3.org/1999/xlink', 'href') : href;
 }
+function scheme(href) {
+	try { return new URL(href).protocol; } catch (error) { return ''; }
+}
+function saves(link) { return link.hasAttribute('download') && /^(data|blob):$/.test(scheme(address(link))); }
+function run(href) {
+	var code = new URL(href).href.slice('javascript:'.length);
+	try { code = decodeURIComponent(code); } catch (error) {}
+	(0, eval)(code);
+}
+function detour(node, name) {
+	var target = node.getAttribute(name);
+	node.setAttribute(name, '_blank');
+	return function () {
+		if (node.getAttribute(name) !== '_blank') return;
+		if (target === null) node.removeAttribute(name);
+		else node.setAttribute(name, target);
+	};
+}
 addEventListener('click', function (event) {
 	var link = event.composedPath().find(function (node) { return address(node) !== null; });
-	if (!link) return;
-	var target = link.getAttribute('target');
-	link.setAttribute('target', '_blank');
+	if (!link || saves(link)) return;
+	var restore = detour(link, 'target');
 	setTimeout(function () {
-		if (link.getAttribute('target') === '_blank') {
-			if (target === null) link.removeAttribute('target');
-			else link.setAttribute('target', target);
-		}
+		restore();
 		var href = address(link);
 		if (event.defaultPrevented || href === null) return;
 		href = href.trim();
-		if (href.charAt(0) !== '#') return parent.postMessage({ type: 'view-link', href: href }, '*');
+		if (scheme(href) === 'javascript:') return run(href);
+		if (href && href.charAt(0) !== '#') return post({ type: 'view-link', href: href });
 		var name = href.slice(1);
 		try { name = decodeURIComponent(name); } catch (error) {}
 		var part = document.getElementById(name);
@@ -150,6 +166,68 @@ addEventListener('click', function (event) {
 		else if (!name || name === 'top') scrollTo(0, 0);
 	});
 }, true);
+function setting(form, submitter, name) {
+	var own = submitter && submitter.getAttribute('form' + name);
+	return (own === null || own === undefined ? form.getAttribute(name) : own) || '';
+}
+function dialog(form, submitter) { return setting(form, submitter, 'method').toLowerCase() === 'dialog'; }
+function send(form, submitter) {
+	var action = setting(form, submitter, 'action');
+	if (scheme(action) === 'javascript:') return run(action);
+	if (!/^https?:$/.test(scheme(action)) || setting(form, submitter, 'method').toLowerCase() === 'post') return post({ type: 'view-form' });
+	var url = new URL(action);
+	url.search = new URLSearchParams(Array.from(new FormData(form, submitter), function (pair) {
+		return [pair[0], typeof pair[1] === 'string' ? pair[1] : pair[1].name];
+	}));
+	post({ type: 'view-link', href: url.href });
+}
+addEventListener('submit', function (event) {
+	var form = event.target;
+	var submitter = event.submitter || null;
+	if (dialog(form, submitter)) return;
+	var restore = submitter && submitter.hasAttribute('formtarget') ? detour(submitter, 'formtarget') : detour(form, 'target');
+	setTimeout(function () {
+		restore();
+		if (!event.defaultPrevented) send(form, submitter);
+	});
+}, true);
+var submit = HTMLFormElement.prototype.submit;
+HTMLFormElement.prototype.submit = function () {
+	if (dialog(this, null)) submit.call(this);
+	else if (this.isConnected) send(this, null);
+};
+window.open = function (url) {
+	post({ type: 'view-link', href: String(url || 'about:blank') });
+	return null;
+};
+addEventListener('message', function (event) {
+	if (event.source !== parent || !event.data || event.data.type !== 'view-theme') return;
+	var style = document.querySelector('style[data-view-theme]');
+	if (style) style.textContent = event.data.css;
+});
+var frame = location.search;
+addEventListener('pagehide', function () { post({ type: 'view-leave', frame: frame }); });
 })();`;
 
-export const PAGE_LINKS_HASH = 'sha256-/O5vxjMDWzaTBlz+lrabJsPDjapF7GwCN9vQRZz3oJU=';
+export const PAGE_LINKS_HASH = 'sha256-c0STEKn3UC8qADODFfNnBo3+FAS1fLaFNJJ/7h+57gE=';
+
+export const PAGE_STORAGE = `(function () {
+'use strict';
+function memory() {
+	function put(items, key, value) {
+		return Reflect.defineProperty(items, key, { value: String(value), configurable: true, enumerable: true, writable: true });
+	}
+	var items = Object.create({
+		get length() { return Object.keys(items).length; },
+		key: function (index) { return Object.keys(items)[index] || null; },
+		getItem: function (key) { return Object.prototype.hasOwnProperty.call(items, key) ? items[key] : null; },
+		setItem: function (key, value) { put(items, key, value); },
+		removeItem: function (key) { delete items[key]; },
+		clear: function () { Object.keys(items).forEach(function (key) { delete items[key]; }); }
+	});
+	return new Proxy(items, { set: put });
+}
+['localStorage', 'sessionStorage'].forEach(function (name) {
+	Object.defineProperty(window, name, { configurable: true, value: memory() });
+});
+})();`;
