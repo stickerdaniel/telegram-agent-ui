@@ -2,7 +2,7 @@ import { choice, message } from '../core/builders.ts';
 import { isJson, isRecord, isString, sameJson } from '../core/check.ts';
 import { mergeLabels } from '../core/labels.ts';
 import { isGroup } from '../core/people.ts';
-import { bodyLike } from '../core/render.ts';
+import { bodyLike, unlinked } from '../core/render.ts';
 import { questionBodyIssue } from '../core/shape.ts';
 import type { Body, Json, Labels, Question } from '../core/types.ts';
 import type { Chat } from '../chat/create.ts';
@@ -170,7 +170,8 @@ export async function notification(context: Context): Promise<Result> {
 	const { notification_type: type, message: text, title } = value;
 	if (!NOTIFIED.some((kind) => kind === type)) return done({});
 	const session = await openSession(context);
-	const head = isString(title) && title !== '' ? [{ type: 'paragraph' as const, text: { type: 'bold' as const, text: title } }] : [];
-	const outcome = await session.chat.send(message({ blocks: [...head, { type: 'paragraph', text: text }] }));
+	const plain = isGroup(session.config.chat) ? unlinked : (words: string) => words;
+	const head = isString(title) && title !== '' ? [{ type: 'paragraph' as const, text: { type: 'bold' as const, text: plain(title) } }] : [];
+	const outcome = await session.chat.send(message({ blocks: [...head, { type: 'paragraph', text: plain(text) }] }));
 	return fromOutcome(outcome, () => ({}));
 }
