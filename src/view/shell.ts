@@ -909,6 +909,7 @@ function pageMessage(event) {
 		sendPage(entry);
 	}
 	if (event.data.type === 'view-form') note(entry, [labels.viewFormBlocked]);
+	if (event.data.type === 'view-unsaved') noteBlocked(entry, String(event.data.name));
 	if (event.data.type === 'view-link') followLink(entry, String(event.data.href));
 }
 function followLink(entry, href) {

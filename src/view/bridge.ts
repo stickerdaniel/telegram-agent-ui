@@ -164,7 +164,7 @@ function share(link) {
 		file.onload = function () { resolve(new File([file.response], name, { type: file.getResponseHeader('content-type') || '' })); };
 		file.onerror = reject;
 		file.send();
-	}).then(function (file) { return navigator.share({ files: [file] }); }).catch(function (error) { if (error.name !== 'AbortError') post({ type: 'view-link', href: name }); });
+	}).then(function (file) { return navigator.share({ files: [file] }); }).catch(function (error) { if (error.name !== 'AbortError') post({ type: 'view-unsaved', name: name }); });
 }
 addEventListener('click', function (event) {
 	var link = linkOf(event);
@@ -238,7 +238,7 @@ var frame = location.search;
 addEventListener('pagehide', function () { post({ type: 'view-leave', frame: frame }); });
 })();`;
 
-export const PAGE_LINKS_HASH = 'sha256-jsUJuBVafLUekb2ctkPFcffT9X0ob3vddiF4+j7FRJU=';
+export const PAGE_LINKS_HASH = 'sha256-VvW1+f4XaO7b17MmqXSuvCM2HfkogqY0FhWGSX0oUu8=';
 
 export const PAGE_STORAGE = `(function () {
 'use strict';

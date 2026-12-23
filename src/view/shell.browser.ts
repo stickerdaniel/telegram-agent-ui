@@ -1240,10 +1240,10 @@ document.getElementById('kept').addEventListener('submit', function (event) { ev
 		test('on a phone a download opens the share sheet, and a file it refuses shows its name', async () => {
 			const { page: tab } = await open(
 				scripted(`<h1>A</h1><a id="data" download="note.txt" href="data:text/plain,hello">Note</a><button id="made" onclick="table()">Table</button><script>
-function table() {
+function table(name) {
 	var link = document.createElement('a');
 	link.href = URL.createObjectURL(new Blob(['1,2'], { type: 'text/csv' }));
-	link.download = 'table.csv';
+	link.download = name || 'table.csv';
 	link.click();
 	URL.revokeObjectURL(link.href);
 }
@@ -1260,6 +1260,9 @@ Object.defineProperty(navigator, 'share', { configurable: true, value: async (da
 			await frame.evaluate(() => Object.defineProperty(navigator, 'share', { value: () => Promise.reject(new TypeError('refused')) }));
 			await frame.locator('#made').click();
 			await tab.getByText('This link does not open here: table.csv').waitFor();
+			await frame.evaluate(() => Reflect.get(window, 'table')('t.me/acme'));
+			await tab.getByText('This link does not open here: t.me/acme').waitFor();
+			expect(await opened(tab)).toEqual([]);
 		});
 
 		test('a form that its page handles stays with the page, a dialog closes, and any other form shows a line', async () => {
