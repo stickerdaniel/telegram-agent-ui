@@ -172,6 +172,29 @@ export type Labels = {
 	secretHours: string;
 	secretMinutes: string;
 	secretReceived: string;
+	secretLoading: string;
+	secretNote: string;
+	secretOptional: string;
+	secretTooLong: string;
+	secretLeft: string;
+	secretLastMinute: string;
+	secretSend: string;
+	secretSending: string;
+	secretAgain: string;
+	secretClose: string;
+	secretKept: string;
+	secretDone: string;
+	secretUsed: string;
+	secretExpired: string;
+	secretUnanswered: string;
+	secretOffline: string;
+	secretUnknown: string;
+	secretNetwork: string;
+	secretBusy: string;
+	secretRejected: string;
+	secretLarge: string;
+	secretDenied: string;
+	secretOutside: string;
 	secretUnused: string;
 	secretCancelled: string;
 	hintWords: readonly string[];
@@ -224,6 +247,29 @@ export const defaultLabels: Readonly<Labels> = Object.freeze({
 	secretOnce: 'Works once, within 24 h.',
 	secretHours: '{count} h',
 	secretMinutes: '{count} min',
+	secretLoading: 'Loading',
+	secretNote: 'Only the machine that asked can read what you send. It forgets it after {time}.',
+	secretOptional: '{label} (optional)',
+	secretTooLong: 'At most {count} characters',
+	secretLeft: '{time} left',
+	secretLastMinute: 'Under 1 min left',
+	secretSend: 'Send',
+	secretSending: 'Sending',
+	secretAgain: 'Try again',
+	secretClose: 'Close',
+	secretKept: 'What you typed is still here.',
+	secretDone: 'Received. The agent can continue.',
+	secretUsed: 'This form was already used at {time}.',
+	secretExpired: 'This form has expired.',
+	secretUnanswered: 'This form has expired without an answer. The message in the chat says Received if it arrived.',
+	secretOffline: 'The machine that asked is offline.',
+	secretUnknown: 'No answer yet. What you typed is sent again by itself.',
+	secretNetwork: 'No connection.',
+	secretBusy: 'Another submission is on its way. Try again in a moment.',
+	secretRejected: 'The machine that asked could not open it.',
+	secretLarge: 'This is too long to send. Shorten it.',
+	secretDenied: 'This form cannot be used here. Open it from the message in the chat.',
+	secretOutside: 'Open this form from its message in Telegram.',
 	secretReceived: 'Received. It is forgotten after {time}.',
 	secretUnused: 'Expired. Nothing was received.',
 	secretCancelled: 'Cancelled. Nothing was received.',

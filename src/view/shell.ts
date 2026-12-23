@@ -40,7 +40,7 @@ const VARIABLES: readonly [name: string, telegram: string | undefined, light: st
 
 const THEME_VARIABLES = VARIABLES.map(([name]) => name);
 
-const declarations = (scheme: 'light' | 'dark') =>
+export const declarations = (scheme: 'light' | 'dark') =>
 	VARIABLES.map(([name, telegram, light, dark]) => {
 		const fixed = scheme === 'light' ? light : dark;
 		return `--${name}: ${telegram ? `var(--tg-theme-${telegram}, ${fixed})` : fixed};`;
@@ -1583,7 +1583,7 @@ export function shellScriptHash(): Promise<string> {
 export const shellPolicy = (origin: string, hash: string) =>
 	`default-src 'none'; script-src '${hash}' https://telegram.org; style-src 'unsafe-inline'; img-src https: data: ${origin}; media-src data: ${origin}; font-src data:; connect-src 'self'; frame-src 'self'; form-action 'none'; base-uri 'none'; object-src 'none'`;
 
-const dataBlock = (value: unknown) => JSON.stringify(value).replaceAll('<', '\\u003c');
+export const dataBlock = (value: unknown) => JSON.stringify(value).replaceAll('<', '\\u003c');
 
 export function shellPage(options: { labels: Labels; theme?: CssVars | undefined }): string {
 	const { labels } = options;

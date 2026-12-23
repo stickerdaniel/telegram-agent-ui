@@ -1,5 +1,6 @@
 import { isInt, isRecord, isString } from '../core/check.ts';
 import { readCapped } from '../view/http.ts';
+import type { PageFile } from './page.ts';
 import type { RelayAnswer } from './relay.ts';
 import { decode, sha256 } from './seal.ts';
 
@@ -32,8 +33,8 @@ function fieldsOf(bytes: Uint8Array): Record<string, unknown> {
 
 const matches = (value: unknown, pattern: RegExp): value is string => isString(value) && pattern.test(value);
 
-export function secretHost(options: { relay: SecretRelays; uploader: (request: Request) => Promise<boolean>; launched: (initData: string) => Promise<boolean> }): (request: Request, url: URL) => Promise<Response> {
-	const { relay, uploader, launched } = options;
+export function secretHost(options: { relay: SecretRelays; files: ReadonlyMap<string, PageFile>; uploader: (request: Request) => Promise<boolean>; launched: (initData: string) => Promise<boolean> }): (request: Request, url: URL) => Promise<Response> {
+	const { relay, files, uploader, launched } = options;
 	const ask = async (id: string, path: string, body: unknown) => {
 		const response = await relay(id, new Request(`https://relay${path}`, { method: 'POST', body: JSON.stringify(body) }));
 		return json(await response.json(), response.status);
@@ -73,6 +74,7 @@ export function secretHost(options: { relay: SecretRelays; uploader: (request: R
 		if (method === 'POST' && (path === '/state' || path === '/submit')) return origin === null ? refuse(403, 'a request without an origin is refused') : fromPage(request, path);
 		if (method === 'POST' && path === '/open') return register(request);
 		if (method === 'GET' && path === '/hold') return hold(request);
-		return refuse(404, 'no such route');
+		const file = method === 'GET' ? files.get(path) : undefined;
+		return file ? guarded(file.body, 200, file.type) : refuse(404, 'no such route');
 	};
 }

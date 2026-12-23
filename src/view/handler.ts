@@ -3,6 +3,7 @@ import { mergeLabels } from '../core/labels.ts';
 import { CHOICE_ID } from '../core/shape.ts';
 import type { ChoiceBinding, Labels, StoredChoice, User } from '../core/types.ts';
 import { FORM_LIFE } from '../secret/form.ts';
+import { pageFiles } from '../secret/page.ts';
 import { SECRET_FORMAT, type SecretRelays, secretHost } from '../secret/host.ts';
 import { FRAME_PAGE, FRAME_POLICY } from './frame.ts';
 import { readCapped, sameSecret } from './http.ts';
@@ -146,6 +147,7 @@ export function createViewHandler(config: ViewHandlerConfig): (request: Request)
 		config.secretRelay &&
 		secretHost({
 			relay: config.secretRelay,
+			files: pageFiles({ labels, theme }),
 			uploader,
 			launched: async (initData) => (await verifyLaunchData(initData, { ...launch, now: Date.now(), maxAge: FORM_LIFE })).ok,
 		});

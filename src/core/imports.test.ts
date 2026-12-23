@@ -43,7 +43,7 @@ test('the matcher finds every form of import', () => {
 });
 
 test('./view/handler and ./worker import nothing but their own files, the core, the view host and the secret relay', () => {
-	const view = ['view/handler.ts', 'view/launch.ts', 'view/media.ts', 'view/shell.ts', 'view/stored.ts', 'view/theme.ts', 'view/http.ts', 'secret/deferred.ts', 'secret/form.ts', 'secret/host.ts', 'secret/relay.ts', 'secret/seal.ts', 'worker/index.ts'];
+	const view = ['view/handler.ts', 'view/launch.ts', 'view/media.ts', 'view/shell.ts', 'view/stored.ts', 'view/theme.ts', 'view/http.ts', 'secret/deferred.ts', 'secret/form.ts', 'secret/host.ts', 'secret/page.ts', 'secret/relay.ts', 'secret/seal.ts', 'secret/session.ts', 'worker/index.ts'];
 	const host = ({ specifier }: { specifier: string }) => specifier.startsWith('./') || specifier.startsWith('../core/') || specifier.startsWith('../view/') || specifier.startsWith('../secret/');
 	for (const path of view) {
 		const source = readFileSync(join(root, path), 'utf8');
