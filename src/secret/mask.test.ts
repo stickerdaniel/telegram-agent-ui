@@ -17,7 +17,10 @@ test.each([
 	['its base64 without padding', Buffer.from(VALUE).toString('base64').replaceAll('=', '')],
 	['its base64url', Buffer.from(VALUE).toString('base64url')],
 	['its URL encoding', encodeURIComponent(VALUE)],
+	['its URL encoding in small letters', encodeURIComponent(VALUE).toLowerCase()],
+	['its URL encoding with the slash kept', encodeURIComponent(VALUE).replaceAll('%2F', '/')],
 	['its form encoding', new URLSearchParams({ v: VALUE }).toString().slice(2)],
+	['its JSON string in ASCII', 'p\\u00e4\\"ss w\\u00f6rd+/&\\u5bc6\\u7801'],
 ])('masks %s, however the output is cut', (_, form) => {
 	for (const size of [1, 2, 3, 7, 1_000]) expect(masked([VALUE], `a ${form} b ${form}${form}\n`, size)).toBe('a *** b ******\n');
 });
@@ -36,6 +39,24 @@ test.each(['', 'u', 'us', 'user:'])('masks the value inside the base64 of a long
 		expect(out).toContain('***');
 		expect(out.replace('Basic ', '').replace('***', '').length).toBeLessThanOrEqual(Math.ceil((before.length * 4) / 3) + 4);
 	}
+});
+
+test.each([
+	['base64', 76, '\n'],
+	['openssl base64', 64, '\n'],
+	['a mail', 76, '\r\n'],
+	['a JSON string', 64, '\\n'],
+])('masks the lines of the base64 that %s breaks', (_, width, gap) => {
+	const secret = Array.from({ length: 40 }, (_, i) => `part-${i}`).join('/');
+	const lines = (text: string) => (Buffer.from(text).toString('base64').match(new RegExp(`.{1,${width}}`, 'g')) ?? []).join(gap);
+	for (const size of [1, 7, 1_000]) {
+		expect(masked([secret], `a ${lines(secret)}\nb`, size)).toBe('a ***\nb');
+		expect(masked([secret], lines(`user:${secret}`), size)).toMatch(/^.{6,7}\*\*\*.{0,4}$/);
+	}
+});
+
+test('keeps the line breaks and the text between two values', () => {
+	expect(masked(['made-up-1'], 'made-up-1\n\nbWFk\nZS11\nmade-up-1\n', 3)).toBe('***\n\nbWFk\nZS11\n***\n');
 });
 
 test('keeps every other byte, invalid UTF-8 and the start of a value included', () => {

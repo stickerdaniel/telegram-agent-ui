@@ -1,20 +1,53 @@
 const MASK = Buffer.from('***');
 const SHORTEST_CUT = 6;
+const BREAKS = ['\n', '\r\n', '\\n', '\\r\\n'];
+const ESCAPES: Record<string, string> = { '"': '\\"', '\\': '\\\\', '/': '\\/', '\b': '\\b', '\f': '\\f', '\n': '\\n', '\r': '\\r', '\t': '\\t' };
 
-function formsOf(value: string): Buffer[] {
+type Unit = readonly Buffer[];
+type Form = readonly Unit[];
+
+function spellings(char: string): string[] {
+	const json = [...Array(char.length).keys()].map((at) => `\\u${char.charCodeAt(at).toString(16).padStart(4, '0')}`).join('');
+	const url = Buffer.from(char).toString('hex').replace(/../g, '%$&');
+	const upper = (text: string) => text.replace(/[0-9a-f]{2,}/g, (hex) => hex.toUpperCase());
+	return [char, json, upper(json), url, upper(url), ...(ESCAPES[char] !== undefined ? [ESCAPES[char]] : []), ...(char === ' ' ? ['+'] : [])];
+}
+
+const unit = (texts: string[]): Unit => [...new Set(texts)].map((text) => Buffer.from(text));
+const plain = (text: string): Form => [...text].map((char) => unit(spellings(char)));
+const wrapped = (text: string): Form => [...text].map((char, at) => unit(at === 0 ? spellings(char) : ['', ...BREAKS].flatMap((gap) => spellings(char).map((spelling) => gap + spelling))));
+
+function formsOf(value: string): Form[] {
 	const bytes = Buffer.from(value);
-	const text = bytes.toString();
-	const url = encodeURIComponent(text);
-	const strict = url.replace(/[!'()*]/g, (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`);
-	const forms = [text, JSON.stringify(text).slice(1, -1), url, strict, new URLSearchParams([['', text]]).toString().slice(1)];
+	const encoded: string[] = [];
 	for (const encoding of ['base64', 'base64url'] as const) {
-		forms.push(bytes.toString(encoding), bytes.toString(encoding).replaceAll('=', ''));
+		encoded.push(bytes.toString(encoding), bytes.toString(encoding).replaceAll('=', ''));
 		for (const before of [0, 1, 2]) {
 			const cut = Buffer.concat([Buffer.alloc(before), bytes]).toString(encoding).slice(Math.ceil((before * 8) / 6), Math.floor(((before + bytes.length) * 8) / 6));
-			if (cut.length >= SHORTEST_CUT) forms.push(cut);
+			if (cut.length >= SHORTEST_CUT) encoded.push(cut);
 		}
 	}
-	return [...new Set(forms)].map((form) => Buffer.from(form));
+	return [plain(bytes.toString()), ...[...new Set(encoded)].map(wrapped)];
+}
+
+function matchAt(buffer: Buffer, start: number, form: Form): { end?: number; open: boolean } {
+	let ends = [start];
+	let open = false;
+	for (const spelled of form) {
+		const next: number[] = [];
+		for (const at of ends) {
+			for (const bytes of spelled) {
+				let same = 0;
+				while (same < bytes.length && at + same < buffer.length && buffer[at + same] === bytes[same]) same++;
+				if (same === bytes.length) {
+					if (!next.includes(at + same)) next.push(at + same);
+				} else if (at + same === buffer.length) open = true;
+			}
+		}
+		if (next.length === 0) return { open };
+		ends = next;
+	}
+	return { end: Math.max(...ends), open };
 }
 
 type Span = { start: number; end: number };
@@ -30,24 +63,24 @@ function merged(spans: Span[]): Span[] {
 }
 
 export function masker(values: string[]): { push(chunk: Buffer): Buffer; end(): Buffer } {
-	const needles = values.filter((value) => value !== '').flatMap(formsOf);
-	const longest = Math.max(0, ...needles.map((needle) => needle.length));
+	const startingWith = new Map<number, Form[]>();
+	for (const form of values.filter((value) => value !== '').flatMap(formsOf)) {
+		for (const byte of new Set(form[0]?.map((bytes) => bytes[0] ?? 0))) startingWith.set(byte, [...(startingWith.get(byte) ?? []), form]);
+	}
 	let held = Buffer.alloc(0);
 	let covered = 0;
-
-	function holdPoint(buffer: Buffer): number {
-		for (let at = Math.max(0, buffer.length + 1 - longest); at < buffer.length; at++) {
-			const rest = buffer.length - at;
-			if (needles.some((needle) => needle.length > rest && needle[0] === buffer[at] && buffer.compare(needle, 0, rest, at) === 0)) return at;
-		}
-		return buffer.length;
-	}
 
 	function step(chunk: Buffer, last: boolean): Buffer {
 		const buffer = Buffer.concat([held, chunk]);
 		const spans: Span[] = covered > 0 ? [{ start: 0, end: covered }] : [];
-		for (const needle of needles) for (let at = buffer.indexOf(needle); at !== -1; at = buffer.indexOf(needle, at + 1)) spans.push({ start: at, end: at + needle.length });
-		const hold = last ? buffer.length : holdPoint(buffer);
+		let hold = buffer.length;
+		for (let at = 0; at < buffer.length; at++) {
+			for (const form of startingWith.get(buffer[at] ?? 0) ?? []) {
+				const { end, open } = matchAt(buffer, at, form);
+				if (end !== undefined) spans.push({ start: at, end });
+				if (open && !last) hold = Math.min(hold, at);
+			}
+		}
 		const masked = covered > 0;
 		const out: Buffer[] = [];
 		let from = 0;
