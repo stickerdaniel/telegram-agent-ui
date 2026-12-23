@@ -1162,17 +1162,36 @@ document.documentElement.dataset.left = String(localStorage.length + sessionStor
 			expect(await tab.frameLocator(frameSelector(0)).locator('body').evaluate(() => { try { return sessionStorage.getItem('__telegram__initParams'); } catch { return 'blocked'; } })).toBe('blocked');
 		});
 
+		const holdTimers = (tab: Page) =>
+			tab.evaluate(() => {
+				const held = new Map<number, () => void>();
+				const clear = window.clearTimeout;
+				let last = 0;
+				Reflect.set(window, 'held', held);
+				Reflect.set(window, 'setTimeout', (run: () => void) => held.set(--last, run) && last);
+				Reflect.set(window, 'clearTimeout', (id: number) => held.delete(id) || clear(id));
+			});
+		const fireTimer = (tab: Page) =>
+			tab.waitForFunction(() => {
+				const held: Map<number, () => void> = Reflect.get(window, 'held');
+				const [run] = held.values();
+				held.clear();
+				run?.();
+				return run !== undefined;
+			});
+
 		test('a page reloads and goes back to itself', async () => {
 			const { page: tab } = await open(scripted('<h1>A</h1><input id="field">'));
+			await holdTimers(tab);
 			const shown = tab.frameLocator(frameSelector(0));
 			await shown.locator('#field').fill('typed');
-			await (await preview(tab, 0)).evaluate(() => location.reload()).catch(() => undefined);
+			await (await landed(tab, 0)).evaluate(() => location.reload()).catch(() => undefined);
 			await shown.locator('#field').waitFor();
 			await retry(async () => expect(await shown.locator('#field').inputValue()).toBe(''));
-			await (await preview(tab, 0)).evaluate(() => void (location.href = '/api/version')).catch(() => undefined);
+			await (await landed(tab, 0)).evaluate(() => void (location.href = '/api/version')).catch(() => undefined);
 			await shown.getByText('formats').waitFor();
 			await tab.locator(frameSelector(0)).elementHandle().then((handle) => handle?.contentFrame()).then((frame) => frame?.evaluate(() => history.back())).catch(() => undefined);
-			await shown.locator('#field').waitFor({ timeout: 900 });
+			await shown.locator('#field').waitFor();
 			expect(await noticeOf(tab)).toBeNull();
 		});
 
@@ -1180,8 +1199,10 @@ document.documentElement.dataset.left = String(localStorage.length + sessionStor
 			const { page: tab } = await open(scripted('<h1>A</h1>'));
 			const shown = tab.frameLocator(frameSelector(0));
 			const leave = async () => {
-				await (await preview(tab, 0)).evaluate(() => void (location.href = '/api/version')).catch(() => undefined);
+				await holdTimers(tab);
+				await (await landed(tab, 0)).evaluate(() => void (location.href = '/api/version')).catch(() => undefined);
 				await shown.getByText('formats').waitFor();
+				await fireTimer(tab);
 			};
 			await leave();
 			await shown.locator('h1').waitFor();
