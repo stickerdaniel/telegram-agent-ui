@@ -1,7 +1,7 @@
 import { isRecord, isString } from '../core/check.ts';
 import { SHELL_LIB } from './shell.ts';
 
-export type ImageRef = { start: number; end: number; ref: string };
+export type ImageRef = { start: number; end: number; ref: string; scripted: boolean };
 
 let parser: ((source: string) => unknown) | undefined;
 function markdownBlocks(source: string): unknown {
@@ -42,9 +42,9 @@ const TAG = /<[a-zA-Z][^\s/>]*(?:[^>"']|"[^"]*"|'[^']*')*>/y;
 const NAME = /^<[a-zA-Z][^\s/>]*/;
 const ATTRIBUTE = /[\s/]+([^\s"'>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/y;
 
-export type Attribute = { name: string; value: string; start: number; end: number };
+export type Attribute = { name: string; value: string; start: number; end: number; scripted: boolean };
 
-function tagAttributes(text: string, offset: number): Attribute[] {
+function tagAttributes(text: string, offset: number, scripted: boolean): Attribute[] {
 	const found: Attribute[] = [];
 	let at = NAME.exec(text)?.[0].length ?? 1;
 	while (at < text.length - 1) {
@@ -59,7 +59,7 @@ function tagAttributes(text: string, offset: number): Attribute[] {
 		const raw = double ?? single ?? bare;
 		if (raw === undefined) continue;
 		const end = offset + at;
-		found.push({ name: name.toLowerCase(), value: decodeEntities(raw), start: end - raw.length - (bare === undefined ? 2 : 0), end });
+		found.push({ name: name.toLowerCase(), value: decodeEntities(raw), start: end - raw.length - (bare === undefined ? 2 : 0), end, scripted });
 	}
 	return found;
 }
@@ -67,6 +67,7 @@ function tagAttributes(text: string, offset: number): Attribute[] {
 export function htmlAttributes(source: string): Attribute[] {
 	const found: Attribute[] = [];
 	let at = 0;
+	let script = 0;
 	while (at < source.length) {
 		const open = source.indexOf('<', at);
 		if (open === -1) break;
@@ -81,8 +82,12 @@ export function htmlAttributes(source: string): Attribute[] {
 			at = open + 1;
 			continue;
 		}
-		found.push(...tagAttributes(tag[0], open));
+		found.push(...tagAttributes(tag[0], open, open < script));
 		at = open + tag[0].length;
+		if (open >= script && /^<script[\s/>]/i.test(tag[0])) {
+			const close = source.slice(at).search(/<\/script/i);
+			script = close === -1 ? source.length : at + close;
+		}
 	}
 	return found;
 }

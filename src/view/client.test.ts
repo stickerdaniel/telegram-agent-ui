@@ -90,24 +90,23 @@ function sentOf(outcome: Outcome): Sent {
 	return outcome.sent;
 }
 
-test('prepareView reads the tabs, uploads each local image once, maps Markdown images, rewrites a page and warns for what a page cannot do', async () => {
+test('prepareView reads the tabs, uploads each local image once, maps Markdown images, and rewrites a page', async () => {
 	const at = project();
 	const markdown = '# Notes\n\n![a](shots/a.png) ![again](./shots/a.png) ![remote](https://example.com/x.png)';
 	const notes = at.file('notes.md', markdown);
-	const page = at.file('mock.html', '<h1 onclick="x()">Mock</h1><img src="shots/b.jpg"><img src=\'shots/a.png\'><a href="https://example.com">site</a>');
+	const page = at.file('mock.html', '<h1>Mock</h1><img src="shots/b.jpg"><img src=\'shots/a.png\'><img src="https://example.com/x.png"><a href="https://example.com">site</a>');
 	const ready = await prepared({ title: 'Release', tabs: [{ label: 'Notes', content: { file: notes } }, { label: 'Mock', content: { file: page } }, { label: 'Diff', content: { diff: '+a\n-b' } }] }, at.roots);
 	expect(ready.prepared.view).toEqual({
 		v: 1,
 		title: 'Release',
 		tabs: [
 			{ label: 'Notes', content: { markdown, media: { 'shots/a.png': 0, './shots/a.png': 0 } } },
-			{ label: 'Mock', content: { page: '<h1 onclick="x()">Mock</h1><img src="media:1"><img src="media:0"><a href="https://example.com">site</a>' } },
+			{ label: 'Mock', content: { page: '<h1>Mock</h1><img src="media:1"><img src=\'media:0\'><img src="https://example.com/x.png"><a href="https://example.com">site</a>' } },
 			{ label: 'Diff', content: { diff: '+a\n-b' } },
 		],
 	});
 	expect(ready.prepared.media.map((item) => item.type)).toEqual(['image/png', 'image/jpeg']);
 	expect(ready.files.map((file) => file.path)).toEqual([notes, join(at.dir, 'shots', 'a.png'), page, join(at.dir, 'shots', 'b.jpg')]);
-	expect(ready.warnings.map((warning) => warning.code).sort()).toEqual(['event-handler', 'link', 'remote-image']);
 });
 
 test('a Markdown image inside code or behind an escape stays literal text, and a real image beside it goes up', async () => {
@@ -174,7 +173,7 @@ test('a page publishes the images of quoted, unquoted and entity-encoded src and
 	const page = '<!-- <img src=missing.png> --><img alt="x src=missing.png" src=shots/a.png><video poster=shots/b.jpg></video><img src="shots/a&amp;b.png"><img SRC = \'shots/a.png\'>';
 	const ready = await prepared({ tabs: [{ label: 'Mock', content: { page, base: at.dir } }] }, at.roots);
 	expect(ready.prepared.view.tabs[0]?.content).toEqual({
-		page: '<!-- <img src=missing.png> --><img alt="x src=missing.png" src="media:0"><video poster="media:1"></video><img src="media:2"><img SRC = "media:0">',
+		page: '<!-- <img src=missing.png> --><img alt="x src=missing.png" src=media:0><video poster=media:1></video><img src="media:2"><img SRC = \'media:0\'>',
 	});
 	expect(ready.prepared.media.map((item) => item.type)).toEqual(['image/png', 'image/jpeg', 'image/png']);
 	writeFileSync(join(at.dir, '.env.png'), MEDIA.png);
@@ -228,19 +227,37 @@ test('prepareView refuses a path outside the roots, a secret, a link that leaves
 	expect(await prepareView({ tabs: [{ label: 'A', content: { gallery: [{ path: join(at.dir, 'fake.png') }] } }] }, { roots })).toMatchObject({ kind: 'refused', code: 'shape' });
 });
 
-test('prepareView keeps the script of a page with script, and refuses a script that names an image it would rewrite', async () => {
+test('prepareView keeps a script page as written, and an image that its script draws goes up with its quotes', async () => {
 	const at = project();
-	const page = '<p>Board</p><script>document.title = "ran";</script>';
-	const ready = await prepareView({ tabs: [{ label: 'A', content: { page } }] }, { roots: at.roots, script: true });
-	expect(ready).toMatchObject({ kind: 'ok', prepared: { view: { tabs: [{ label: 'A', content: { page, script: true } }] } } });
-	const handled = await prepareView({ tabs: [{ label: 'A', content: { page: `<button onclick="go()">Go</button>${page}` } }] }, { roots: at.roots, script: true });
-	expect(handled).toMatchObject({ kind: 'ok', warnings: [{ code: 'event-handler', message: expect.stringContaining('a script adds its listeners') }] });
-	const counted = '<script>const stats = {media:0};</script>';
-	expect(await prepareView({ tabs: [{ label: 'A', content: { page: counted } }] }, { roots: at.roots, script: true })).toMatchObject({ kind: 'ok' });
-	const gallery = { label: 'G', content: { gallery: [{ path: join(at.dir, 'shots', 'a.png') }] } };
-	expect(await prepareView({ tabs: [{ label: 'A', content: { page: counted } }, gallery] }, { roots: at.roots, script: true })).toMatchObject({ kind: 'refused', code: 'shape', reason: expect.stringContaining('tab "A"') });
-	const named = { tabs: [{ label: 'A', content: { page: '<script>var html = "<img src=shots/a.png>";</script>', base: at.dir } }] };
-	expect(await prepareView(named, { roots: at.roots, script: true })).toMatchObject({ kind: 'refused', code: 'shape', reason: expect.stringContaining('media:<index>') });
+	const pageOf = async (page: string) => {
+		const ready = await prepareView({ tabs: [{ label: 'A', content: { page, base: at.dir } }] }, { roots: at.roots, script: true });
+		return ready.kind === 'ok' ? { content: ready.prepared.view.tabs[0]?.content, media: ready.prepared.media.length } : ready;
+	};
+	const code = '<a href="javascript:go()">Go</a><button onclick="go()">Go</button><script>const stats = {media:0};</script>';
+	expect(await pageOf(code)).toEqual({ content: { page: code, script: true }, media: 0 });
+	expect(await pageOf(`<script>one = "<img src=shots/a.png>"; two = '<img src="shots/a.png">';</script>`)).toEqual({ content: { page: `<script>one = "<img src=media:0>"; two = '<img src="media:0">';</script>`, script: true }, media: 1 });
+	const built = '<script>board = `<img src="${shot.url}" srcset="${shot.wide} 2x">` + \'<img src="\' + url + \'">\';</script>';
+	expect(await pageOf(built)).toEqual({ content: { page: built, script: true }, media: 0 });
+	expect(await pageOf(`${built}<img src="gone.png">`)).toMatchObject({ kind: 'refused' });
+	expect(await pageOf('<script>secret = "<img src=../outside.png>";</script>')).toMatchObject({ kind: 'refused', code: 'outside-roots' });
+});
+
+test.each([
+	['a script', '<p>x</p><SCRIPT>go()</SCRIPT>', '<script'],
+	['a handler', '<button onclick="go()">Go</button>', 'onclick'],
+	['an unquoted handler', '<img src=x onerror=go()>', 'onerror'],
+	['a javascript address', '<a href=" java&#10;script:go()">Go</a>', 'href'],
+	['a javascript form', '<form action="javascript:go()"></form>', 'action'],
+])('view put refuses %s without --script and names the flag', async (_, page, names) => {
+	const refused = await prepareView({ tabs: [{ label: 'Board', content: { page } }] }, { roots: project().roots });
+	const reason = refused.kind === 'refused' ? refused.reason : 'accepted';
+	expect(reason).toContain('--script');
+	expect(reason).toContain(names);
+});
+
+test('view put takes text about scripts and handlers without --script', async () => {
+	const page = '<p title="on click: javascript:">Set onclick="x" or javascript: here</p><!-- onclick --><a href="https://example.com/?a=javascript:">Docs</a>';
+	expect(await prepareView({ tabs: [{ label: 'A', content: { page } }] }, { roots: project().roots })).toMatchObject({ kind: 'ok' });
 });
 
 test('put writes every media object before the view object, under a new id of 22 characters, and a repeat is safe', async () => {
