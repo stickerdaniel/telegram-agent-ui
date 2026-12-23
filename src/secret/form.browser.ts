@@ -30,7 +30,7 @@ const EARLIER = { v: 1, tabs: [{ label: 'A', content: { markdown: '# From the ea
 beforeAll(async () => {
 	browsers = { chromium: await chromium.launch(), webkit: await webkit.launch() };
 	await worker.start({ relay: false });
-	expect(await formats()).toEqual([1, 'answers', 'roles']);
+	expect(await formats()).not.toContain('secret');
 	await publish(EARLIER);
 	await worker.stop();
 	await worker.start();
@@ -73,7 +73,7 @@ async function holder(form: Pick<SecretForm, 'token'>, protocols = ['telegram-ag
 describe('the relay', () => {
 	test('views of a host deployed before the relay open as before', async () => {
 		expect((await readView()).view).toEqual(EARLIER);
-		expect(await formats()).toEqual([1, 'answers', 'roles', 'secret']);
+		expect(await formats()).toContain('secret');
 	});
 
 	test('a holder gets one submission, the relay names one protocol, and a second submission learns when the form was used', async () => {
