@@ -6,11 +6,19 @@ const ESCAPES: Record<string, string> = { '"': '\\"', '\\': '\\\\', '/': '\\/', 
 type Unit = readonly Buffer[];
 type Form = readonly Unit[];
 
+function quoted(char: string): string[] {
+	if (/[A-Za-z0-9]/.test(char)) return [];
+	if (/[ -~]/.test(char)) return [`\\${char}`, ...(char === "'" ? ["'\\''", `'"'"'`] : [])];
+	const bytes = [...Buffer.from(char)];
+	const code = char.codePointAt(0) ?? 0;
+	return [bytes.map((byte) => `\\${byte.toString(8).padStart(3, '0')}`).join(''), bytes.map((byte) => `\\x${byte.toString(16).padStart(2, '0')}`).join(''), ...(code < 256 ? [`\\x${code.toString(16).padStart(2, '0')}`] : [])];
+}
+
 function spellings(char: string): string[] {
 	const json = [...Array(char.length).keys()].map((at) => `\\u${char.charCodeAt(at).toString(16).padStart(4, '0')}`).join('');
 	const url = Buffer.from(char).toString('hex').replace(/../g, '%$&');
 	const upper = (text: string) => text.replace(/[0-9a-f]{2,}/g, (hex) => hex.toUpperCase());
-	return [char, json, upper(json), url, upper(url), ...(ESCAPES[char] !== undefined ? [ESCAPES[char]] : []), ...(char === ' ' ? ['+'] : [])];
+	return [char, json, upper(json), url, upper(url), ...(ESCAPES[char] !== undefined ? [ESCAPES[char]] : []), ...(char === ' ' ? ['+'] : []), ...quoted(char)];
 }
 
 const unit = (texts: string[]): Unit => [...new Set(texts)].map((text) => Buffer.from(text));
@@ -19,7 +27,7 @@ const wrapped = (text: string): Form => [...text].map((char, at) => unit(at === 
 
 function formsOf(value: string): Form[] {
 	const bytes = Buffer.from(value);
-	const encoded: string[] = [];
+	const encoded = [bytes.toString('hex'), bytes.toString('hex').toUpperCase()];
 	for (const encoding of ['base64', 'base64url'] as const) {
 		encoded.push(bytes.toString(encoding), bytes.toString(encoding).replaceAll('=', ''));
 		for (const before of [0, 1, 2]) {

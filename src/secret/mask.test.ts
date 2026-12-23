@@ -25,6 +25,20 @@ test.each([
 	for (const size of [1, 2, 3, 7, 1_000]) expect(masked([VALUE], `a ${form} b ${form}${form}\n`, size)).toBe('a *** b ******\n');
 });
 
+test.each([
+	["bash -xc ': \"$P\"'", `+ : 'mU7kd'\\''9$xQ "wz\\4/Prü!a'`, "+ : '***'"],
+	["bash -xc ': \"$P\"' in the C locale", `+ : $'mU7kd\\'9$xQ "wz\\\\4/Pr\\303\\274!a'`, "+ : $'***'"],
+	["dash -c 'export -p'", `export P='mU7kd'"'"'9$xQ "wz\\4/Prü!a'`, "export P='***'"],
+	["bash -c 'export -p'", `declare -x P="mU7kd'9\\$xQ \\"wz\\\\4/Prü!a"`, 'declare -x P="***"'],
+	["bash -c 'printf %q \"$P\"'", `mU7kd\\'9\\$xQ\\ \\"wz\\\\4/Prü\\!a`, '***'],
+	["python3 -c 'print(ascii(p))'", `'mU7kd\\'9$xQ "wz\\\\4/Pr\\xfc!a'`, "'***'"],
+	["python3 -c 'print(p.encode())'", `b'mU7kd\\'9$xQ "wz\\\\4/Pr\\xc3\\xbc!a'`, "b'***'"],
+	['xxd -p', '6d55376b6427392478512022777a5c342f5072c3bc2161', '***'],
+])('masks what %s prints', (_, output, expected) => {
+	const secret = 'mU7kd\'9$xQ "wz\\4/Prü!a';
+	for (const size of [1, 3, 1_000]) expect(masked([secret], `${output}\n`, size)).toBe(`${expected}\n`);
+});
+
 test('masks the whole base64 of a value of any length, with and without its padding', () => {
 	for (const value of ['made-up-1', 'made-up-12', '???>>']) {
 		for (const text of [Buffer.from(value).toString('base64'), Buffer.from(value).toString('base64').replaceAll('=', '')]) expect(masked([value], `${text}\n`, 5)).toBe('***\n');
