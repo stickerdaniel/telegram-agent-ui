@@ -115,7 +115,7 @@ export function bodyLike(like: Body, text: string): Body {
 }
 
 const UNLINKED = '\u2060';
-const unlinked = (text: string) => text.replace(/[@#$/.:+](?=\S)/g, (char) => `${char}${UNLINKED}`);
+export const unlinked = (text: string) => text.replace(/[@#$/.:+](?=\S)/g, (char) => `${char}${UNLINKED}`);
 const LONG_WORD = /\S{16}(?=[\p{L}\p{N}])/gu;
 const breakable = (text: string) => text.replace(LONG_WORD, '$&\u200b');
 const cellText = (text: string) => unlinked(breakable(text)) || UNLINKED;

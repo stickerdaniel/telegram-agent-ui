@@ -2,6 +2,7 @@ import { arrayOf, isInt, isRecord, isString, optional, sameJson } from '../core/
 import { classify } from '../core/classify.ts';
 import { isBody, isSent } from '../core/guards.ts';
 import { mergeLabels } from '../core/labels.ts';
+import { mentionIssue, mentionsIn, namesIn } from '../core/mentions.ts';
 import { parseQuestion } from '../core/parse.ts';
 import { identity, isGroup, isNamed, isShared, picksOf, votesOf } from '../core/people.ts';
 import { isFrom, locate, RECHECK_DELAY, reduce, userOf } from '../core/reduce.ts';
@@ -9,6 +10,7 @@ import { bindingOf, inView, kindOf, questionBody, render, renderEdit } from '../
 import { isOrigin, REF, VIEW_ID } from '../core/shape.ts';
 import {
 	type Answer,
+	type Attachment,
 	type Body,
 	type Call,
 	type CallClass,
@@ -212,17 +214,46 @@ export function createChat(io: ChatIO): Chat {
 		return request(call, files);
 	}
 
+	async function told(call: Call): Promise<unknown> {
+		const response = await within(invoke(call), NAME_WAIT, NO_ANSWER);
+		return 'ok' in response && response.ok ? response.result : undefined;
+	}
+
+	async function memberOf(id: number) {
+		const member = await told({ method: 'getChatMember', payload: { chat_id: chat, user_id: id } });
+		return isRecord(member) && isFrom(member.user) && member.user.id === id ? member.user : undefined;
+	}
+
 	async function withPeople(question: Question): Promise<Question> {
 		if (!isShared(question) || question.spec.answer.type !== 'choice') return question;
 		const people = await Promise.all(
 			question.allow.map(async (id): Promise<User[]> => {
-				const response = await within(invoke({ method: 'getChatMember', payload: { chat_id: chat, user_id: id } }), NAME_WAIT, NO_ANSWER);
-				const member = 'ok' in response && response.ok ? response.result : undefined;
-				const user = isRecord(member) && isFrom(member.user) && member.user.id === id ? userOf(member.user) : undefined;
+				const member = await memberOf(id);
+				const user = member && userOf(member);
 				return user && isNamed(user) ? [user] : [];
 			}),
 		);
 		return people.every((found) => found.length > 0) ? { ...question, people: people.flat() } : question;
+	}
+
+	async function mentionRefusal(body: Body, attach: Attachment[] = []): Promise<Refused | undefined> {
+		if (!isGroup(chat)) return undefined;
+		const inBody = mentionsIn(body);
+		const inCaptions = attach.flatMap((file) => namesIn(file.caption ?? ''));
+		const unknown = (names: string[], usernames: string[]) => names.filter((name) => !usernames.some((username) => username.toLowerCase() === name.toLowerCase()));
+		const own = io.botUsername !== undefined ? [io.botUsername] : [];
+		const names = unknown([...new Set([...inBody.names, ...inCaptions])], own);
+		const ids = inBody.ids.filter((id) => !allow.some((user) => String(user) === id));
+		if (names.length === 0 && ids.length === 0) return undefined;
+		const asksBot = ids.length > 0 || own.length === 0;
+		const [members, me] = await Promise.all([names.length > 0 ? Promise.all(allow.map(memberOf)) : [], asksBot ? told({ method: 'getMe', payload: {} }) : undefined]);
+		const bot = isFrom(me) ? me : undefined;
+		const usernames = [...members, ...(own.length === 0 ? [bot] : [])].flatMap((user) => (user && 'username' in user && isString(user.username) ? [user.username] : []));
+		const strangers = { names: unknown(names, usernames), ids: ids.filter((id) => id !== String(bot?.id)) };
+		if (strangers.names.length === 0 && strangers.ids.length === 0) return undefined;
+		const inCaption = unknown(inCaptions, [...usernames, ...own]).length > 0;
+		const silent = [...(strangers.names.length > 0 ? allow.filter((_, index) => members[index] === undefined).map((id) => `user ${id}`) : []), ...(asksBot && !bot ? ['the bot'] : [])];
+		return refused(silent.length > 0 ? 'server' : 'shape', mentionIssue(strangers, { users: allow, usernames: [...usernames, ...own], silent }, inCaption));
 	}
 
 	function withRecommended(question: Question, tab: string | undefined): Question {
@@ -247,6 +278,8 @@ export function createChat(io: ChatIO): Chat {
 
 	async function groupRefusal(spec: Spec): Promise<Refused | undefined> {
 		const { views } = io;
+		const stranger = await mentionRefusal(spec.body, spec.attach);
+		if (stranger) return stranger;
 		if (!isGroup(chat) || spec.view === undefined || !views) return undefined;
 		const version = await hosted(() => views.version());
 		if (!version) return refused('view-host', 'the view host gave no answer about its formats');
@@ -565,6 +598,8 @@ export function createChat(io: ChatIO): Chat {
 			if (!asked) throw new Error('ask left no question');
 		}
 		if (dryRun) {
+			const stranger = await mentionRefusal(spec.body, spec.attach);
+			if (stranger) return stranger;
 			const owned: Publishable[] = [];
 			try {
 				const opened = await open(spec, owned);
@@ -597,6 +632,8 @@ export function createChat(io: ChatIO): Chat {
 		if (!isSent(sent)) return refused('shape', 'the sent message breaks its type');
 		if (sent.chat !== chat) return refused('chat', `the message is in chat ${sent.chat}, and this chat is ${chat}`);
 		if (!isBody(body)) return refused('shape', 'the body breaks its type');
+		const stranger = await mentionRefusal(body);
+		if (stranger) return stranger;
 		const ref = sent.ref ?? (await indexed(sent));
 		if (ref === undefined) return editPlain(sent, body);
 		if (!REF.test(ref)) return refused('shape', `the ref "${ref}" is not 1 to 32 characters of [A-Za-z0-9_-]`);
@@ -619,6 +656,8 @@ export function createChat(io: ChatIO): Chat {
 	async function close(ref: string, body?: Body): Promise<Outcome> {
 		if (!isString(ref) || !REF.test(ref)) return refused('shape', `the ref "${String(ref)}" is not 1 to 32 characters of [A-Za-z0-9_-]`);
 		if (body !== undefined && !isBody(body)) return refused('shape', 'the body breaks its type');
+		const stranger = body && (await mentionRefusal(body));
+		if (stranger) return stranger;
 		return store.lock(questionKey(ref), async () => {
 			const { question } = await load(ref);
 			if (!question) return refused('unknown-ref', `no question ${ref} is stored`);
