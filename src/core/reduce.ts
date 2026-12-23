@@ -66,7 +66,7 @@ function close(question: Question, resolved: Body | undefined): Question {
 
 function expire(question: Question, now: number, labels: Labels): Question {
 	if (question.status === 'closed' || question.expiresAt === undefined || now < question.expiresAt) return question;
-	return close(question, bodyLike(question.spec.body, labels.expired));
+	return close(question, question.status === 'answered' ? undefined : bodyLike(question.spec.body, labels.expired));
 }
 
 function answered(question: Extract<Question, { status: 'open' | 'answered' }>, answer: Answer, by: User, now: number, key: string): Extract<Question, { status: 'answered' }> {
