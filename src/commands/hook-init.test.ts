@@ -141,6 +141,14 @@ test('hook init --client codex writes the permission hook into hooks.json of COD
 	expect(readFileSync(file, 'utf8')).toBe(text);
 });
 
+test('in the root of a repository each settings file is checked once', async () => {
+	const { root, context } = home();
+	const cwd = join(root, 'repo');
+	mkdirSync(join(cwd, '.git'), { recursive: true });
+	const checked = [join(root, '.claude', 'settings.json'), join(cwd, '.claude', 'settings.json'), join(cwd, '.claude', 'settings.local.json')];
+	expect(await hookInit('claude', { ...context, cwd })).toMatchObject({ ok: true, output: { checked } });
+});
+
 test('another PermissionRequest handler in a layer the harness loads for the working directory refuses, and the written file stays', async () => {
 	const { root, context } = home();
 	const repo = join(root, 'repo');
