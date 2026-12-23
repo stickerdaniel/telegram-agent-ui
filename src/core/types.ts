@@ -70,7 +70,7 @@ export type Call = { method: string; payload: Record<string, unknown>; files?: {
 export type Step = { call: Call; role: 'body' | 'files' };
 
 export type Warning = {
-	code: 'no-question-mark' | 'table-candidate' | 'answer-hint' | 'unconfirmed-message' | 'not-shown' | 'event-handler' | 'link' | 'remote-image';
+	code: 'no-question-mark' | 'table-candidate' | 'answer-hint' | 'unconfirmed-message' | 'not-shown';
 	message: string;
 };
 
@@ -152,6 +152,11 @@ export type Labels = {
 	cancel: string;
 	chosen: string;
 	viewLate: string;
+	viewLinkBlocked: string;
+	viewFormBlocked: string;
+	viewCopied: string;
+	viewLeft: string;
+	viewRestore: string;
 	hintWords: readonly string[];
 };
 
@@ -183,5 +188,10 @@ export const defaultLabels: Readonly<Labels> = Object.freeze({
 	cancel: 'Cancel',
 	chosen: 'Sent. It shows on the message once applied.',
 	viewLate: 'This question is not on the view yet. Close the view and open it again in a moment.',
+	viewLinkBlocked: 'This link does not open here: {address}',
+	viewFormBlocked: 'This form cannot be sent here.',
+	viewCopied: 'Copied: {address}',
+	viewLeft: 'This page left the view.',
+	viewRestore: 'Show the page again',
 	hintWords: Object.freeze(['tap', 'press', 'click', 'button', 'buttons', 'reply with']),
 });

@@ -2,9 +2,10 @@ import { isInt, isRecord } from '../core/check.ts';
 import { mergeLabels } from '../core/labels.ts';
 import { CHOICE_ID } from '../core/shape.ts';
 import type { ChoiceBinding, Labels, StoredChoice, User } from '../core/types.ts';
+import { FRAME_PAGE, FRAME_POLICY } from './frame.ts';
 import { isPublicKey, verifyLaunchData } from './launch.ts';
 import { MEDIA_URL_LIFE, MEDIA_WAIT, mediaPath, mediaSigned, PLACEHOLDER_SVG, parseRange } from './media.ts';
-import { shellPage, shellPolicy, shellScriptHash, sourceHash } from './shell.ts';
+import { shellPage, shellPolicy, shellScriptHash } from './shell.ts';
 import {
 	bindingIssue,
 	boundTabs,
@@ -35,7 +36,6 @@ import {
 	VERSION,
 	VIEW_LIMITS,
 	type ViewRecord,
-	viewScripts,
 } from './stored.ts';
 import { type CssVars, parseTheme, themeIssue } from './theme.ts';
 
@@ -203,17 +203,8 @@ export function createViewHandler(config: ViewHandlerConfig): (request: Request)
 		}
 	}
 
-	async function pageHashes(id: string | null): Promise<string[]> {
-		const record = id !== null && isViewId(id) ? await viewOf(id).catch(() => undefined) : undefined;
-		return record ? [...new Set(await Promise.all(viewScripts(record.view).map(sourceHash)))] : [];
-	}
-
-	async function getShell(url: URL): Promise<Response> {
-		const policy = shellPolicy(url.origin, await shellScriptHash(), await pageHashes(url.searchParams.get('v')));
-		return new Response(shell, {
-			headers: { 'Content-Type': 'text/html; charset=utf-8', 'Content-Security-Policy': policy, 'Cache-Control': 'no-store' },
-		});
-	}
+	const htmlPage = (body: string, policy: string) =>
+		new Response(body, { headers: { 'Content-Type': 'text/html; charset=utf-8', 'Content-Security-Policy': policy, 'Cache-Control': 'no-store' } });
 
 	async function launchUser(request: Request): Promise<User | Response> {
 		const header = request.headers.get('Authorization') ?? '';
@@ -419,7 +410,8 @@ export function createViewHandler(config: ViewHandlerConfig): (request: Request)
 		const { method } = request;
 		const parts = url.pathname.split('/').slice(1);
 		const [first, second, third, fourth, fifth] = parts;
-		if (method === 'GET' && url.pathname === '/') return getShell(url);
+		if (method === 'GET' && url.pathname === '/') return htmlPage(shell, shellPolicy(url.origin, await shellScriptHash()));
+		if (method === 'GET' && url.pathname === '/frame') return htmlPage(FRAME_PAGE, FRAME_POLICY);
 		if (method === 'GET' && url.pathname === '/api/version') return json({ version: VERSION, formats: HOST_FORMATS });
 		if (method === 'GET' && url.pathname === '/api/view') return getView(request, url);
 		if (method === 'GET' && first === 'm' && parts.length === 4) return getMedia(request, url, parts.slice(1));

@@ -1,10 +1,11 @@
+import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, extname, resolve } from 'node:path';
 import { isBool, isRecord, isString, optional } from '../core/check.ts';
-import type { PreparedView, Publishable, StoredContent, StoredView, TabRole, Warning } from '../core/types.ts';
+import type { PreparedView, Publishable, StoredContent, StoredView, TabRole } from '../core/types.ts';
 import { FileRefused, type FileRefusal, openPublishable, typeOf } from '../files/roots.ts';
 import { htmlAttributes, type ImageRef, markdownImages } from './images.ts';
-import { inlineScripts, isMediaType, type MediaEntry, type MediaType, mediaIssue, rolesIssue, sniff, VIEW_LIMITS, viewIssue } from './stored.ts';
+import { isMediaType, type MediaEntry, type MediaType, mediaIssue, rolesIssue, sniff, VIEW_LIMITS, viewIssue } from './stored.ts';
 
 export type ViewInput = { title?: string; tabs: TabInput[] };
 export type TabInput = { label: string; content: ContentInput; role?: TabRole; recommended?: boolean };
@@ -15,7 +16,7 @@ export type ContentInput =
 	| { gallery: { path: string; caption?: string }[] }
 	| { file: string };
 
-export type Prepared = { kind: 'ok'; prepared: PreparedView; files: { path: string; bytes: number }[]; warnings: Warning[] } | FileRefusal;
+export type Prepared = { kind: 'ok'; prepared: PreparedView; files: { path: string; bytes: number }[] } | FileRefusal;
 
 const refused = (reason: string): FileRefusal => ({ kind: 'refused', code: 'shape', reason });
 
@@ -23,12 +24,11 @@ const KINDS: Record<string, 'markdown' | 'diff' | 'page'> = { '.md': 'markdown',
 
 const SOURCES = new Set(['src', 'poster']);
 const SOURCE_SET = 'srcset';
-const EVENT_HANDLER = /<[a-z][^>]*\son[a-z]+\s*=/i;
-const LINK = /<a\b[^>]*\bhref\s*=/i;
-const MEDIA_REF = /\bmedia:(\d{1,2})(?!\d)/g;
+const ADDRESSES = new Set(['href', 'xlink:href', 'src', 'action', 'formaction', 'data']);
+const HANDLER = /^on[a-z]+$/;
 
 const isLocal = (ref: string) => ref !== '' && !/^[a-z][a-z0-9+.-]*:/i.test(ref) && !ref.startsWith('//') && !ref.startsWith('#');
-const isRemote = (ref: string) => /^(?:https?:)?\/\//i.test(ref);
+const isCode = (ref: string) => /^[\0-\x20]*javascript:/i.test(ref.replace(/[\t\n\r]/g, ''));
 
 function pathOf(ref: string): string {
 	const bare = ref.split(/[?#]/)[0] ?? ref;
@@ -82,10 +82,6 @@ export async function prepareView(input: ViewInput, options: { roots: string[]; 
 	const files: { path: string; bytes: number }[] = [];
 	const media: { type: MediaType; bytes: Uint8Array }[] = [];
 	const indexes = new Map<string, number>();
-	const warnings: Warning[] = [];
-	const warn = (code: Warning['code'], message: string) => {
-		if (!warnings.some((warning) => warning.message === message)) warnings.push({ code, message });
-	};
 
 	async function read(path: string, limit: number): Promise<{ file: Publishable; bytes: Uint8Array } | FileRefusal> {
 		const got = await openPublishable([path], at);
@@ -135,19 +131,16 @@ export async function prepareView(input: ViewInput, options: { roots: string[]; 
 		return index;
 	}
 
-	const warnRemote = (ref: string) => {
-		if (isRemote(ref)) warn('remote-image', `the image ${ref} is on another host: a view loads images from its own host alone, so it shows as text or not at all`);
-	};
-
 	async function resolveImages(text: string, base: string, refs: readonly ImageRef[]): Promise<{ text: string } | FileRefusal> {
 		let out = '';
 		let last = 0;
-		for (const { start, end, ref } of refs) {
-			warnRemote(ref);
-			if (!isLocal(ref)) continue;
+		for (const { start, end, ref, scripted } of refs) {
+			if (!isLocal(ref) || (scripted && !existsSync(resolve(base, pathOf(ref))))) continue;
 			const index = await mediaOf(resolve(base, pathOf(ref)));
 			if (typeof index !== 'number') return index;
-			out += `${text.slice(last, start)}"media:${index}"`;
+			const quote = /["']/.exec(text.charAt(start))?.[0] ?? '';
+			const before = text.slice(last, start);
+			out += `${quote ? before : before.trimEnd()}${quote}media:${index}${quote}`;
 			last = end;
 		}
 		return { text: out + text.slice(last) };
@@ -156,7 +149,6 @@ export async function prepareView(input: ViewInput, options: { roots: string[]; 
 	async function markdownOf(text: string, base: string): Promise<StoredContent | FileRefusal> {
 		const map = new Map<string, number>();
 		for (const ref of markdownImages(text)) {
-			warnRemote(ref);
 			if (!isLocal(ref)) continue;
 			const index = await mediaOf(resolve(base, pathOf(ref)));
 			if (typeof index !== 'number') return index;
@@ -167,16 +159,16 @@ export async function prepareView(input: ViewInput, options: { roots: string[]; 
 	}
 
 	async function pageOf(text: string, base: string, label: string): Promise<{ text: string } | FileRefusal> {
-		if (!options.script && /<script/i.test(text)) return refused(`tab "${label}": a page may hold no <script without --script`);
-		if (EVENT_HANDLER.test(text)) warn('event-handler', options.script ? `tab "${label}": inline event handlers do nothing, so a script adds its listeners` : `tab "${label}": a page runs no script, so its inline event handlers do nothing`);
-		if (LINK.test(text)) warn('link', `tab "${label}": a page follows no link`);
 		const attributes = htmlAttributes(text);
-		for (const { name, value } of attributes.filter((attribute) => attribute.name === SOURCE_SET)) {
+		if (!options.script) {
+			const code = /<script/i.test(text) ? '<script' : attributes.find(({ name, value }) => HANDLER.test(name) || (ADDRESSES.has(name) && isCode(value)));
+			if (code !== undefined) return refused(`tab "${label}": a page runs no ${code === '<script' ? code : `${code.name}="${code.value}"`} without --script`);
+		}
+		for (const { name, value } of attributes.filter((attribute) => attribute.name === SOURCE_SET && !attribute.scripted)) {
 			const candidates = value.split(',').map((candidate) => candidate.trim().split(/\s+/)[0] ?? '');
 			if (candidates.some(isLocal)) return refused(`tab "${label}": a page names its images in src or poster, and srcset="${value}" names local files`);
-			for (const ref of candidates.filter(isRemote)) warn('remote-image', `the image ${ref} is on another host: a view loads images from its own host alone, so it shows as text or not at all`);
 		}
-		const refs = attributes.filter((attribute) => SOURCES.has(attribute.name)).map(({ start, end, value }) => ({ start, end, ref: value.trim() }));
+		const refs = attributes.filter((attribute) => SOURCES.has(attribute.name)).map(({ start, end, value, scripted }) => ({ start, end, ref: value.trim(), scripted }));
 		return resolveImages(text, base, refs);
 	}
 
@@ -217,14 +209,11 @@ export async function prepareView(input: ViewInput, options: { roots: string[]; 
 			if ('kind' in content) return content;
 			tabs.push({ label: tab.label, content, ...(tab.role !== undefined ? { role: tab.role } : {}), ...(tab.recommended ? { recommended: true } : {}) });
 		}
-		const rewritten = (script: string) => [...script.matchAll(MEDIA_REF)].some((ref) => Number(ref[1]) < media.length);
-		const named = tabs.find(({ content }) => 'page' in content && content.script === true && inlineScripts(content.page).some(rewritten));
-		if (named !== undefined) return refused(`tab "${named.label}": a script names media:<index> or a local image, which the view rewrites into a media URL, so the script would not run`);
 		const view: StoredView = { v: 1, ...(input.title !== undefined ? { title: input.title } : {}), tabs };
 		const entries: MediaEntry[] = media.map(({ type, bytes }) => ({ type, size: bytes.length }));
 		const problem = mediaIssue(entries) ?? viewIssue(view, entries);
 		if (problem !== undefined) return refused(problem);
-		return { kind: 'ok', prepared: { view, media }, files, warnings };
+		return { kind: 'ok', prepared: { view, media }, files };
 	} finally {
 		await Promise.allSettled(opened.map((file) => file.close()));
 	}

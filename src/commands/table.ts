@@ -581,7 +581,7 @@ const viewPut = command({
 		{ name: 'ttl', type: 'integer', description: `The days the view lives: 7 by default, at most ${VIEW_TTL.most}.`, cli: { label: 'days' } },
 		{ name: 'replace', type: 'string', description: 'The id of a view to replace. It keeps its id, so a button sent before opens the new view.', cli: { label: 'id' } },
 		{ name: 'raw', type: 'boolean', description: "Shows each page tab as its file has it, without the theme's colours, font and body margin." },
-		{ name: 'script', type: 'boolean', description: 'Runs the inline <script> elements of each page tab inside its sandbox. Use it only for code you wrote yourself: a script page reaches neither the launch data nor the view around it, and loads nothing from another host, but it can still send data over WebRTC.' },
+		{ name: 'script', type: 'boolean', description: 'Runs every script of each page tab: <script> elements, on... handlers, javascript: addresses and scripts from https hosts. The page loads from and sends to any https host, so use it only for code you wrote. It cannot reach the launch data, and localStorage and sessionStorage start empty at each load.' },
 		DRY_RUN,
 	],
 	async run(input, context) {
@@ -613,9 +613,8 @@ const viewPut = command({
 		const views = input.dryRun ? undefined : viewsOf(session);
 		const ready = await prepareView({ ...(input.title !== undefined ? { title: input.title } : {}), tabs: read.tabs }, { roots: session.roots, ...(input.raw ? { raw: true } : {}), ...(input.script ? { script: true } : {}) });
 		if (ready.kind === 'refused') return failed({ error: 'refused', code: ready.code, message: ready.reason });
-		report(context, ready.warnings);
 		const labels = read.tabs.map((tab) => tab.label);
-		if (!views) return done({ dryRun: true, roots: session.roots, tabs: labels, files: ready.files, media: ready.prepared.media.length, warnings: ready.warnings });
+		if (!views) return done({ dryRun: true, roots: session.roots, tabs: labels, files: ready.files, media: ready.prepared.media.length });
 		if (input.replace !== undefined) await warnReplaced(views, input.replace, labels, context);
 		const put = await views.put(ready.prepared, { ...(input.replace !== undefined ? { id: input.replace } : {}), ...(input.ttl !== undefined ? { ttlDays: input.ttl } : {}) });
 		if (put.kind === 'ok') return done({ id: put.id, url: put.url, expiresAt: put.expiresAt, files: ready.files });

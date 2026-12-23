@@ -5,7 +5,6 @@ import { join } from 'node:path';
 import { mergeLabels } from '../core/labels.ts';
 import type { StoredView } from '../core/types.ts';
 import { BOT, ID, launchKey, MEDIA, MEDIA_KEY, memoryStorage, ORIGIN, raw, UPLOAD_KEY, USER } from './fixtures.ts';
-import { PAGE_BRIDGE_HASH, PAGE_LINKS_HASH } from './bridge.ts';
 import { VIEW_TTL } from './client.ts';
 import { createViewHandler, type ViewHandlerConfig } from './handler.ts';
 import { MEDIA_WAIT, mediaPath, PLACEHOLDER_SVG } from './media.ts';
@@ -694,7 +693,7 @@ test('the shell carries one script, the policy with its sha256, and labels and t
 	const inline = executable[1]?.[2] ?? '';
 	const hash = createHash('sha256').update(inline).digest('base64');
 	expect(response.headers.get('Content-Security-Policy')).toBe(
-		`default-src 'none'; script-src 'sha256-${hash}' '${PAGE_BRIDGE_HASH}' '${PAGE_LINKS_HASH}' https://telegram.org; style-src 'unsafe-inline'; img-src data: ${ORIGIN}; media-src data: ${ORIGIN}; font-src data:; connect-src 'self'; frame-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'`,
+		`default-src 'none'; script-src 'sha256-${hash}' https://telegram.org; style-src 'unsafe-inline'; img-src https: data: ${ORIGIN}; media-src data: ${ORIGIN}; font-src data:; connect-src 'self'; frame-src 'self'; form-action 'none'; base-uri 'none'; object-src 'none'`,
 	);
 	const blocks = Object.fromEntries(scripts.flatMap(([, attributes, body]) => (/id="(\w+)"/.exec(attributes ?? '')?.[1] ? [[/id="(\w+)"/.exec(attributes ?? '')?.[1], JSON.parse(body ?? '')]] : [])));
 	expect(blocks.labels.choose).toBe('Wähle </script><b>');
@@ -705,17 +704,17 @@ test('the shell carries one script, the policy with its sha256, and labels and t
 	expect(other.response.headers.get('Content-Security-Policy')).toBe(response.headers.get('Content-Security-Policy'));
 });
 
-test('the shell of a view with a script page lists the hash of each inline script of its script pages', async () => {
-	const at = host();
-	const page = '<!-- <script> --><!--><textarea><script>no()</script></textarea><p>x</p><script>document.title = "ran";</script><SCRIPT type="module" data-x="a>b">\r\nlet a = 1;\r</SCRIPT >';
-	const view: StoredView = { v: 1, tabs: [{ label: 'Board', content: { page, script: true } }, { label: 'Plain', content: { page: '<p>y</p>' } }] };
-	expect((await putView(at, { generation: 'g1', expiresAt: Date.now() + DAY, media: [], view })).status).toBe(200);
-	const policyOf = async (query: string) => (await at.handle(raw(`GET /?${query} HTTP/1.1\nHost: views.example.com`))).headers.get('Content-Security-Policy') ?? '';
-	const plain = await policyOf(`v=${OTHER}`);
-	const hashes = ['document.title = "ran";', '\nlet a = 1;\n'].map((text) => `'sha256-${createHash('sha256').update(text).digest('base64')}'`);
-	expect(await policyOf(`v=${ID}`)).toBe(plain.replace(`'${PAGE_LINKS_HASH}'`, `'${PAGE_LINKS_HASH}' ${hashes.join(' ')}`));
-	expect(await policyOf('q=ask1')).toBe(plain);
-	expect((await open(at)).view).toEqual(view);
+test('the frame page keeps an opaque origin by its own header and may be framed by the view and by Telegram Web alone', async () => {
+	const response = await host().handle(raw('GET /frame HTTP/1.1\nHost: views.example.com'));
+	expect(response.status).toBe(200);
+	expect(response.headers.get('Content-Type')).toBe('text/html; charset=utf-8');
+	const directives = (response.headers.get('Content-Security-Policy') ?? '').split('; ');
+	const sandbox = directives.find((directive) => directive.startsWith('sandbox ')) ?? '';
+	expect(sandbox).toContain('allow-scripts');
+	expect(sandbox).not.toContain('allow-same-origin');
+	expect(sandbox).not.toContain('allow-popups');
+	expect(sandbox).not.toContain('allow-top-navigation');
+	expect(directives).toContain("frame-ancestors 'self' https://web.telegram.org");
 });
 
 test('a configuration that cannot serve throws', () => {
