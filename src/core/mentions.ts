@@ -22,7 +22,8 @@ const IN_DOUBT = reader(ESCAPE, `(?<safe>${elements(String.raw`[^<\x60]`)})`, TA
 
 const BLOCK_TAG = /^<\/?(?:aside|blockquote|br|caption|cite|details|figcaption|figure|footer|h[1-6]|hr|li|ol|p|pre|summary|table|td|th|tr|ul)(?![\w-])/i;
 const HTML_LINE = /^[\s>*+\-\d.)]*<[a-z\/!?]/i;
-const LOST_LINE = /^[\s>*+\-\d.)]*(?:~{3}|<!--)/;
+const LOST_LINE = /~{3}|^[\s>*+\-\d.)]*<!--/;
+const TICKS = /`{3}/;
 const FENCE = /^( {0,3})(`{3,})[^`]*$/;
 const TABLE_LINE = /^(?=.*\|)[\s>|:-]*-[\s|:-]*$/;
 const CELL = /(?<!\\)\|/;
@@ -76,9 +77,9 @@ function readMarkdown(markdown: string): string {
 			html = false;
 			open = false;
 		}
-		lost ||= LOST_LINE.test(line);
 		html ||= HTML_LINE.test(line);
-		const [, indent, ticks] = (!lost && !html && FENCE.exec(line)) || [];
+		lost ||= LOST_LINE.test(line) || (TICKS.test(line) && (html || !FENCE.test(line)));
+		const [, indent, ticks] = (!lost && FENCE.exec(line)) || [];
 		if (indent !== undefined && ticks !== undefined) {
 			const end = closingFence(lines, index, indent, ticks);
 			if (end !== undefined) {
@@ -114,7 +115,7 @@ function readBlocks(node: unknown, found: Mentions, urls: string[]): string {
 		}
 		if (isString(type) && (Object.hasOwn(WRAPS, type) || type === 'text_mention' || type === 'date_time' || type === 'custom_emoji')) return `${JOIN}${read(value.text ?? value.alternative_text)}${JOIN}`;
 		const { type: _type, media: _media, ...fields } = value;
-		if (isString(caption) && isString(mode)) fields.caption = mode === 'HTML' ? readHtml(caption) : readMarkdown(caption);
+		if (isString(caption) && isString(mode)) fields.caption = mode === 'HTML' ? readHtml(caption) : caption.replace(/[*~|\\\x60]/g, JOIN);
 		return ` ${Object.values(fields).map(read).join(' ')} `;
 	};
 	return read(node);

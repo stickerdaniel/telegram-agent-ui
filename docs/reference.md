@@ -220,7 +220,7 @@ Each choice runs `--on-answer` without a decider. `by` names that person and `an
 
 The error lists each unknown name and the allowed usernames. Usernames come from `getChatMember`, one request per person with a 3 s deadline, only when text contains an `@name` other than the bot's. `getMe` gives the bot's id, plus its username when `botUsername` is missing. The message is refused with code `server` if Telegram does not identify a person or the bot.
 
-Spellings Telegram may read as mentions are refused. Writing `@name` in a plain fenced code block always works. Refused contexts are 4-space indented, quoted or `~~~` code blocks; inline code on a line starting with an HTML tag or with an unpaired backtick up to that line in the paragraph; links with a title or parentheses in the address; image text; and bare URL paths. Captions are plain text, so code and links do not work there.
+Spellings Telegram may read as mentions are refused. Writing `@name` in a plain fenced code block always works when the fence starts the line. The check trusts no code for the rest of the message after `~~~`, a fence after a list marker such as `` 1. ```sh ``, or a fence after an HTML line in the same paragraph. Every later `@name` is refused, even in code. Other refused contexts are 4-space indented and quoted code blocks; inline code on a line starting with an HTML tag or with an unpaired backtick up to that line in the paragraph; links with a title or parentheses in the address; image text; and bare URL paths. Captions are plain text, so code and links do not work there.
 
 `hook notification` breaks each `@name` in a group with an invisible character, so it mentions nobody.
 

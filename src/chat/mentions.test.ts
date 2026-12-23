@@ -102,6 +102,9 @@ const HIDDEN: Body[] = [
 	{ markdown: '```\ncode\n```\n@Fadi' },
 	{ markdown: '```\nnever closed\n@Fadi' },
 	{ markdown: '- item\n  ```\n@Fadi\n  ```' },
+	{ markdown: '1. ```sh\n   npm i\n   ```\n   Ask @Fadi, then run\n   ```sh\n   npm t\n   ```' },
+	{ markdown: '- ```\n  npm i\n  ```\n  Ask @Fadi\n  ```\n  npm t\n  ```' },
+	{ markdown: '<b>Steps</b>\n```sh\n\n```\nAsk @Fadi\n```sh\nnpm t\n```' },
 	{ markdown: '| a ` | @Fadi ` |\n| --- | --- |' },
 	{ markdown: '<table><tr><td>`@Fadi`</td></tr></table>' },
 	{ markdown: '[@Fadi](https://localhost)' },
@@ -115,6 +118,7 @@ const HIDDEN: Body[] = [
 	{ blocks: [{ type: 'details', summary: 'Log', blocks: [{ type: 'list', items: [{ blocks: [{ type: 'paragraph', text: '@Fadi' }] }] }] }] },
 	{ blocks: [{ type: 'table', cells: [[{ text: '@Fadi', align: 'left', valign: 'top' }]] }] },
 	{ blocks: [{ type: 'photo', photo: { type: 'photo', media: 'https://example.com/a.png' }, caption: { text: 'By', credit: '@Fadi' } }] },
+	{ blocks: [{ type: 'photo', photo: { type: 'photo', media: 'https://example.com/a.png', caption: 'By <code>@Fadi</code>', parse_mode: 'MarkdownV2' } }] },
 ];
 
 test.each(HIDDEN.map((body) => [body]))('a mention beside or inside something that only looks like code or a link is refused: %j', async (body) => {
