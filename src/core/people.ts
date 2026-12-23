@@ -1,6 +1,6 @@
 import type { Labels, Question, ShownPick, User, Vote } from './types.ts';
 
-export const PICK_LIMITS = { name: 14, comment: 200 } as const;
+export const PICK_LIMITS = { name: 32, comment: 200 } as const;
 
 const UNSEEN = /[\p{Cc}\p{Cs}\p{Zl}\p{Zp}\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/gu;
 

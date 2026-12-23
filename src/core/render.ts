@@ -215,7 +215,7 @@ export function renderEdit(target: { sent: Sent; body: Body } | Question, labels
 	if (!sent) throw new Error(`question ${question.ref} has no known message yet`);
 	const { spec } = question;
 	const answer = 'answer' in question ? question.answer : undefined;
-	const picked = answer?.kind === 'choice' ? answer.index : undefined;
+	const picked = question.status === 'closed' && isShared(question) ? settledOption(question, choicesOf(question)) : answer?.kind === 'choice' ? answer.index : undefined;
 	const option = picked !== undefined && spec.answer.type === 'choice' ? spec.answer.options[picked] : undefined;
 	const closed = question.status === 'closed';
 	const resolved = question.status === 'closed' ? question.resolved : undefined;

@@ -3,7 +3,7 @@ import { classify } from '../core/classify.ts';
 import { isBody, isSent } from '../core/guards.ts';
 import { mergeLabels } from '../core/labels.ts';
 import { parseQuestion } from '../core/parse.ts';
-import { deciderOf, identity, isGroup, isNamed, isShared, picksOf, votesOf } from '../core/people.ts';
+import { identity, isGroup, isNamed, isShared, picksOf, votesOf } from '../core/people.ts';
 import { isFrom, locate, RECHECK_DELAY, reduce, userOf } from '../core/reduce.ts';
 import { bindingOf, inView, kindOf, questionBody, render, renderEdit } from '../core/render.ts';
 import { isOrigin, REF, VIEW_ID } from '../core/shape.ts';
@@ -471,7 +471,7 @@ export function createChat(io: ChatIO): Chat {
 				const listener = await store.get(LISTENER_KEY);
 				const { alive } = listenerStatus(listener, now());
 				if (needsListener && !alive) return refused('no-listener', 'no listener is alive to receive the answer');
-				if (alive && deciderOf(asked.spec) !== undefined && !parseListener(listener)?.deciders) return refused('no-listener', 'the running listener is of an older version, which takes the choice of anybody: restart telegram-agent-ui listen');
+				if (alive && isShared(asked) && asked.spec.answer.type === 'choice' && !parseListener(listener)?.deciders) return refused('no-listener', 'the running listener is of an older version, which keeps one choice for everybody: restart telegram-agent-ui listen');
 				const viewOnly = inView(asked.spec.answer);
 				const lacking = await groupRefusal(asked.spec);
 				if (lacking) return lacking;

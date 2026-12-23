@@ -212,6 +212,16 @@ test('the settled table marks the option that everybody chose or that the decide
 	expect(await settle(DANA, 1, 0)).toEqual(settled('Done.', row(b('✓ Wide'), b('Dana')), row(b('Compact'), b('Eli'))));
 	expect(await settle(DANA, undefined, 0)).toEqual(settled('Done.', row(b('Compact'), b('Eli'))));
 	expect(await settle(undefined, undefined, undefined)).toEqual(settled('Done.'));
+
+	const marked = async (dana: number, eli: number) => {
+		const asked = sentOf(await g.chat.send(choice(QUESTION, PLAIN)));
+		await g.tap(asked, dana, { name: 'Dana' });
+		await g.tap(asked, eli, { user: ELI, name: 'Eli' });
+		await g.chat.close(asked.ref ?? '');
+		return g.buttons(asked).map((button) => button.text);
+	};
+	expect(await marked(1, 1)).toEqual(['✓ Wide']);
+	expect(await marked(1, 0)).toEqual([]);
 });
 
 test('with a decider the choice of anybody else is a vote that can change, and only the decider answers', async () => {
@@ -320,10 +330,10 @@ test('names, labels and comments stay plain text in every form of a message and 
 	const shown = async (body: Body) => {
 		const asked = sentOf(await g.chat.send(choice(body, [{ label: 'a.b <i>', tab: 'Compact' }, { label: 'Wide', tab: 'Wide' }], { view: g.view, in: 'view' })));
 		await g.pick(asked.ref ?? '', 0, 1, { userId: ELI, name: '$x$ @e\n*<b> \u202etail', comment });
-		expect((await g.opened(asked.ref ?? '')).picks).toEqual([{ by: '$x$ @e *<b> t…', label: 'a.b <i>', comment: '<b>x</b> ” | t.me' }]);
+		expect((await g.opened(asked.ref ?? '')).picks).toEqual([{ by: '$x$ @e *<b> tail S', label: 'a.b <i>', comment: '<b>x</b> ” | t.me' }]);
 		return g.body(asked);
 	};
-	const html = table(row(b(`a.${j}b &lt;i&gt;`), b(`$${j}x$ @${j}e *&lt;b&gt; t…`)), said(`“&lt;b&gt;x&lt;/${j}b&gt; ” | t.${j}me”`), row(WIDE));
+	const html = table(row(b(`a.${j}b &lt;i&gt;`), b(`$${j}x$ @${j}e *&lt;b&gt; tail S`)), said(`“&lt;b&gt;x&lt;/${j}b&gt; ” | t.${j}me”`), row(WIDE));
 	expect(await shown({ markdown: 'Which?' })).toEqual({ markdown: `Which?\n\n${html}` });
 	expect(await shown({ html: 'Which?' })).toEqual({ html: `Which?\n${html}` });
 	const at = { align: 'left', valign: 'middle' };
@@ -335,7 +345,7 @@ test('names, labels and comments stay plain text in every form of a message and 
 				type: 'table',
 				is_bordered: true,
 				cells: [
-					[{ text: [bold(`a.${j}b <i>`)], ...at }, { text: [bold(`$${j}x$ @${j}e *<b> t…`)], ...at }],
+					[{ text: [bold(`a.${j}b <i>`)], ...at }, { text: [bold(`$${j}x$ @${j}e *<b> tail S`)], ...at }],
 					[{ text: [`“<b>x</${j}b> ” | t.${j}me”`], colspan: 2, ...at }],
 					[{ text: [bold('Wide'), ' ⭐'], ...at }, { text: j, ...at }],
 				],
@@ -348,14 +358,15 @@ test('three people, four long options and long comments make a table without a w
 	const g = await group({ allow: [DANA, ELI, 113] });
 	const labels = ['feat/implement-seats-look-for-group-questions', 'A label of many words that wraps in its column', 'Wide', 'None'];
 	const asked = sentOf(await g.chat.send(choice(QUESTION, labels.map((label) => ({ label })))));
-	await g.tap(asked, 0, { name: 'Maximiliana-Konstanze' });
+	await g.tap(asked, 0, { name: 'Maximiliana-Konstanze von Hohenlohe' });
 	await g.tap(asked, 0, { user: ELI, name: 'Eli' });
-	await g.tap(asked, 3, { user: 113, name: 'Alexander the Great' });
+	await g.tap(asked, 3, { user: 113, name: 'Alexander Schmidt' });
 	const textOf = (body: unknown) => (isRecord(body) ? String(body.markdown) : '');
 	const shown = textOf(g.body(asked));
-	expect(shown).toContain(b('Maximiliana-K…'));
-	expect(shown).toContain(b('Alexander the…'));
-	expect(shown.replaceAll(/[\u200b\u2060]/g, '')).toContain(labels[0] ?? '');
+	const plain = shown.replaceAll(/[\u200b\u2060]/g, '');
+	expect(plain).toContain(b('Maximiliana-Konstanze von Hohen…'));
+	expect(plain).toContain(b('Alexander Schmidt'));
+	expect(plain).toContain(labels[0] ?? '');
 	const words = shown.slice(shown.indexOf('<table')).replaceAll(/<[^>]*>/g, ' ').split(/[\s\u200b]/);
 	expect(Math.max(...words.map((word) => word.replaceAll(EMPTY, '').length))).toBeLessThanOrEqual(16);
 
@@ -394,15 +405,17 @@ test('a table that Telegram refuses is left out, of the question and of its edit
 	expect(await g.chat.send(choice(QUESTION, PLAIN))).toMatchObject({ kind: 'refused', code: 'server' });
 });
 
-test('a decider is refused while a listener of an older version runs, since it takes the choice of anybody', async () => {
+test('a question for two people is refused while a listener of an older version runs, since it keeps one choice for everybody', async () => {
 	const store = memoryStore();
 	const g = await group({ store });
 	await store.set('listener', { v: 1, heartbeat: Date.now() });
 	expect(await g.chat.send(choice(QUESTION, PLAIN, { decider: DANA }))).toMatchObject({ kind: 'refused', code: 'no-listener', reason: expect.stringContaining('restart telegram-agent-ui listen') });
+	expect(await g.chat.send(choice(QUESTION, PLAIN))).toMatchObject({ kind: 'refused', code: 'no-listener' });
 	expect(g.server.calls('sendRichMessage')).toEqual([]);
-	expect(await g.chat.send(choice(QUESTION, PLAIN))).toMatchObject({ kind: 'ok' });
+	expect(await g.chat.send(text(QUESTION))).toMatchObject({ kind: 'ok' });
 	await store.set('listener', { v: 1, heartbeat: Date.now(), deciders: true });
 	expect(await g.chat.send(choice(QUESTION, PLAIN, { decider: DANA }))).toMatchObject({ kind: 'ok' });
+	expect(await g.chat.send(choice(QUESTION, PLAIN))).toMatchObject({ kind: 'ok' });
 });
 
 test('a decider who may not answer and a decider of a text question are refused before anything is sent', async () => {
