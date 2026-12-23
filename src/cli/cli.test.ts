@@ -264,10 +264,10 @@ test('send prints the Sent that edit takes, and edit --ref and close change a qu
 
 test('react puts one emoji on a message, takes it off again and names an emoji Telegram refuses', async () => {
 	const at = await machine();
-	expect(await run(at, ['react', '632', '✍️'])).toMatchObject({ code: 0, out: { message: 632 } });
+	expect(await run(at, ['react', '632', '👀'])).toMatchObject({ code: 0, out: { message: 632 } });
 	expect(await run(at, ['react', '632'])).toMatchObject({ code: 0, out: { message: 632, emoji: null } });
 	expect(at.server.calls('setMessageReaction').map((call) => call.payload)).toEqual([
-		{ chat_id: 111, message_id: 632, reaction: [{ type: 'emoji', emoji: '✍' }] },
+		{ chat_id: 111, message_id: 632, reaction: [{ type: 'emoji', emoji: '👀' }] },
 		{ chat_id: 111, message_id: 632, reaction: [] },
 	]);
 	at.server.fail('setMessageReaction', { status: 400, description: 'Bad Request: REACTION_INVALID' });
