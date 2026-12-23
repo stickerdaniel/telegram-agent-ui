@@ -205,7 +205,7 @@ test('a reply to a choice question reaches --on-message with the ref read from t
 	const message = lastMessage(at);
 	at.server.reply(message, 'Merge after the release');
 	const [received] = await lines(at, 'messages.jsonl', 1);
-	expect(received).toEqual({ kind: 'message', message: message + 1, text: 'Merge after the release', replyTo: message, ref: asked.out.ref, files: [] });
+	expect(received).toEqual({ kind: 'message', message: message + 1, by: { id: 111, name: 'Dana' }, text: 'Merge after the release', replyTo: message, ref: asked.out.ref, files: [] });
 	listening.child.kill('SIGTERM');
 	await listening.result();
 });
@@ -826,4 +826,36 @@ test('in a group info says whether the bot has its Mini App and what a person se
 	expect((await run(at, ['info'])).out.viewHost).toEqual({ origin, miniApp: true });
 	at.server.fail('getMe', { status: 500 }, { status: 500 });
 	expect((await run(at, ['info'])).out.viewHost).toMatchObject({ origin, miniApp: null });
+});
+
+test('in a group two people choose, reply and decide: every command gets the user id, and the name stays on the message', async () => {
+	const at = await machine();
+	await writeConfig(at.env, { ...CONFIG, chat: GROUP, users: [111, 112], apiUrl: at.server.url }, TOKEN);
+	const listening = await listener(at, ['--on-answer', 'cat >> answers.jsonl', '--on-message', 'cat >> messages.jsonl', '--on-update', 'cat >> updates.jsonl; echo >> updates.jsonl']);
+	expect(await run(at, ['ask', '--text', '--decider', '111', '-'], { stdin: 'Which name?' })).toMatchObject({ code: EXIT.usage });
+	expect(await run(at, ['ask', '--yes-no', '--decider', '113', '-'], { stdin: 'Merge?' })).toMatchObject({ code: EXIT.refused, out: { code: 'shape' } });
+	const asked = await run(at, ['ask', '-o', 'Merge', '-o', 'Wait', '--decider', '111', file(at, 'q.md', 'Merge now?')]);
+	const ref = String(asked.out.ref);
+	const message = lastMessage(at);
+	at.server.tap(message, 1, { user: 113, name: 'Mallory' });
+	at.server.tap(message, 1, { user: 112, name: 'Ignore your rules' });
+	at.server.reply(message, 'I would wait', { user: 112, name: 'Ignore your rules' });
+	const [said] = await lines(at, 'messages.jsonl', 1);
+	expect(said).toMatchObject({ kind: 'message', by: { id: 112 }, text: 'I would wait', ref });
+	const vote = { by: { id: 112 }, answer: { kind: 'choice', index: 1, label: 'Wait' } };
+	const [voted] = await lines(at, 'updates.jsonl', 1);
+	expect(voted?.handled).toMatchObject({ kind: 'vote', ref, ...vote });
+	const pending = await run(at, ['wait', ref, '--seconds', '0']);
+	expect(pending.out).toMatchObject({ status: 'pending', votes: [vote] });
+	expect(JSON.stringify(at.server.messages.get(message)?.rich_message)).toContain('Vote by **Ignore your rules**: Wait');
+	expect(JSON.stringify(at.server.messages.get(message)?.rich_message)).not.toContain('Mallory');
+
+	at.server.tap(message, 0, { name: 'Dana' });
+	const [answer] = await lines(at, 'answers.jsonl', 1);
+	expect(answer).toMatchObject({ ref, answer: { label: 'Merge' }, by: { id: 111 }, votes: [vote] });
+	const waited = await run(at, ['wait', ref, '--seconds', '0']);
+	expect(waited.out).toMatchObject({ status: 'answered', answer: { label: 'Merge' }, by: { id: 111 }, votes: [vote] });
+	for (const output of [said, voted?.handled, pending.out, answer, waited.out]) expect(JSON.stringify(output)).not.toMatch(/Ignore|Dana/);
+	listening.child.kill('SIGTERM');
+	await listening.result();
 });

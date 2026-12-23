@@ -359,6 +359,12 @@ const ask = command({
 			cli: { short: 'o', flag: 'option', label: 'option', text: true },
 		},
 		{ name: 'once', type: 'boolean', description: 'Forbids a correction after the first answer.' },
+		{
+			name: 'decider',
+			type: 'integer',
+			description: 'The user id of the one person whose choice answers the question, one of users in info. A choice of anybody else shows as a vote, and the question stays open until the decider chooses.',
+			cli: { label: 'user id' },
+		},
 		FILES,
 		VIEW,
 		ANSWER_IN,
@@ -372,6 +378,7 @@ const ask = command({
 	async run(input, context) {
 		const kind = input.answer ?? (input.options ? 'choice' : undefined);
 		if (kind === undefined) return failed({ error: 'usage', message: 'ask needs -o <option> for each option, --yes-no or --text' });
+		if (kind === 'text' && input.decider !== undefined) return failed({ error: 'usage', message: 'a decider belongs to a question with options, and this one takes a text answer' });
 		if (kind !== 'choice' && input.options) return failed({ error: 'usage', message: `options belong to a choice, and this question is ${kind}` });
 		const given = input.options ?? [];
 		if (!given.every(isOptionInput)) return failed({ error: 'usage', message: 'each option is a label, or { label, tab }' });
@@ -403,7 +410,7 @@ const ask = command({
 		const spec =
 			kind === 'text'
 				? text(body, extras)
-				: choice(body, options, { ...extras, ...(labels ? { layout: 'row' as const } : {}), ...(inView ? { in: 'view' as const } : {}) });
+				: choice(body, options, { ...extras, ...(labels ? { layout: 'row' as const } : {}), ...(inView ? { in: 'view' as const } : {}), ...(input.decider !== undefined ? { decider: input.decider } : {}) });
 		const outcome = await session.chat.send(spec, {
 			needsListener: true,
 			...(input.topic !== undefined ? { topic: input.topic } : {}),
@@ -420,7 +427,7 @@ const ask = command({
 
 const wait = command({
 	name: 'wait',
-	description: 'Waits for the answer of a question: 10 s by default, at most 50. Prints pending at the deadline, and whether a listener is alive.',
+	description: 'Waits for the answer of a question: 10 s by default, at most 50. Prints pending at the deadline, and whether a listener is alive. votes lists the choices of people who do not decide, each with by.id: they answer nothing.',
 	tool: 'get_answer',
 	params: [
 		{ name: 'ref', type: 'string', required: true, description: 'The ref that ask printed.', cli: { positional: true } },

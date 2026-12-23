@@ -1,16 +1,16 @@
 import { afterEach, expect, setDefaultTimeout, test } from 'bun:test';
 import { choice, message, text } from '../core/builders.ts';
 import { isRecord } from '../core/check.ts';
-import type { Outcome, Sent, ViewClient } from '../core/types.ts';
+import { type Body, defaultLabels, type Outcome, type Sent, type Spec, type ViewClient } from '../core/types.ts';
 import { memoryStore } from '../store/memory.ts';
 import { fakeBotApi, GROUP, TOKEN } from '../telegram/fake-server.ts';
 import { fetchCall } from '../telegram/fetch.ts';
-import { applyChoices } from '../telegram/listen.ts';
+import { applyChoices, isUpdate } from '../telegram/listen.ts';
 import { viewClient } from '../view/client.ts';
 import { BOT, launchKey, MEDIA_KEY, memoryStorage, ORIGIN, UPLOAD_KEY } from '../view/fixtures.ts';
 import { createViewHandler } from '../view/handler.ts';
 import { PACING } from './calls.ts';
-import { type ChatIO, createChat } from './create.ts';
+import { type ChatIO, createChat, type Delivered } from './create.ts';
 
 PACING.interval = 0;
 setDefaultTimeout(30_000);
@@ -40,7 +40,8 @@ async function group(io: Partial<ChatIO> = {}) {
 	const views = viewClient({ origin: ORIGIN, uploadKey: UPLOAD_KEY, fetch: handle, lateWindow: 0 });
 	const put = await views.put({ view: { v: 1, tabs: TABS.map((label) => ({ label, content: { markdown: label } })) }, media: [] });
 	if (put.kind !== 'ok') throw new Error(`not published: ${JSON.stringify(put)}`);
-	const chat = createChat({ call: fetchCall({ token: TOKEN, apiUrl: server.url }), store: memoryStore(), chat: GROUP, allow: [DANA, ELI], viewOrigin: ORIGIN, botUsername: 'probe_bot', views, ...io });
+	const delivered: Delivered[] = [];
+	const chat = createChat({ call: fetchCall({ token: TOKEN, apiUrl: server.url }), store: memoryStore(), chat: GROUP, allow: [DANA, ELI], viewOrigin: ORIGIN, botUsername: 'probe_bot', views, onAnswer: async (answer) => void delivered.push(answer), ...io });
 	const buttons = (at: Sent) => {
 		const markup = server.messages.get(at.message)?.reply_markup;
 		return isRecord(markup) && Array.isArray(markup.inline_keyboard) ? markup.inline_keyboard.flat().filter(isRecord) : [];
@@ -56,10 +57,22 @@ async function group(io: Partial<ChatIO> = {}) {
 		buttons,
 		link,
 		start,
-		tap: (at: Sent, button: number, options: { user?: number } = {}) => chat.handle(JSON.parse(JSON.stringify(server.tap(at.message, button, options)))),
-		pick: async (ref: string, n: number, id: number, options: { userId?: number; comment?: string } = {}) => {
+		delivered,
+		body: (at: Sent) => server.messages.get(at.message)?.rich_message,
+		toast: () => server.calls('answerCallbackQuery').at(-1)?.payload.text,
+		opened: async (ref: string) => {
+			const response = await handle(new Request(`${ORIGIN}/api/view?v=${put.id}&q=${ref}`, { headers: { Authorization: `tma ${await launch({ start: put.id })}` } }));
+			const json: unknown = await response.json();
+			return isRecord(json) ? json : {};
+		},
+		tap: (at: Sent, button: number, options: { user?: number; name?: string } = {}) => {
+			const update: unknown = server.tap(at.message, button, options);
+			if (!isUpdate(update)) throw new Error('the tap is no update');
+			return chat.handle(update);
+		},
+		pick: async (ref: string, n: number, id: number, options: { userId?: number; name?: string; comment?: string } = {}) => {
 			const posted = await handle(
-				new Request(`${ORIGIN}/api/answer?v=${put.id}&q=${ref}&n=${n}&c=${cid(id)}`, { method: 'POST', headers: { Authorization: `tma ${await launch({ userId: options.userId ?? DANA, start: put.id })}` }, ...(options.comment !== undefined ? { body: options.comment } : {}) }),
+				new Request(`${ORIGIN}/api/answer?v=${put.id}&q=${ref}&n=${n}&c=${cid(id)}`, { method: 'POST', headers: { Authorization: `tma ${await launch({ userId: options.userId ?? DANA, start: put.id, ...(options.name !== undefined ? { name: options.name } : {}) })}` }, ...(options.comment !== undefined ? { body: options.comment } : {}) }),
 			);
 			await applyChoices({ chat, views });
 			return posted.status;
@@ -110,5 +123,120 @@ test('a view for a group is refused before anything is sent when the view host i
 	};
 	await refuses({ botUsername: 'probe_bot', views: old }, 'view-host');
 	await refuses({}, 'shape');
+	expect(g.server.calls('sendRichMessage')).toEqual([]);
+});
+
+const OPTIONS = TABS.map((label) => ({ label, tab: label }));
+const PLAIN = TABS.map((label) => ({ label }));
+const added = (...lines: string[]) => ({ markdown: [QUESTION.markdown, ...lines].join('\n\n') });
+
+test('with two allowed users the message and the view show who chose, and the outputs name the user id alone', async () => {
+	const g = await group();
+	const asked = sentOf(await g.chat.send(choice(QUESTION, OPTIONS, { view: g.view }), { ref: 'open' }));
+	expect(g.body(asked)).toEqual(QUESTION);
+	expect(await g.tap(asked, 0, { user: ELI, name: 'Eli' })).toMatchObject({ kind: 'answered', by: { id: ELI } });
+	expect(g.body(asked)).toEqual(added('✓ **Eli**: Compact'));
+	expect(await g.opened('open')).toMatchObject({ context: QUESTION, picks: [{ by: 'Eli', label: 'Compact', counts: true }] });
+	await g.tap(asked, 1, { name: 'Dana' });
+	expect(g.body(asked)).toEqual(added('✓ **Dana**: Wide'));
+	const waited = await g.chat.wait('open', { seconds: 0 });
+	expect(waited.status).toBe('answered');
+	expect(waited.by).toEqual({ id: DANA });
+	await g.chat.flush();
+	expect(g.delivered.map(({ by }) => by)).toEqual([{ id: DANA }]);
+	expect(await g.chat.close('open', { markdown: 'Wide ships.' })).toMatchObject({ kind: 'ok' });
+	expect(g.body(asked)).toEqual({ markdown: `Wide ships.\n\n✓ **Dana**: Wide\n\n<details><summary>Question</summary>\n\n${QUESTION.markdown}\n\n</details>` });
+});
+
+test('with a decider the choice of anybody else is a vote that can change, and the choice of the decider closes the question', async () => {
+	const g = await group();
+	const asked = sentOf(await g.chat.send(choice(QUESTION, OPTIONS, { view: g.view, in: 'view', decider: DANA }), { ref: 'last', meta: { session: 's1' } }));
+	expect(await g.pick('last', 0, 1, { userId: ELI, name: 'Eli', comment: 'More air' })).toBe(200);
+	expect(g.body(asked)).toEqual(added('Vote by **Eli S**: Compact, “More air”'));
+	expect(g.buttons(asked)).toMatchObject([{ text: defaultLabels.view }]);
+	expect(await g.opened('last')).toMatchObject({ picks: [{ by: 'Eli S', label: 'Compact', comment: 'More air' }] });
+	const vote = { by: { id: ELI }, answer: { kind: 'choice' as const, index: 0, label: 'Compact', comment: 'More air' } };
+	const pending = await g.chat.wait('last', { seconds: 0 });
+	expect(pending).toMatchObject({ status: 'pending' });
+	expect(pending.votes).toEqual([{ ...vote, at: expect.any(Number) }]);
+	expect(pending).not.toHaveProperty('answer');
+	await g.chat.flush();
+	expect(g.delivered).toEqual([]);
+
+	expect(await g.pick('last', 1, 2, { userId: ELI, name: 'Eli' })).toBe(200);
+	expect(g.body(asked)).toEqual(added('Vote by **Eli S**: Wide'));
+	expect(await g.pick('last', 0, 3, { comment: 'Ship it' })).toBe(200);
+	expect(g.body(asked)).toEqual(added('✓ **Dana S**: Compact, “Ship it”', 'Vote by **Eli S**: Wide'));
+	expect(g.buttons(asked)).toMatchObject([{ text: '✓ Compact', style: 'success' }]);
+	expect(await g.opened('last')).toMatchObject({ choice: { closed: true }, picks: [{ by: 'Dana S', counts: true }, { by: 'Eli S' }] });
+	expect(await g.pick('last', 1, 4)).toBe(410);
+	expect(await g.pick('last', 0, 5, { userId: ELI })).toBe(410);
+
+	const decided = { answer: { kind: 'choice', index: 0, label: 'Compact', comment: 'Ship it' }, by: { id: DANA } };
+	const waited = await g.chat.wait('last', { seconds: 0 });
+	expect(waited).toMatchObject({ status: 'answered', ...decided });
+	expect(waited.votes).toEqual([{ by: { id: ELI }, answer: { kind: 'choice', index: 1, label: 'Wide' }, at: expect.any(Number) }]);
+	await g.chat.flush();
+	expect(g.delivered).toMatchObject([{ ref: 'last', seq: 1, ...decided, votes: [{ by: { id: ELI }, answer: { index: 1 } }], meta: { session: 's1' } }]);
+	expect(JSON.stringify([pending, waited, g.delivered])).not.toContain('Eli');
+});
+
+test('a tap tells a voter that it is a vote, repeats it once, and meets a closed question after the decision', async () => {
+	const g = await group();
+	const asked = sentOf(await g.chat.send(choice(QUESTION, PLAIN, { decider: DANA }), { ref: 'taps' }));
+	expect(await g.tap(asked, 1, { user: ELI, name: 'Eli' })).toMatchObject({ kind: 'vote', ref: 'taps', by: { id: ELI }, answer: { label: 'Wide' } });
+	expect(g.toast()).toBe('Your vote: Wide');
+	expect(g.buttons(asked).map((button) => button.text)).toEqual(TABS);
+	expect(await g.tap(asked, 1, { user: ELI })).toEqual({ kind: 'stale', reason: 'repeat' });
+	expect(await g.tap(asked, 1)).toMatchObject({ kind: 'answered', by: { id: DANA } });
+	expect(g.toast()).toBe('✓ Wide');
+	expect(g.buttons(asked)).toMatchObject([{ text: '✓ Wide', style: 'success' }]);
+	for (const user of [DANA, ELI]) expect(await g.tap(asked, 0, { user })).toEqual({ kind: 'stale', reason: 'closed' });
+	expect(g.toast()).toBe(defaultLabels.closed);
+	expect(g.body(asked)).toEqual(added('✓ **Dana**: Wide', 'Vote by **Eli**: Wide'));
+});
+
+test('a question that ends without the decider keeps its votes in sight and has no answer', async () => {
+	const g = await group();
+	const asked = sentOf(await g.chat.send(choice(QUESTION, PLAIN, { decider: DANA }), { ref: 'left' }));
+	await g.tap(asked, 0, { user: ELI, name: 'Eli' });
+	await g.chat.close('left', { markdown: 'Dropped.' });
+	expect(g.body(asked)).toMatchObject({ markdown: expect.stringMatching(/^Dropped\.\n\nVote by \*\*Eli\*\*: Compact\n\n<details>/) });
+	const waited = await g.chat.wait('left', { seconds: 0 });
+	expect(waited).toMatchObject({ status: 'closed', votes: [{ by: { id: ELI } }] });
+	expect(waited).not.toHaveProperty('answer');
+});
+
+test('a name from Telegram stays plain text of 32 characters in every form of a message and in the view', async () => {
+	const g = await group();
+	const name = '**@eli** <b>\n$x$ t.me \u202eevil and much more';
+	const shown = '**@eli** <b> $x$ t.me evil and…';
+	const j = '\u2060';
+	const line = async (body: Body) => {
+		const asked = sentOf(await g.chat.send(choice(body, OPTIONS, { view: g.view })));
+		await g.tap(asked, 0, { user: ELI, name });
+		expect((await g.opened(asked.ref ?? '')).picks).toEqual([{ by: shown, label: 'Compact', counts: true }]);
+		return g.body(asked);
+	};
+	expect(await line({ markdown: 'Which?' })).toEqual({ markdown: `Which?\n\n✓ **\\*\\*@${j}eli\\*\\* &lt;b&gt; &#36;${j}x&#36; t.${j}me evil and…**: Compact` });
+	expect(await line({ html: 'Which?' })).toEqual({ html: `Which?\n<p>✓ <b>**@${j}eli** &lt;b&gt; $${j}x$ t.${j}me evil and…</b>: Compact</p>` });
+	expect(await line({ blocks: [{ type: 'paragraph', text: 'Which?' }] })).toEqual({
+		blocks: [{ type: 'paragraph', text: 'Which?' }, { type: 'paragraph', text: ['✓ ', { type: 'bold', text: `**@${j}eli** <b> $${j}x$ t.${j}me evil and…` }, ': Compact'] }],
+	});
+	const unnamed = sentOf(await g.chat.send(choice(QUESTION, PLAIN)));
+	await g.tap(unnamed, 0, { user: ELI, name: '\u202e \n' });
+	expect(g.body(unnamed)).toEqual(added('✓ **112**: Compact'));
+});
+
+test('a decider who may not answer and a decider of a text question are refused before anything is sent', async () => {
+	const g = await group();
+	expect(await g.chat.send(choice(QUESTION, PLAIN, { decider: 999 }))).toMatchObject({ kind: 'refused', code: 'shape', reason: expect.stringContaining('999') });
+	const typed: unknown = { ...text(QUESTION), answer: { type: 'text', decider: DANA } };
+	const isSpec = (value: unknown): value is Spec => isRecord(value);
+	if (!isSpec(typed)) throw new Error('unreachable');
+	expect(await g.chat.send(typed)).toMatchObject({ kind: 'refused', code: 'shape' });
+	const old: ViewClient = { ...g.views, version: async () => ({ kind: 'ok', formats: ['1', 'answers', 'roles', 'start'] }) };
+	const chat = createChat({ call: fetchCall({ token: TOKEN, apiUrl: g.server.url }), store: memoryStore(), chat: GROUP, allow: [DANA, ELI], viewOrigin: ORIGIN, botUsername: 'probe_bot', views: old });
+	expect(await chat.send(choice(QUESTION, OPTIONS, { view: g.view }))).toMatchObject({ kind: 'refused', code: 'view-host' });
 	expect(g.server.calls('sendRichMessage')).toEqual([]);
 });

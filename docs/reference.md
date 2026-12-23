@@ -68,7 +68,7 @@ telegram-agent-ui init
 telegram-agent-ui listen --on-answer 'my-router' --meta-key session
 ```
 
-Only updates of the configured chat from a user of the config's `users` reach a command; any other update is counted, and `info` shows the count as `updates.refused`. A tap of another user on a question still gets the toast `You may not answer this question`, and a question keeps the users it was asked with. A message for `--on-message` is `{ kind: 'message', message, text?, caption?, replyTo?, ref?, files }`, or for a forward `{ kind: 'forward', message, replyTo?, ref?, forwarded: { origin, text?, caption?, links, files } }`: a forward's words, links and files sit under `forwarded` alone, and a forward never answers a question.
+Only updates of the configured chat from a user of the config's `users` reach a command; any other update is counted, and `info` shows the count as `updates.refused`. A tap of another user on a question still gets the toast `You may not answer this question`, and a question keeps the users it was asked with. A message for `--on-message` is `{ kind: 'message', message, by, text?, caption?, replyTo?, ref?, files }`, or for a forward `{ kind: 'forward', message, by, replyTo?, ref?, forwarded: { origin, text?, caption?, links, files } }`: a forward's words, links and files sit under `forwarded` alone, and a forward never answers a question. `by` is the sender, `{ id, name? }` as in an answer; for a forward it is the person who forwarded. An item that an older version stored in a group has `by: null`: its sender is unknown.
 
 `--on-update` is for a program that keeps its own reading of Telegram. Its command gets every update of the chat as Telegram sent it, `{ key, epoch, updateId, update, handled }`, where `handled` says what the listener did with it: an answer, a repeat, a stale tap, `ignored`, or `{ error }` for a shape it could not read. With it the listener also asks for edits and reactions. Each update is stored before the listener moves on, so the command gets it at least once under one `key`: `up:m:<chat>:<message id>` for a message, `up:c:<callback query id>` for a tap, and `up:u:<epoch>:<update id>` for an edit or a reaction. The epoch rises whenever the update ids start over: after 6 days without an update, and when the Bot API URL changes. Taps run in a lane of their own, up to 4 commands at once with a 10 s deadline, so a hanging command never holds a tap back; everything else runs one command at a time with a 30 s deadline, in the order of the update ids. A command that fails is retried after 30 s, doubling to 10 minutes, without holding back the updates after it; `info` lists it after 5 failures. An exit 0 means that the program stored the update.
 
@@ -151,7 +151,21 @@ telegram-agent-ui info
 # {..., "viewHost":{"origin":"https://telegram-agent-ui-222.<you>.workers.dev","miniApp":false,"next":"Views open from the group once a person sets the Mini App in @BotFather: ..."}}
 ```
 
-The view host must list the format `start`: with an older one `send` and `ask` refuse `--view` in a group and exit 7. The view host takes the `users` of its last `view deploy`.
+The view host must list the formats `start` and `picks`: with an older one `send` and `ask` refuse `--view` in a group and exit 7. The view host takes the `users` of its last `view deploy`.
+
+With 2 or more `users` the message shows who chose: `✓ Dana: Wide`, with the comment behind it. The view shows the same line above its buttons, up to 60 s later while Cloudflare KV holds the earlier state. The name comes from Telegram and shows as plain text of at most 32 characters. Every output names the person by `id` alone: `by` is `{"id":111}` in `wait`, in the item of `--on-answer` and `--on-message`, and in `handled` of `--on-update`, whose `update` holds the name as Telegram sent it.
+
+`ask --decider <user id>` names the person whose choice answers the question, one of `users`. A choice of anybody else shows as `Vote by Eli: Compact`, leaves the question open and can change until the decider chooses. The decider's choice closes the question: `wait` prints `answered`, and every later tap or pick is refused. The library takes `decider` in `choice` and `yesNo`, and the MCP tool `ask_question` takes `decider`. A text question takes none.
+
+```sh
+telegram-agent-ui ask --decider 111 -o Compact -o Wide question.md
+telegram-agent-ui wait k7q2m4xa
+# {"status":"answered","answer":{"kind":"choice","index":1,"label":"Wide"},"by":{"id":111},"votes":[{"by":{"id":112},"answer":{"kind":"choice","index":0,"label":"Compact","comment":"More air"},"at":1794908513000}],"listener":{"alive":true}}
+```
+
+`votes` lists the last choice of each person who does not decide, in `wait`, also while the question is `pending`, and in the item of `--on-answer`. A vote runs no `--on-answer` command. A comment of such a person stands only there, beside their `by.id`.
+
+`hook permission-request` denies every request in a group and sends nothing: one person there could grant rights to another person's agent.
 
 ### In a program
 

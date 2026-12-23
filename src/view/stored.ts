@@ -1,11 +1,11 @@
 import { arrayOf, isBool, isInt, isNat, isRecord, isString, optional, storable } from '../core/check.ts';
 import { isBody, isUser } from '../core/guards.ts';
 import { CHOICE_ID, LIMITS, questionBodyIssue, REF, VIEW_ID } from '../core/shape.ts';
-import type { Body, ChoiceBinding, StoredView, StoredChoice, TabRole } from '../core/types.ts';
+import type { Body, ChoiceBinding, ShownPick, StoredView, StoredChoice, TabRole } from '../core/types.ts';
 
 export const VERSION = '0.2.0';
 export const VIEW_FORMATS: readonly number[] = [1];
-export const HOST_FORMATS: readonly (number | string)[] = [...VIEW_FORMATS, 'answers', 'roles', 'start'];
+export const HOST_FORMATS: readonly (number | string)[] = [...VIEW_FORMATS, 'answers', 'roles', 'start', 'picks'];
 export const CHOICE_LIMITS = { perRef: 32, life: 86_400_000, deskIndex: 79, comment: 2000 } as const;
 
 const MIB = 1024 * 1024;
@@ -38,7 +38,7 @@ export function parseChoiceKey(key: string): { view: string; ref: string; id: st
 export type MediaEntry = { type: MediaType; size: number };
 export type ViewRecord = { v: 1; generation: string; expiresAt: number; media: MediaEntry[]; view: StoredView };
 export type ManifestRecord = { v: 1; expiresAt: number; media: MediaEntry[] };
-export type ContextRecord = { v: 1; expiresAt: number; body: Body; choice?: ChoiceBinding };
+export type ContextRecord = { v: 1; expiresAt: number; body: Body; choice?: ChoiceBinding; picks?: ShownPick[] };
 export type ChoiceRecord = Pick<StoredChoice, 'index' | 'user' | 'at' | 'desk' | 'comment'> & { v: 1; expiresAt: number };
 
 export function sniff(bytes: Uint8Array): MediaType | undefined {
@@ -205,12 +205,16 @@ export const isBinding = (value: unknown, tabs: readonly string[]): value is Cho
 
 export const boundTabs = (value: unknown) => (isRecord(value) && arrayOf(isBound)(value.options) ? value.options.map((option) => option.tab) : []);
 
+const isPick = (value: unknown): value is ShownPick =>
+	isRecord(value) && Object.keys(value).every((key) => key === 'by' || key === 'label' || key === 'comment' || key === 'counts') && isString(value.by) && isString(value.label) && optional(isChoiceComment)(value.comment) && (value.counts === undefined || value.counts === true);
+export const isPicks = arrayOf(isPick);
+
 export function parseContext(value: unknown): ContextRecord | undefined {
 	if (!isRecord(value) || value.v !== 1 || !isNat(value.expiresAt) || contextIssue(value.body) !== undefined || !isBody(value.body)) return undefined;
 	const { choice } = value;
 	const binding = choice === undefined ? undefined : isBinding(choice, boundTabs(choice)) ? choice : null;
-	if (binding === null) return undefined;
-	return { v: 1, expiresAt: value.expiresAt, body: value.body, ...(binding !== undefined ? { choice: binding } : {}) };
+	if (binding === null || !optional(isPicks)(value.picks)) return undefined;
+	return { v: 1, expiresAt: value.expiresAt, body: value.body, ...(binding !== undefined ? { choice: binding } : {}), ...(value.picks ? { picks: value.picks } : {}) };
 }
 
 export const isChoiceComment = (value: unknown): value is string => isString(value) && value.length <= CHOICE_LIMITS.comment && value.trim() !== '';

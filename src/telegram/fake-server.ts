@@ -260,7 +260,7 @@ export function fakeBotApi() {
 				deliver();
 			}
 		},
-		tap(id: number, button: number, options: { user?: number; callback?: string } = {}): FakeUpdate {
+		tap(id: number, button: number, options: { user?: number; name?: string; callback?: string } = {}): FakeUpdate {
 			const shown = messages.get(id);
 			if (!shown) throw new Error(`message ${id} does not exist`);
 			const markup = shown.reply_markup;
@@ -268,13 +268,13 @@ export function fakeBotApi() {
 			const pressed: unknown = rows[button];
 			const data = isRecord(pressed) && typeof pressed.callback_data === 'string' ? pressed.callback_data : undefined;
 			if (data === undefined) throw new Error(`message ${id} has no button ${button}`);
-			const from = { ...PERSON, id: options.user ?? PERSON.id };
+			const from = { ...PERSON, id: options.user ?? PERSON.id, first_name: options.name ?? PERSON.first_name };
 			return push({ callback_query: { id: options.callback ?? String(nextUpdate), from, message: structuredClone(shown), chat_instance: '-3510754414410900789', data } });
 		},
-		reply(id: number, text: string, options: { user?: number } = {}): FakeUpdate {
+		reply(id: number, text: string, options: { user?: number; name?: string } = {}): FakeUpdate {
 			const shown = messages.get(id);
 			if (!shown) throw new Error(`message ${id} does not exist`);
-			const from = { ...PERSON, id: options.user ?? PERSON.id };
+			const from = { ...PERSON, id: options.user ?? PERSON.id, first_name: options.name ?? PERSON.first_name };
 			const message = { message_id: ++nextMessage, from, chat: shown.chat, date: DATE + 2, reply_to_message: structuredClone(shown), text };
 			return push({ message });
 		},

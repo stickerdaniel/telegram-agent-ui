@@ -122,6 +122,8 @@ pre, code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-si
 .gallery figure { margin: 0; }
 .gallery img, .gallery video { display: block; width: 100%; height: auto; max-height: 70vh; object-fit: contain; border-radius: var(--radius); background: var(--muted); }
 .gallery figcaption { margin-top: 6px; color: var(--muted-foreground); font-size: 14px; overflow-wrap: anywhere; }
+#picks { flex: none; max-height: 30%; overflow-y: auto; padding: 8px 16px 4px; font-size: 14px; line-height: 20px; overflow-wrap: anywhere; }
+#picks p { margin: 0 0 4px; white-space: pre-line; }
 .hint, .notice { flex: none; margin: 0; padding: 8px 16px 12px; color: var(--muted-foreground); font-size: 13px; text-align: center; overflow-wrap: anywhere; }
 .hint[hidden], .notice[hidden] { display: none; }
 .notice .link { font-size: 15px; }
@@ -758,6 +760,18 @@ function say(text, button) {
 	hint.textContent = text;
 	if (button) hint.append(button);
 	hint.hidden = !text;
+}
+function showPicks(list) {
+	if (!list) return;
+	var section = element('section');
+	section.id = 'picks';
+	section.append.apply(section, list.map(function (pick) {
+		var line = element('p');
+		var around = pick.counts ? ['\u2713 ', ''] : placed(labels.vote, '{name}', '\n').split('\n');
+		line.append(around[0], element('b', '', pick.by), around[1] + ': ' + pick.label + (pick.comment ? ', \u201c' + pick.comment + '\u201d' : ''));
+		return line;
+	}));
+	hint.before(section);
 }
 function openOption() {
 	return binding && tabs[current] ? boundOption(binding, tabs[current].label) : null;
@@ -1476,6 +1490,7 @@ function draw(answer) {
 	parts.push(stage, hint);
 	say(binding && binding.closed ? labels.closed : '');
 	view.replaceChildren.apply(view, parts);
+	showPicks(answer.picks);
 	if (answer.context) {
 		unfold(row, stage, contextNodes(answer.context, htmlNodes));
 	} else if (legacyText) {
@@ -1492,6 +1507,7 @@ function draw(answer) {
 				}));
 				unfold(row, stage, contextNodes(late.context, htmlNodes));
 				binding = late.choice || null;
+				showPicks(late.picks);
 				say(binding && binding.closed ? labels.closed : '');
 				bottom();
 			});
@@ -1627,6 +1643,7 @@ export function shellPage(options: { labels: Labels; theme?: CssVars | undefined
 		chosen: labels.chosen,
 		closed: labels.closed,
 		question: labels.question,
+		vote: labels.vote,
 	};
 	return `<!doctype html>
 <html>

@@ -52,9 +52,9 @@ export async function launchKey() {
 	const pair = await crypto.subtle.generateKey('Ed25519', true, ['sign', 'verify']);
 	if (!('privateKey' in pair)) throw new Error('Ed25519 makes a key pair');
 	const hex = Buffer.from(await crypto.subtle.exportKey('raw', pair.publicKey)).toString('hex');
-	const launch = async (opts: { authDate?: number; userId?: number; botId?: string; start?: string } = {}) => {
+	const launch = async (opts: { authDate?: number; userId?: number; botId?: string; start?: string; name?: string } = {}) => {
 		const authDate = opts.authDate ?? Math.floor(Date.now() / 1000);
-		const user = `{"id":${opts.userId ?? USER},"first_name":"Dana","last_name":"S","language_code":"de","allows_write_to_pm":true,"photo_url":"https:\\/\\/t.me\\/i\\/userpic\\/320\\/d.svg"}`;
+		const user = `{"id":${opts.userId ?? USER},"first_name":${JSON.stringify(opts.name ?? 'Dana')},"last_name":"S","language_code":"de","allows_write_to_pm":true,"photo_url":"https:\\/\\/t.me\\/i\\/userpic\\/320\\/d.svg"}`;
 		const type = opts.start === undefined ? 'private' : 'supergroup';
 		const check = `${opts.botId ?? BOT}:WebAppData\nauth_date=${authDate}\nchat_instance=-4790311827741290843\nchat_type=${type}${opts.start === undefined ? '' : `\nstart_param=${opts.start}`}\nuser=${user}`;
 		const signature = bytes64(await crypto.subtle.sign({ name: 'Ed25519' }, pair.privateKey, new TextEncoder().encode(check)));

@@ -1,6 +1,6 @@
 import { within } from '../chat/calls.ts';
 import { isRecord } from '../core/check.ts';
-import { isGroup } from '../core/render.ts';
+import { isGroup } from '../core/people.ts';
 import type { Transport } from '../telegram/fetch.ts';
 import type { Config } from './config.ts';
 

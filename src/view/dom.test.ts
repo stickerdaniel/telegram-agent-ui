@@ -41,7 +41,7 @@ const NOTES_AND_MOCK = {
 async function openShell(
 	path: string,
 	hidden = (key: string, read: number) => key === `c:${ID}:ask1` && read === 1,
-	options: { binding?: unknown; body?: unknown; expiresAt?: number; initData?: string; diff?: boolean; client?: { platform: string; version: string }; published?: { media: { type: string; bytes: Uint8Array<ArrayBuffer> }[]; tabs: unknown[] }; labels?: Partial<Labels> } = {},
+	options: { binding?: unknown; picks?: unknown; body?: unknown; expiresAt?: number; initData?: string; diff?: boolean; client?: { platform: string; version: string }; published?: { media: { type: string; bytes: Uint8Array<ArrayBuffer> }[]; tabs: unknown[] }; labels?: Partial<Labels> } = {},
 ) {
 	const published = options.published ?? NOTES_AND_MOCK;
 	const memory = memoryStorage({ hidden });
@@ -54,7 +54,7 @@ async function openShell(
 	const media = published.media.map(({ type, bytes }) => ({ type, size: bytes.byteLength }));
 	expect((await upload(`/api/view/${ID}`, JSON.stringify({ generation: 'g1', expiresAt, media, view }))).status).toBe(200);
 	const body = options.body ?? { markdown: 'Ship **it**?' };
-	expect((await upload(`/api/view/${ID}/context/ask1`, JSON.stringify(options.binding ? { body, choice: options.binding } : body))).status).toBe(200);
+	expect((await upload(`/api/view/${ID}/context/ask1`, JSON.stringify(options.binding || options.picks ? { body, choice: options.binding, picks: options.picks } : body))).status).toBe(200);
 
 	const window = new Window({ url: `${ORIGIN}${path}#tgWebAppData=x`, settings: { disableIframePageLoading: true, disableJavaScriptFileLoading: true, disableCSSFileLoading: true } });
 	windows.push(window);
@@ -447,6 +447,20 @@ test('with changes takes a comment that Cancel drops and the submit stores trimm
 	await until(() => shell.app.calls.at(-1) === 'close');
 	expect(await shell.views.choices()).toMatchObject({ kind: 'ok', choices: [{ index: 1, ref: 'ask1', comment: 'Darker header, no logo' }] });
 	expect(posts(shell.requests)).toHaveLength(1);
+});
+
+test('the view shows who chose above its buttons, as text alone, also when the question shows late', async () => {
+	const picks = [{ by: 'Dana', label: 'Use mock', counts: true }, { by: '<img src=x>**Eli**', label: 'Keep notes', comment: '<b>Shorter</b>\n[list](https://example.com)' }];
+	const lines = ['✓ Dana: Use mock', 'Stimme von <img src=x>**Eli**: Keep notes, “<b>Shorter</b>\n[list](https://example.com)”'];
+	for (const hidden of [() => false, undefined]) {
+		const shell = await openShell(`/?v=${ID}&q=ask1`, hidden, { binding: BINDING, picks, labels: { vote: 'Stimme von {name}' } });
+		const section = await until(() => shell.document.querySelector('#picks'));
+		expect([...section.children].map((line) => line.textContent)).toEqual(lines);
+		expect(section.querySelectorAll('img, a')).toHaveLength(0);
+	}
+	const plain = await openShell(`/?v=${ID}&q=ask1`, () => false, { binding: BINDING });
+	await button(plain.document, 'Choose Keep notes');
+	expect(plain.document.querySelector('#picks')).toBeNull();
 });
 
 test('labels with {option} place the option name, and a label without it puts the name after it', async () => {

@@ -1,7 +1,8 @@
 import type { InlineKeyboardButton } from '@grammyjs/types';
 import { checkLabels } from './labels.ts';
+import { isGroup, pickLine, picksOf } from './people.ts';
 import { checkSpec, messageBodyIssue, specWarnings } from './shape.ts';
-import { type AnswerSpec, type Attachment, type Body, type Call, type ChoiceBinding, defaultLabels, type Labels, type Question, type Sent, ShapeError, type Spec, type Step, type Warning } from './types.ts';
+import { type AnswerSpec, type Attachment, type Body, type Call, type ChoiceBinding, defaultLabels, type Labels, type Question, type Sent, ShapeError, type ShownPick, type Spec, type Step, type Warning } from './types.ts';
 
 export const callbackData = (ref: string, index: number) => `q:${ref}:${index}`;
 
@@ -12,8 +13,6 @@ export function viewUrl(view: { id: string; origin: string }, ref?: string, tab?
 	if (tab !== undefined) url.searchParams.set('t', tab);
 	return url.href;
 }
-
-export const isGroup = (chat: number) => chat < 0;
 
 const TAB_KEY = 7;
 export function tabKey(tab: string): string {
@@ -115,6 +114,25 @@ export function bodyLike(like: Body, text: string): Body {
 	return { markdown: escapeMarkdown(text) };
 }
 
+const UNLINKED = '\u2060';
+const unlinked = (text: string) => text.replace(/[@#$/.:+](?=\S)/g, (char) => `${char}${UNLINKED}`);
+const pickMarkdown = (text: string) => escapeMarkdown(text).replace(/[$=]/g, (char) => `&#${char.charCodeAt(0)};`);
+
+function withPicks(body: Body, picks: ShownPick[], labels: Labels): Body {
+	if (picks.length === 0) return body;
+	const lines = picks.map((pick) => {
+		const { before, name, after } = pickLine(pick, labels);
+		return { before, name: unlinked(name), after: unlinked(after) };
+	});
+	const added = (): Body => {
+		if ('blocks' in body) return { blocks: [...body.blocks, ...lines.map(({ before, name, after }) => ({ type: 'paragraph' as const, text: [before, { type: 'bold' as const, text: name }, after] }))] };
+		if ('html' in body) return { html: [body.html, ...lines.map(({ before, name, after }) => `<p>${escapeHtml(before)}<b>${escapeHtml(name)}</b>${escapeHtml(after)}</p>`)].join('\n') };
+		return { markdown: [body.markdown, ...lines.map(({ before, name, after }) => `${pickMarkdown(before)}**${pickMarkdown(name)}**${pickMarkdown(after)}`)].join('\n\n') };
+	};
+	const whole = added();
+	return messageBodyIssue(whole) ? body : whole;
+}
+
 function resolvedBody(original: Body, resolved: Body, labels: Labels): Body {
 	const summary = escapeHtml(labels.question);
 	const composed = (): Body => {
@@ -150,7 +168,8 @@ export function renderEdit(target: { sent: Sent; body: Body } | Question, labels
 		...(resolved || (closed && picked === undefined) ? [] : answerRows(question.ref, spec.answer, picked, closed)),
 		...(sent.view ? [viewRow({ chat: sent.chat, botUsername }, sent.view, labels, question.ref, option?.tab, pickedInView ? `✓ ${option.label}` : labels.view, pickedInView)] : []),
 	];
-	const body = resolved ? resolvedBody(spec.body, resolved, labels) : spec.body;
+	const picks = picksOf(question);
+	const body = resolved ? resolvedBody(spec.body, withPicks(resolved, picks, labels), labels) : withPicks(spec.body, picks, labels);
 	const issue = messageBodyIssue(body);
 	if (issue) throw new ShapeError(issue);
 	return { method: 'editMessageText', payload: { chat_id: sent.chat, message_id: sent.message, rich_message: body, ...markup(rows) } };

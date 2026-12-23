@@ -2,7 +2,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, setDefaultTimeout, te
 import { readFileSync } from 'node:fs';
 import { type Browser, type BrowserContext, type BrowserContextOptions, chromium, type Frame, type Page, type Route, webkit } from 'playwright-core';
 import { groupViewUrl } from '../core/render.ts';
-import type { ChoiceBinding, StoredContent, StoredView } from '../core/types.ts';
+import type { ChoiceBinding, ShownPick, StoredContent, StoredView } from '../core/types.ts';
 import { BOT, ID, launchKey, MEDIA, MEDIA_KEY, memoryStorage, ORIGIN, UPLOAD_KEY, USER } from './fixtures.ts';
 import { viewClient } from './client.ts';
 import { createViewHandler } from './handler.ts';
@@ -17,7 +17,7 @@ const DEVICES = {
 } satisfies Record<string, BrowserContextOptions>;
 type Device = keyof typeof DEVICES;
 type Tab = StoredView['tabs'][number];
-type Options = { device?: Device; colorScheme?: 'light' | 'dark'; reducedMotion?: 'reduce'; wanted?: string; answer?: unknown; delayMedia?: number; holdImages?: Promise<void>; media?: { type: string; bytes: Uint8Array<ArrayBuffer> }[]; question?: string; choice?: ChoiceBinding; late?: boolean; query?: [string, string][]; permissions?: string[]; clock?: 'runs' | 'stands'; start?: string; group?: { tab?: string; user?: number }; serve?: (url: URL, route: Route) => Promise<boolean> };
+type Options = { device?: Device; colorScheme?: 'light' | 'dark'; reducedMotion?: 'reduce'; wanted?: string; answer?: unknown; delayMedia?: number; holdImages?: Promise<void>; media?: { type: string; bytes: Uint8Array<ArrayBuffer> }[]; question?: string; choice?: ChoiceBinding; picks?: ShownPick[]; late?: boolean; query?: [string, string][]; permissions?: string[]; clock?: 'runs' | 'stands'; start?: string; group?: { tab?: string; user?: number }; serve?: (url: URL, route: Route) => Promise<boolean> };
 
 const page = (html: string): StoredContent => ({ page: html });
 const scripted = (html: string): Tab[] => [{ label: 'A', content: { page: html, script: true } }];
@@ -82,7 +82,7 @@ for (const engine of [chromium, webkit])
 			expect((await upload(`/api/view/${ID}`, JSON.stringify(stored))).status).toBe(200);
 			const ask = async () => {
 				const body = { markdown: opts.question };
-				expect((await upload(`/api/view/${ID}/context/ask1`, JSON.stringify(opts.choice ? { body, choice: opts.choice } : body))).status).toBe(200);
+				expect((await upload(`/api/view/${ID}/context/ask1`, JSON.stringify(opts.choice ? { body, choice: opts.choice, ...(opts.picks ? { picks: opts.picks } : {}) } : body))).status).toBe(200);
 			};
 			if (opts.question !== undefined && !opts.late) await ask();
 			context = await browser.newContext({ ...DEVICES[opts.device ?? 'desktop'], ...(opts.reducedMotion ? { reducedMotion: opts.reducedMotion } : {}), ...(opts.permissions ? { permissions: opts.permissions } : {}) });
@@ -255,6 +255,17 @@ for (const engine of [chromium, webkit])
 			await tab.getByRole('button', { name: 'Choose C with changes' }).click();
 			await tab.locator('.hint', { hasText: 'Sent.' }).waitFor();
 			expect(await views.choices()).toMatchObject({ kind: 'ok', choices: [{ view: ID, ref: 'ask1', index: 2, comment: 'Larger icons', user: { id: USER } }] });
+		});
+
+		test('a view opened from a group after the decision shows who chose and takes no choice, and long votes leave room for the page', async () => {
+			const picks = [{ by: 'Dana', label: 'Banner', counts: true as const }, ...Array.from({ length: 12 }, (_, index) => ({ by: `Person ${index}`, label: 'Cards', comment: 'Larger icons. '.repeat(20) }))];
+			const { page: tab } = await open(options('Cards', 'Banner', 'Links'), { device: 'phone', question: 'Which mock?', choice: { ...MOCKS, closed: true }, picks, group: { tab: 'Banner' } });
+			await selected(tab, 'B Banner');
+			expect(await tab.locator('#picks p').first().textContent()).toBe('✓ Dana: Banner');
+			expect(await tab.getByRole('button', { name: 'Choose B' }).count()).toBe(0);
+			const [list, stage] = [await tab.locator('#picks').boundingBox(), await tab.locator('#stage').boundingBox()];
+			expect(list?.height).toBeLessThanOrEqual(844 * 0.3 + 12);
+			expect(stage?.height).toBeGreaterThan(300);
 		});
 
 		test('a view opened from a group opens on the recommended tab before a choice, and shows nothing to a user who is not allowed', async () => {

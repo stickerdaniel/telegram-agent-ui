@@ -2,6 +2,8 @@ import { message } from '../core/builders.ts';
 import { arrayOf, isInt, isNat, isRecord, isString } from '../core/check.ts';
 import { mergeLabels } from '../core/labels.ts';
 import { parseQuestion } from '../core/parse.ts';
+import { identity } from '../core/people.ts';
+import { userOf } from '../core/reduce.ts';
 import { bindingOf, bodyLike } from '../core/render.ts';
 import { type Call, type CallResponse, type Handled, type Labels, LockTimeout, type Question, ShapeError, type Store, type StoredChoice, TokenRefused, type Update, type ViewClient } from '../core/types.ts';
 import { NO_ANSWER } from '../chat/calls.ts';
@@ -241,7 +243,8 @@ async function run(options: ListenOptions, push: { metaKeys: string[] } | undefi
 		const found: unknown = update.message;
 		const reply = isRecord(found) && isRecord(found.reply_to_message) && isNat(found.reply_to_message.message_id) ? found.reply_to_message.message_id : undefined;
 		const entry = reply === undefined ? undefined : await store.get(indexKey({ chat: target, message: reply }));
-		const read = inbound(found, isString(entry) ? entry : undefined);
+		const from = update.message?.from;
+		const read = inbound(found, from ? identity({ chat: target, allow }, userOf(from)) : null, isString(entry) ? entry : undefined);
 		if (!read) return log(`the message of update ${update.update_id} has no form onMessage reads; onUpdate gets it as it came`);
 		const stored: StoredMessage = { v: 1, chat: target, update: update.update_id, message: read, attempts: 0 };
 		const key = messageKey({ chat: target, message: read.message });
