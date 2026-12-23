@@ -88,7 +88,7 @@ test('a submission over 64 KB is too large, and one with a broken id reaches no 
 test('a host names the format secret only with a relay, and has no secret route without one', async () => {
 	const { handle, without } = host();
 	const formats = async (handler: typeof handle) => ((await (await handler(new Request(`${ORIGIN}/api/version`))).json()) as { formats: unknown[] }).formats;
-	expect(await formats(handle)).toEqual([1, 'answers', 'roles', 'secret']);
-	expect(await formats(without)).toEqual([1, 'answers', 'roles']);
+	expect(await formats(handle)).toEqual([1, 'answers', 'roles', 'start', 'picks', 'secret']);
+	expect(await formats(without)).toEqual([1, 'answers', 'roles', 'start', 'picks']);
 	expect((await without(post('/state', '{}'))).status).toBe(404);
 });

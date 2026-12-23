@@ -3,6 +3,7 @@ import { extname } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { WAIT_SECONDS } from '../chat/create.ts';
+import { isGroup } from '../core/people.ts';
 import { parseSecretSpec } from '../secret/form.ts';
 import { askHold, holdRoot, type Standing } from '../secret/hold.ts';
 import { SECRET_FORMAT } from '../secret/host.ts';
@@ -25,6 +26,7 @@ function rootOf(context: Context): string {
 
 async function requireRelay(context: Context): Promise<void> {
 	const session = await openSession(context);
+	if (isGroup(session.config.chat)) throw new Failed({ error: 'refused', code: 'shape', message: 'a form opens only in a private chat, and the chat in the config is a group. Nothing was sent' });
 	const refuse = (reason: string) => new Failed({ error: 'no-view-host', message: `${reason}. Nothing was sent` });
 	if (session.config.views.origin === undefined) throw refuse('a form opens from the view host, and none is deployed: a person runs telegram-agent-ui view deploy');
 	if (!session.views) throw refuse(`the upload key ${KEY_NAMES.upload} of the view host is missing: a person runs telegram-agent-ui view deploy`);

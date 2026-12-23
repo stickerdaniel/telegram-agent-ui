@@ -79,7 +79,7 @@ export const alive = (pid: number) => {
 export type Ran = { code: number; out: string; err: string };
 export const parsed = ({ code, out }: Ran): Record<string, unknown> => ({ exit: code, ...(out ? (JSON.parse(out) as object) : {}) });
 
-export async function machine(origin: string, options: { env?: Record<string, string> } = {}) {
+export async function machine(origin: string, options: { env?: Record<string, string>; chat?: number } = {}) {
 	const server = fakeBotApi();
 	const root = mkdtempSync(join(tmpdir(), 'tau-secret-'));
 	const runtime = mkdtempSync(join(tmpdir(), 'ts-'));
@@ -98,7 +98,7 @@ export async function machine(origin: string, options: { env?: Record<string, st
 		...(NODE_MAJOR === undefined ? { BUN_OPTIONS: `--preload=${PROBE}` } : NODE_MAJOR >= 22 ? { NODE_OPTIONS: `--import=${PROBE}`, NODE_NO_WARNINGS: '1' } : {}),
 		...options.env,
 	};
-	await writeConfig(env, { ...CONFIG, apiUrl: server.url }, TOKEN);
+	await writeConfig(env, { ...CONFIG, ...(options.chat !== undefined ? { chat: options.chat } : {}), apiUrl: server.url }, TOKEN);
 	await writeSecrets(env, { [KEY_NAMES.upload]: UPLOAD_KEY });
 	const outputs: string[] = [];
 	const lists: string[] = [];

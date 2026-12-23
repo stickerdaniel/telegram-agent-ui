@@ -2,6 +2,7 @@ import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test';
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { GROUP } from '../telegram/fake-server.ts';
 import { ORIGIN, UPLOAD_KEY, USER } from '../view/fixtures.ts';
 import { holds, newSid, pageOf, SPEC, until } from './fixtures.ts';
 import { alive, buttonOf, fakeRelay, machine, NODE_MAJOR, parsed, RUNTIME, textOf } from './machine.ts';
@@ -16,7 +17,7 @@ afterEach(() => {
 	for (const cleanup of cleanups.splice(0).reverse()) cleanup();
 });
 
-async function prepared(options: { formats?: unknown[]; env?: Record<string, string> } = {}) {
+async function prepared(options: { formats?: unknown[]; env?: Record<string, string>; chat?: number } = {}) {
 	const relay = fakeRelay(options);
 	const at = await machine(relay.origin, options);
 	cleanups.push(relay.stop, at.stop);
@@ -220,6 +221,7 @@ if (NODE_MAJOR !== undefined && NODE_MAJOR < 22) {
 		test.each([
 			['a host without the relay', { formats: [1, 'answers', 'roles'] }, {}, 'telegram-agent-ui view deploy'],
 			['a machine without a runtime directory', {}, { XDG_RUNTIME_DIR: '' }, 'XDG_RUNTIME_DIR'],
+			['a group chat', { chat: GROUP }, {}, 'only in a private chat'],
 			['fake mode', {}, { TELEGRAM_AGENT_UI_FAKE: '/tmp/unused' }, 'fake mode'],
 		])('on %s it is refused before anything is sent', async (what, options, env, message) => {
 			if (what.includes('runtime') && process.platform !== 'linux') return;
