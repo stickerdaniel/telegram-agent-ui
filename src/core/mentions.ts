@@ -21,8 +21,8 @@ const IN_MARKDOWN = reader(ESCAPE, `(?<safe>${elements(String.raw`[^<\x60]`)}|${
 const IN_DOUBT = reader(ESCAPE, `(?<safe>${elements(String.raw`[^<\x60]`)})`, TAG, String.raw`[*~[\]]`);
 
 const BLOCK_TAG = /^<\/?(?:aside|blockquote|br|caption|cite|details|figcaption|figure|footer|h[1-6]|hr|li|ol|p|pre|summary|table|td|th|tr|ul)(?![\w-])/i;
-const HTML_LINE = /^[\s>*+\-\d.)]*<[a-z\/!?]/i;
-const LOST_LINE = /~{3}|^[\s>*+\-\d.)]*<!--/;
+const HTML_LINE = /^(?:[\s>*+\-\d.)]|\[[ x]\])*<[a-z\/!?]/i;
+const LOST_LINE = /~{3}|^(?:[\s>*+\-\d.)]|\[[ x]\])*<!--/i;
 const TICKS = /`{3}/;
 const FENCE = /^( {0,3})(`{3,})[^`]*$/;
 const TABLE_LINE = /^(?=.*\|)[\s>|:-]*-[\s|:-]*$/;

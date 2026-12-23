@@ -104,6 +104,7 @@ const HIDDEN: Body[] = [
 	{ markdown: '- item\n  ```\n@Fadi\n  ```' },
 	{ markdown: '1. ```sh\n   npm i\n   ```\n   Ask @Fadi, then run\n   ```sh\n   npm t\n   ```' },
 	{ markdown: '- ```\n  npm i\n  ```\n  Ask @Fadi\n  ```\n  npm t\n  ```' },
+	{ markdown: '- [ ] </details>\n```sh\nAsk @Fadi now\n```' },
 	{ markdown: '<b>Steps</b>\n```sh\n\n```\nAsk @Fadi\n```sh\nnpm t\n```' },
 	{ markdown: '| a ` | @Fadi ` |\n| --- | --- |' },
 	{ markdown: '<table><tr><td>`@Fadi`</td></tr></table>' },
