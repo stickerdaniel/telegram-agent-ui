@@ -3,7 +3,7 @@ import { Window } from 'happy-dom';
 import { mergeLabels } from '../core/labels.ts';
 import type { Labels } from '../core/types.ts';
 import { BOT, ID, launchKey, MEDIA, MEDIA_KEY, memoryStorage, ORIGIN, UPLOAD_KEY, USER } from './fixtures.ts';
-import { PAGE_BRIDGE, PAGE_BRIDGE_HASH } from './bridge.ts';
+import { PAGE_BRIDGE, PAGE_BRIDGE_HASH, PAGE_LINKS, PAGE_LINKS_HASH } from './bridge.ts';
 import { viewClient } from './client.ts';
 import { createViewHandler } from './handler.ts';
 import { MEDIA_WAIT, PLACEHOLDER_SVG } from './media.ts';
@@ -154,7 +154,7 @@ test('the served shell draws a page in a frame that runs scripts alone, behind t
 	expect(frame.hasAttribute('sandbox')).toBe(true);
 	expect(frame.getAttribute('sandbox')).toBe('allow-scripts');
 	const srcdoc = frame.getAttribute('srcdoc') ?? '';
-	expect(srcdoc.startsWith(`<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src '${PAGE_BRIDGE_HASH}'; style-src 'unsafe-inline'; img-src data: ${ORIGIN}; media-src data: ${ORIGIN}; font-src data:">`)).toBe(true);
+	expect(srcdoc.startsWith(`<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src '${PAGE_BRIDGE_HASH}' '${PAGE_LINKS_HASH}'; style-src 'unsafe-inline'; img-src data: ${ORIGIN}; media-src data: ${ORIGIN}; font-src data:">`)).toBe(true);
 	expect(srcdoc).toContain(`<script>${PAGE_BRIDGE}</script>`);
 	expect(srcdoc).toMatch(new RegExp(`<h1>Mock</h1><img src="${ORIGIN}/m/${ID}/g1/0\\?e=\\d+&s=[A-Za-z0-9_-]{43}">$`));
 	expect(shell.requests[0]).toBe(`/api/view?v=${ID}&q=ask1`);
@@ -179,7 +179,7 @@ test('a raw page tab keeps the policy and the bridge but no theme and no body ru
 		return found.length === 2 && found;
 	});
 	const [raw, themed] = frames.map((frame) => frame.getAttribute('srcdoc') ?? '');
-	const head = `<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src '${PAGE_BRIDGE_HASH}'; style-src 'unsafe-inline'; img-src data: ${ORIGIN}; media-src data: ${ORIGIN}; font-src data:"><meta name="viewport" content="width=device-width, initial-scale=1"><script>${PAGE_BRIDGE}</script>`;
+	const head = `<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src '${PAGE_BRIDGE_HASH}' '${PAGE_LINKS_HASH}'; style-src 'unsafe-inline'; img-src data: ${ORIGIN}; media-src data: ${ORIGIN}; font-src data:"><meta name="viewport" content="width=device-width, initial-scale=1"><script>${PAGE_LINKS}</script><script>${PAGE_BRIDGE}</script>`;
 	expect(raw).toBe(`${head}${mock}`);
 	expect(themed).toStartWith(head);
 	expect(themed).toMatch(/<style>:root \{ [^<]*\} body \{ margin: 16px;[^<]*<\/style><h1>Mock<\/h1>$/);

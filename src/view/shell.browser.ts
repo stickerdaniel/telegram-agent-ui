@@ -525,7 +525,7 @@ for (const engine of [chromium, webkit])
 			expect(await folded(still.page)).toEqual(CLOSED);
 		});
 
-		test('a folded link takes no tap and no focus: a tap or Enter on it opens the question alone, and Tab skips it and a hidden code block', async () => {
+		test('a tap on a link of the folded question opens the link alone, Enter on it opens the question, and Tab skips it and a hidden code block', async () => {
 			const code = `\n\n\`\`\`\n${'x'.repeat(300)}\n\`\`\``;
 			const { page: tab } = await open(stacked([2000, 2000]), { device: 'phone', question: `See [the docs](https://example.com/docs). ${LONG}${code}` });
 			await preview(tab, 0);
@@ -535,15 +535,12 @@ for (const engine of [chromium, webkit])
 			const link = await tab.locator('#question .link').boundingBox();
 			if (!link) throw new Error('link missing');
 			await tab.touchscreen.tap(link.x + link.width / 2, link.y + link.height / 2);
-			await settle(tab);
-			expect(await tab.evaluate(() => Reflect.get(window, 'opened'))).toEqual([]);
-			expect(await folded(tab)).toMatchObject({ expanded: 'true' });
-			await tab.locator('#ask').tap();
-			await settle(tab);
+			expect(await tab.evaluate(() => Reflect.get(window, 'opened'))).toEqual(['https://example.com/docs']);
+			expect(await folded(tab)).toMatchObject({ expanded: 'false' });
 			await tab.locator('#question .link').focus();
 			await tab.keyboard.press('Enter');
 			await settle(tab);
-			expect(await tab.evaluate(() => Reflect.get(window, 'opened'))).toEqual([]);
+			expect(await tab.evaluate(() => Reflect.get(window, 'opened'))).toEqual(['https://example.com/docs']);
 			expect(await folded(tab)).toMatchObject({ expanded: 'true' });
 		});
 
@@ -1091,6 +1088,61 @@ root.dataset.reach = [read(function () { return sessionStorage.getItem('__telegr
 				shown.push((await frame.locator('h1').textContent()) ?? '');
 			}
 			expect(shown).toEqual(pages.map(() => 'Ready'));
+		});
+
+		const LINKS = [
+			'<h1>A</h1><style>a { display: block; height: 40px; }</style>',
+			'<a id="web" href="https://github.com/acme/app/pull/1"><b id="nested">PR 1</b></a>',
+			'<a id="blank" href="https://github.com/acme/app/pull/2" target="_blank">PR 2</a>',
+			'<a id="chat" href="t.me/acme/3">Post 3</a>',
+			'<svg width="80" height="40"><a id="node" xlink:href="https://github.com/acme/app/pull/4"><rect width="80" height="40"/></a></svg>',
+			'<a id="code" href="javascript:void(0)">Code</a>',
+			'<a id="file" href="file:///etc/hosts">File</a>',
+			'<a id="path" href="/api/view">Path</a>',
+			'<a id="part" href="#r%C3%A9sum%C3%A9">Résumé</a><div style="height: 3000px"></div><p id="résumé">End</p><a id="up" href="#top">Top</a>',
+		].join('');
+		const opened = (tab: Page) => tab.evaluate(() => Reflect.get(window, 'opened'));
+
+		test.each([
+			['one page', [page(LINKS)]],
+			['several pages', [page(LINKS), page('<h1>B</h1>')]],
+			['a script page', [{ page: LINKS, script: true } as StoredContent]],
+		])('a tap on a web or Telegram link in %s opens it through Telegram, a part link scrolls, and any other link leaves the page in place', async (_, contents) => {
+			const { page: tab } = await open(contents.map((content, i) => ({ label: 'AB'[i] ?? '', content })), { device: 'phone' });
+			const frame = await preview(tab, 0);
+			for (const id of ['nested', 'blank', 'chat', 'node', 'code', 'file', 'path']) await frame.locator(`#${id}`).tap();
+			await tab.waitForFunction(() => Reflect.get(window, 'opened').length === 4);
+			expect(await opened(tab)).toEqual(['https://github.com/acme/app/pull/1', 'https://github.com/acme/app/pull/2', 'https://t.me/acme/3', 'https://github.com/acme/app/pull/4']);
+			expect(await frame.locator('h1').textContent()).toBe('A');
+			expect(context?.pages().length).toBe(1);
+			await frame.locator('#part').tap();
+			await frame.waitForFunction(() => scrollY > 0);
+			await frame.locator('#up').tap();
+			await frame.waitForFunction(() => scrollY === 0);
+		});
+
+		test('a script page opens a link while the browser reports a tap, and none otherwise', async () => {
+			const board = `<h1>A</h1><button id="go">Go</button><a id="own" href="https://example.com/own">Own</a> <a id="card" href="https://example.com/card">Card</a> <a id="late" href="#">Late</a><script>
+document.getElementById('go').addEventListener('click', function () { parent.postMessage({ type: 'view-link', href: 'https://example.com/go' }, '*'); });
+addEventListener('click', function (event) { if (event.target.id === 'own') event.preventDefault(); });
+document.getElementById('card').addEventListener('click', function (event) { event.stopPropagation(); });
+document.getElementById('late').addEventListener('click', function (event) { event.target.href = 'https://example.com/late'; event.target.target = 'own'; });
+</script>`;
+			const { page: tab } = await open([{ label: 'A', content: { page: board, script: true } }]);
+			const frame = await preview(tab, 0);
+			const active = (isActive: boolean) => tab.evaluate((isActive) => Object.defineProperty(navigator, 'userActivation', { configurable: true, value: { isActive } }) && undefined, isActive);
+			await active(false);
+			await frame.locator('#go').click();
+			await drain(tab);
+			expect(await opened(tab)).toEqual([]);
+			await active(true);
+			await frame.locator('#go').click();
+			await frame.locator('#own').click();
+			await frame.locator('#card').click();
+			await frame.locator('#late').click();
+			await tab.waitForFunction(() => Reflect.get(window, 'opened').length === 3);
+			expect(await opened(tab)).toEqual(['https://example.com/go', 'https://example.com/card', 'https://example.com/late']);
+			expect(await frame.locator('#late').getAttribute('target')).toBe('own');
 		});
 
 		test('a page runs the bridge alone: inline scripts, handlers, script links, nested content and an allowed host stay blocked, and the page reaches no launch data', async () => {

@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { mergeLabels } from '../core/labels.ts';
 import type { StoredView } from '../core/types.ts';
 import { BOT, ID, launchKey, MEDIA, MEDIA_KEY, memoryStorage, ORIGIN, raw, UPLOAD_KEY, USER } from './fixtures.ts';
-import { PAGE_BRIDGE_HASH } from './bridge.ts';
+import { PAGE_BRIDGE_HASH, PAGE_LINKS_HASH } from './bridge.ts';
 import { VIEW_TTL } from './client.ts';
 import { createViewHandler, type ViewHandlerConfig } from './handler.ts';
 import { MEDIA_WAIT, mediaPath, PLACEHOLDER_SVG } from './media.ts';
@@ -694,7 +694,7 @@ test('the shell carries one script, the policy with its sha256, and labels and t
 	const inline = executable[1]?.[2] ?? '';
 	const hash = createHash('sha256').update(inline).digest('base64');
 	expect(response.headers.get('Content-Security-Policy')).toBe(
-		`default-src 'none'; script-src 'sha256-${hash}' '${PAGE_BRIDGE_HASH}' https://telegram.org; style-src 'unsafe-inline'; img-src data: ${ORIGIN}; media-src data: ${ORIGIN}; font-src data:; connect-src 'self'; frame-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'`,
+		`default-src 'none'; script-src 'sha256-${hash}' '${PAGE_BRIDGE_HASH}' '${PAGE_LINKS_HASH}' https://telegram.org; style-src 'unsafe-inline'; img-src data: ${ORIGIN}; media-src data: ${ORIGIN}; font-src data:; connect-src 'self'; frame-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'`,
 	);
 	const blocks = Object.fromEntries(scripts.flatMap(([, attributes, body]) => (/id="(\w+)"/.exec(attributes ?? '')?.[1] ? [[/id="(\w+)"/.exec(attributes ?? '')?.[1], JSON.parse(body ?? '')]] : [])));
 	expect(blocks.labels.choose).toBe('Wähle </script><b>');
@@ -713,7 +713,7 @@ test('the shell of a view with a script page lists the hash of each inline scrip
 	const policyOf = async (query: string) => (await at.handle(raw(`GET /?${query} HTTP/1.1\nHost: views.example.com`))).headers.get('Content-Security-Policy') ?? '';
 	const plain = await policyOf(`v=${OTHER}`);
 	const hashes = ['document.title = "ran";', '\nlet a = 1;\n'].map((text) => `'sha256-${createHash('sha256').update(text).digest('base64')}'`);
-	expect(await policyOf(`v=${ID}`)).toBe(plain.replace(`'${PAGE_BRIDGE_HASH}'`, `'${PAGE_BRIDGE_HASH}' ${hashes.join(' ')}`));
+	expect(await policyOf(`v=${ID}`)).toBe(plain.replace(`'${PAGE_LINKS_HASH}'`, `'${PAGE_LINKS_HASH}' ${hashes.join(' ')}`));
 	expect(await policyOf('q=ask1')).toBe(plain);
 	expect((await open(at)).view).toEqual(view);
 });
