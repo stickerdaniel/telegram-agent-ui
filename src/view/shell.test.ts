@@ -90,7 +90,7 @@ test('a context that a storage shows after its view is asked for again, for up t
 	expect(never.clock).toEqual({ now: 10_000, asks: 10 });
 });
 
-const STATIC = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src '${PAGE_BRIDGE_HASH}' '${PAGE_LINKS_HASH}'; style-src https: 'unsafe-inline'; img-src https: data: blob:; media-src https: data: blob:; font-src https: data:">`;
+const STATIC = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src '${PAGE_BRIDGE_HASH}' '${PAGE_LINKS_HASH}'; style-src https: 'unsafe-inline'; img-src https: data: blob:; media-src https: data: blob:; font-src https: data:; connect-src data: blob:">`;
 const VARS = { background: '#101010', foreground: '#fafafa' };
 
 test('a page without scripts starts with the doctype, the policy that runs the scripts of the view alone, and the theme', () => {

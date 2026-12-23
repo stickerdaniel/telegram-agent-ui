@@ -191,7 +191,7 @@ function choiceId(bytes) {
 	return btoa(text).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
-var STATIC_POLICY = "default-src 'none'; script-src '" + BRIDGE_HASH + "' '" + LINKS_HASH + "'; style-src https: 'unsafe-inline'; img-src https: data: blob:; media-src https: data: blob:; font-src https: data:";
+var STATIC_POLICY = "default-src 'none'; script-src '" + BRIDGE_HASH + "' '" + LINKS_HASH + "'; style-src https: 'unsafe-inline'; img-src https: data: blob:; media-src https: data: blob:; font-src https: data:; connect-src data: blob:";
 
 function themeCss(vars, dark) {
 	var lines = Object.keys(vars).map(function (name) { return '--' + name + ': ' + vars[name] + ';'; }).join(' ');
@@ -923,8 +923,17 @@ function blockedNavigation(event) {
 	if (entry && event.effectiveDirective === 'frame-src') noteBlocked(entry, event.blockedURI);
 }
 
+function copyContact(entry, href) {
+	var address = href.replace(/^[^:]+:/, '').split('?')[0];
+	(navigator.clipboard ? navigator.clipboard.writeText(address) : Promise.reject()).then(
+		function () { note(entry, [placed(labels.viewCopied, '{address}', addressText(address))]); },
+		function () { noteBlocked(entry, href); }
+	);
+}
+
 function openContact(href) {
 	var entry = shownEntry();
+	if (entry && app.platform === 'ios') return copyContact(entry, href);
 	var left = false;
 	var leave = function () { left = true; };
 	window.addEventListener('blur', leave);
@@ -933,12 +942,7 @@ function openContact(href) {
 	setTimeout(function () {
 		window.removeEventListener('blur', leave);
 		document.removeEventListener('visibilitychange', leave);
-		if (left || !entry) return;
-		var address = href.replace(/^[^:]+:/, '').split('?')[0];
-		(navigator.clipboard ? navigator.clipboard.writeText(address) : Promise.reject()).then(
-			function () { note(entry, [placed(labels.viewCopied, '{address}', addressText(address))]); },
-			function () { noteBlocked(entry, href); }
-		);
+		if (!left && entry) copyContact(entry, href);
 	}, AWAY);
 }
 
@@ -1070,7 +1074,7 @@ function fill(panel, content, media, index) {
 		if (page) {
 			var frame = document.createElement('iframe');
 			frame.setAttribute('sandbox', SANDBOX);
-			frame.setAttribute('allow', 'fullscreen *; clipboard-write *; autoplay *');
+			frame.setAttribute('allow', 'fullscreen *; clipboard-write *; autoplay *; web-share *');
 			frame.setAttribute('allowfullscreen', '');
 			var entry = { frame: frame, page: resolveMedia(content.page, urls), raw: content.raw === true, script: content.script === true, index: index, ready: false, restored: false, timer: 0, notice: [] };
 			frame.addEventListener('load', function () {

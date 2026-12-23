@@ -153,8 +153,32 @@ function detour(node, name) {
 		else node.setAttribute(name, target);
 	};
 }
+function linkOf(event) { return event.composedPath().find(function (node) { return address(node) !== null; }); }
+function shares(link) { return saves(link) && navigator.maxTouchPoints > 0 && typeof navigator.share === 'function'; }
+function share(link) {
+	var name = link.getAttribute('download') || 'file';
+	new Promise(function (resolve, reject) {
+		var file = new XMLHttpRequest();
+		file.open('GET', address(link));
+		file.responseType = 'arraybuffer';
+		file.onload = function () { resolve(new File([file.response], name, { type: file.getResponseHeader('content-type') || '' })); };
+		file.onerror = reject;
+		file.send();
+	}).then(function (file) { return navigator.share({ files: [file] }); }).catch(function (error) { if (error.name !== 'AbortError') post({ type: 'view-link', href: name }); });
+}
 addEventListener('click', function (event) {
-	var link = event.composedPath().find(function (node) { return address(node) !== null; });
+	var link = linkOf(event);
+	if (!link || event.defaultPrevented || !shares(link)) return;
+	event.preventDefault();
+	share(link);
+});
+var click = HTMLElement.prototype.click;
+HTMLAnchorElement.prototype.click = function () {
+	if (!this.isConnected && shares(this)) share(this);
+	else click.call(this);
+};
+addEventListener('click', function (event) {
+	var link = linkOf(event);
 	if (!link || saves(link)) return;
 	var restore = detour(link, 'target');
 	setTimeout(function () {
@@ -214,7 +238,7 @@ var frame = location.search;
 addEventListener('pagehide', function () { post({ type: 'view-leave', frame: frame }); });
 })();`;
 
-export const PAGE_LINKS_HASH = 'sha256-FnkjVK7IQXhDc36q8WKErpw/iRCfrOv14kcFT+qm/XA=';
+export const PAGE_LINKS_HASH = 'sha256-jsUJuBVafLUekb2ctkPFcffT9X0ob3vddiF4+j7FRJU=';
 
 export const PAGE_STORAGE = `(function () {
 'use strict';

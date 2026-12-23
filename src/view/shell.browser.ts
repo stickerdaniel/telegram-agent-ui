@@ -95,6 +95,7 @@ for (const engine of [chromium, webkit])
 				if (url.href === 'https://telegram.org/probe.js') return route.fulfill({ contentType: 'text/javascript', body: "document.documentElement.dataset.probe = 'ran';" });
 				const remote = url.origin === ELSEWHERE ? REMOTE[url.pathname] : undefined;
 				if (remote) return route.fulfill({ ...remote, headers: { 'access-control-allow-origin': '*' } });
+				if (url.protocol === 'blob:') return route.continue();
 				if (url.origin !== ORIGIN) return route.abort();
 				if (opts.answer !== undefined && url.pathname === '/api/view') return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(opts.answer) });
 				if (opts.delayMedia && url.pathname.startsWith('/m/')) await new Promise((resolve) => setTimeout(resolve, opts.delayMedia));
@@ -1236,6 +1237,31 @@ document.getElementById('kept').addEventListener('submit', function (event) { ev
 			expect(await opened(tab)).toEqual(['https://example.com/docs/guide', 'https://example.com/faq', 'https://example.com/docs/search?q=cat']);
 		});
 
+		test('on a phone a download opens the share sheet, and a file it refuses shows its name', async () => {
+			const { page: tab } = await open(
+				scripted(`<h1>A</h1><a id="data" download="note.txt" href="data:text/plain,hello">Note</a><button id="made" onclick="table()">Table</button><script>
+function table() {
+	var link = document.createElement('a');
+	link.href = URL.createObjectURL(new Blob(['1,2'], { type: 'text/csv' }));
+	link.download = 'table.csv';
+	link.click();
+	URL.revokeObjectURL(link.href);
+}
+Object.defineProperty(navigator, 'maxTouchPoints', { value: 5 });
+Object.defineProperty(navigator, 'share', { configurable: true, value: async (data) => { document.documentElement.dataset.shared = data.files[0].name + ' ' + data.files[0].type + ' ' + (await data.files[0].text()); } });
+</script>`),
+			);
+			const frame = await preview(tab, 0);
+			await frame.locator('#data').click();
+			await frame.waitForFunction(() => document.documentElement.dataset.shared === 'note.txt text/plain hello');
+			await frame.locator('#made').click();
+			await frame.waitForFunction(() => document.documentElement.dataset.shared === 'table.csv text/csv 1,2');
+			expect(await noticeOf(tab)).toBeNull();
+			await frame.evaluate(() => Object.defineProperty(navigator, 'share', { value: () => Promise.reject(new TypeError('refused')) }));
+			await frame.locator('#made').click();
+			await tab.getByText('This link does not open here: table.csv').waitFor();
+		});
+
 		test('a form that its page handles stays with the page, a dialog closes, and any other form shows a line', async () => {
 			const { page: tab } = await open(scripted(FORMS));
 			const frame = await preview(tab, 0);
@@ -1316,6 +1342,17 @@ document.getElementById('kept').addEventListener('submit', function (event) { ev
 			await frame.waitForFunction(() => scrollY > 0);
 			await frame.locator('#up').tap();
 			await frame.waitForFunction(() => scrollY === 0);
+		});
+
+		test('in Telegram on iOS, which opens no mail address, a tap copies it at once', async () => {
+			const { page: tab } = await open([{ label: 'A', content: page('<h1>A</h1><a id="mail" href="mailto:dana@example.com?subject=Hi">Mail</a>') }], engine === chromium ? { permissions: ['clipboard-read', 'clipboard-write'] } : {});
+			await tab.evaluate(() => {
+				Reflect.set(Reflect.get(window, 'Telegram').WebApp, 'platform', 'ios');
+				Reflect.set(window, 'setTimeout', () => 0);
+			});
+			await (await preview(tab, 0)).locator('#mail').click();
+			await tab.locator('.notice', { hasText: 'dana@example.com' }).waitFor();
+			if (engine === chromium) expect(await noticeOf(tab)).toBe('Copied: dana@example.com');
 		});
 
 		test('a script page opens a link while the browser reports a tap, and offers it otherwise', async () => {
