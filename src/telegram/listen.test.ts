@@ -17,7 +17,7 @@ import { fileStore } from '../store/file.ts';
 import { memoryStore } from '../store/memory.ts';
 import { type FakeBotApi, fakeBotApi, TOKEN } from './fake-server.ts';
 import { fetchCall } from './fetch.ts';
-import { type Inbound, KEEP_CLOSED, LISTEN, listen, type ListenOptions, POLL_TIMEOUT, type Stopped } from './listen.ts';
+import { type Inbound, KEEP_CLOSED, LISTEN, listen, type ListenOptions, parseCursor, POLL_TIMEOUT, type Stopped } from './listen.ts';
 import { parseStoredMessage } from './messages.ts';
 
 PACING.interval = 0;
@@ -80,6 +80,7 @@ function start(
 }
 
 const longPoll = (server: FakeBotApi) => server.waitFor('getUpdates', (poll) => poll.payload.timeout === POLL_TIMEOUT);
+const cursorAfter = (store: Store, id: number) => until(async () => parseCursor(await store.get('cursor'))?.offset === id + 1, `the cursor after update ${id}`);
 
 test('a tap answers the question, shows the mark, moves the cursor and reaches onAnswer', async () => {
 	const { server, store, chat, delivered, stop } = start();
@@ -91,8 +92,7 @@ test('a tap answers the question, shows the mark, moves the cursor and reaches o
 	expect(delivered[0]).toMatchObject({ ref: 'q1', seq: 1, answer: { kind: 'choice', index: 1, label: 'Wait' }, delivery: 'q1:1' });
 	expect(server.messages.get(1001)?.reply_markup).toEqual({ inline_keyboard: [[{ text: 'Merge', callback_data: 'q:q1:0' }], [{ text: '✓ Wait', callback_data: 'q:q1:1', style: 'success' }]] });
 	expect(server.calls('answerCallbackQuery')[0]?.payload).toMatchObject({ text: '✓ Wait' });
-	await until(async () => isRecord(await store.get('cursor')), 'the cursor');
-	expect(await store.get('cursor')).toMatchObject({ v: 1, offset: update.update_id + 1 });
+	await cursorAfter(store, update.update_id);
 	await until(() => server.calls('getUpdates').some((call) => call.payload.offset === update.update_id + 1), 'a poll with the new offset');
 	const [first, ...later] = server.calls('getUpdates').map((poll) => poll.payload);
 	expect(first).toMatchObject({ timeout: 0, allowed_updates: ['message', 'callback_query'] });
@@ -144,8 +144,7 @@ test('the cursor moves only after handle: an update whose handle failed is fetch
 	expect(failed).toBe(true);
 	expect(logs.some((line) => line.includes(`update ${update.update_id} failed and is fetched again`))).toBe(true);
 	expect(parseQuestion(await store.get('q:q1'))).toMatchObject({ status: 'answered', seq: 1 });
-	await until(async () => isRecord(await store.get('cursor')), 'the cursor');
-	expect(await store.get('cursor')).toMatchObject({ offset: update.update_id + 1 });
+	await cursorAfter(store, update.update_id);
 });
 
 test('a second listener on one store gets no lease and never polls', async () => {
