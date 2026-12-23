@@ -175,6 +175,8 @@ export type Labels = {
 	secretLoading: string;
 	secretNote: string;
 	secretOptional: string;
+	secretShow: string;
+	secretMissing: string;
 	secretTooLong: string;
 	secretLeft: string;
 	secretLastMinute: string;
@@ -182,19 +184,31 @@ export type Labels = {
 	secretSending: string;
 	secretAgain: string;
 	secretClose: string;
-	secretKept: string;
-	secretDone: string;
-	secretUsed: string;
-	secretExpired: string;
-	secretUnanswered: string;
-	secretOffline: string;
+	secretUnsent: string;
 	secretUnknown: string;
-	secretNetwork: string;
 	secretBusy: string;
 	secretRejected: string;
 	secretLarge: string;
+	secretKept: string;
+	secretDone: string;
+	secretDoneNext: string;
+	secretSent: string;
+	secretEmpty: string;
+	secretUsed: string;
+	secretUsedNext: string;
+	secretUsedAt: string;
+	secretExpired: string;
+	secretExpiredNext: string;
+	secretUnanswered: string;
+	secretNotSent: string;
+	secretOffline: string;
+	secretOfflineNext: string;
+	secretNetwork: string;
+	secretNetworkNext: string;
 	secretDenied: string;
+	secretDeniedNext: string;
 	secretOutside: string;
+	secretOutsideNext: string;
 	secretUnused: string;
 	secretCancelled: string;
 	hintWords: readonly string[];
@@ -250,6 +264,8 @@ export const defaultLabels: Readonly<Labels> = Object.freeze({
 	secretLoading: 'Loading',
 	secretNote: 'Only the machine that asked can read what you send. It forgets it after {time}.',
 	secretOptional: '{label} (optional)',
+	secretShow: 'Show {label}',
+	secretMissing: 'Fill this in first',
 	secretTooLong: 'At most {count} characters',
 	secretLeft: '{time} left',
 	secretLastMinute: 'Under 1 min left',
@@ -257,19 +273,31 @@ export const defaultLabels: Readonly<Labels> = Object.freeze({
 	secretSending: 'Sending',
 	secretAgain: 'Try again',
 	secretClose: 'Close',
+	secretUnsent: 'Not sent, the machine that asked is offline.',
+	secretUnknown: 'No answer yet. This page sends it again by itself.',
+	secretBusy: 'Not sent, another submission is on its way. Try again in a moment.',
+	secretRejected: 'Not sent, the machine that asked could not open it.',
+	secretLarge: 'Not sent, this is too long. Shorten it.',
 	secretKept: 'What you typed is still here.',
-	secretDone: 'Received. The agent can continue.',
-	secretUsed: 'This form was already used at {time}.',
-	secretExpired: 'This form has expired.',
-	secretUnanswered: 'This form has expired without an answer. The message in the chat says Received if it arrived.',
-	secretOffline: 'The machine that asked is offline.',
-	secretUnknown: 'No answer yet. What you typed is sent again by itself.',
-	secretNetwork: 'No connection.',
-	secretBusy: 'Another submission is on its way. Try again in a moment.',
-	secretRejected: 'The machine that asked could not open it.',
-	secretLarge: 'This is too long to send. Shorten it.',
-	secretDenied: 'This form cannot be used here. Open it from the message in the chat.',
-	secretOutside: 'Open this form from its message in Telegram.',
+	secretDone: 'Received',
+	secretDoneNext: 'The agent can continue.',
+	secretSent: 'Sent',
+	secretEmpty: 'Left empty',
+	secretUsed: 'This form was already used',
+	secretUsedNext: 'It works once. If that was not you, reply in the chat.',
+	secretUsedAt: 'Used at {time}',
+	secretExpired: 'This form has expired',
+	secretExpiredNext: 'Nothing was sent. Reply in the chat if the agent still needs it.',
+	secretUnanswered: 'No answer came before the end. The message in the chat says Received if it arrived.',
+	secretNotSent: 'Not sent',
+	secretOffline: 'The machine that asked is offline',
+	secretOfflineNext: 'The form opens here once it is back.',
+	secretNetwork: 'No connection',
+	secretNetworkNext: 'This page tries again by itself.',
+	secretDenied: 'This form does not open',
+	secretDeniedNext: 'Open it again from its message in the chat, or ask for a new one there.',
+	secretOutside: 'This form opens in Telegram',
+	secretOutsideNext: 'Open it from its message in the chat.',
 	secretReceived: 'Received. It is forgotten after {time}.',
 	secretUnused: 'Expired. Nothing was received.',
 	secretCancelled: 'Cancelled. Nothing was received.',
