@@ -24,7 +24,7 @@ It runs on Node 20 or newer and on Bun. Create a bot with [@BotFather](https://t
 
 ```sh
 TELEGRAM_BOT_TOKEN=<token> telegram-agent-ui init
-# Open https://t.me/my_agent_bot?start=k2m4xa7qp3re on your phone and tap Start.
+# Open https://t.me/<your_bot>?start=k2m4xa7qp3re on your phone and tap Start.
 ```
 
 `listen` receives your taps and replies. Keep it running while agents ask:

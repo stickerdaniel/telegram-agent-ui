@@ -56,8 +56,8 @@ Bun imports the TypeScript sources. Node 20 and newer import the JavaScript and 
 
 ```sh
 telegram-agent-ui init
-# Open https://t.me/my_agent_bot?start=k2m4xa7qp3re on your phone and tap Start.
-# {"bot":{"id":222,"username":"my_agent_bot"},"chat":111,"users":[111],...}
+# Open https://t.me/<your_bot>?start=k2m4xa7qp3re on your phone and tap Start.
+# {"bot":{"id":222,"username":"<your_bot>"},"chat":111,"users":[111],...}
 ```
 
 `init` refuses with `conflict` while a listener of the bot runs, and keeps an `apiUrl` of an earlier config.
@@ -108,7 +108,7 @@ A view is content a message cannot show, opened from the message as a Telegram M
 
 ```sh
 telegram-agent-ui view deploy
-# {"origin":"https://telegram-agent-ui-222.you.workers.dev","worker":"telegram-agent-ui-222","kv":"9f2c...","theme":false,"rotated":false}
+# {"origin":"https://telegram-agent-ui-222.<you>.workers.dev","worker":"telegram-agent-ui-222","kv":"9f2c...","theme":false,"rotated":false}
 ```
 
 It deploys the Worker of the installed package as `telegram-agent-ui-<bot id>` with wrangler 4.164.0 through npx, creates its KV namespace once, and sets the bot id, the allowed users and the view labels of the config. The upload key and the media key are made once and kept in the config's `.env`; `--rotate-keys` replaces both, and every media URL signed before ends. `TELEGRAM_AGENT_UI_UPLOAD_KEY` and `TELEGRAM_AGENT_UI_MEDIA_KEY` in the environment win over `.env`: such keys are deployed as they are, rotated in the environment, and refused by `--rotate-keys`. `--route views.example.com/*` serves it on a whole host of your own domain, `--zone example.com` names the Cloudflare zone of that host when wrangler cannot infer it, `--account <id>` or `CLOUDFLARE_ACCOUNT_ID` picks one of several accounts, and `--theme <file>` takes a shadcn `cssVars` theme as JSON; `--no-theme` drops it. The origin, account, route and theme go into the config, and a later `view deploy` reuses them, so a sent button keeps its address.
@@ -119,7 +119,7 @@ It deploys the Worker of the installed package as `telegram-agent-ui-<bot id>` w
 
 ```sh
 telegram-agent-ui view put --title 'Settings page' --tab Compact mocks/compact.html --tab Wide mocks/wide.html
-# {"id":"Zr8kQ2vT0mN4xW6yB1cD3e","url":"https://telegram-agent-ui-222.you.workers.dev/?v=Zr8kQ2vT0mN4xW6yB1cD3e","expiresAt":1795583991071,"files":[...]}
+# {"id":"Zr8kQ2vT0mN4xW6yB1cD3e","url":"https://telegram-agent-ui-222.<you>.workers.dev/?v=Zr8kQ2vT0mN4xW6yB1cD3e","expiresAt":1795583991071,"files":[...]}
 telegram-agent-ui ask --view Zr8kQ2vT0mN4xW6yB1cD3e -o Compact -o Wide question.md
 ```
 
