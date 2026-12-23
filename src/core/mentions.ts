@@ -105,7 +105,7 @@ function readBlocks(node: unknown, found: Mentions, urls: string[]): string {
 		if (isString(value)) return value;
 		if (Array.isArray(value)) return value.map(read).join('');
 		if (!isRecord(value)) return '';
-		const { type, url, parse_mode: mode, caption } = value;
+		const { type, url } = value;
 		if (type === 'code' || type === 'pre' || type === 'mathematical_expression') return safe(read(value.text));
 		if (type === 'text_mention') found.ids.push(String(isRecord(value.user) ? value.user.id : undefined));
 		if (type === 'mention' && isString(value.username)) found.names.push(value.username.replace(/^@/, ''));
@@ -115,7 +115,6 @@ function readBlocks(node: unknown, found: Mentions, urls: string[]): string {
 		}
 		if (isString(type) && (Object.hasOwn(WRAPS, type) || type === 'text_mention' || type === 'date_time' || type === 'custom_emoji')) return `${JOIN}${read(value.text ?? value.alternative_text)}${JOIN}`;
 		const { type: _type, media: _media, ...fields } = value;
-		if (isString(caption) && isString(mode)) fields.caption = mode === 'HTML' ? readHtml(caption) : caption.replace(/[*~|\\\x60]/g, JOIN);
 		return ` ${Object.values(fields).map(read).join(' ')} `;
 	};
 	return read(node);
