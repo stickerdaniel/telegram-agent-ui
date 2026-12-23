@@ -72,7 +72,7 @@ function expire(question: Question, now: number, labels: Labels): Question {
 
 function answered(question: Extract<Question, { status: 'open' | 'answered' }>, answer: Answer, by: User, now: number, key: string): Extract<Question, { status: 'answered' }> {
 	const { status, ...rest } = question;
-	const previous = status === 'answered' ? question.answer : undefined;
+	const previous = status === 'answered' && question.by.id === by.id ? question.answer : undefined;
 	return {
 		...rest,
 		status: 'answered',
@@ -113,7 +113,7 @@ function take(question: Taking, answer: Choice, by: User, now: number, key: stri
 	return { question: { ...next, shown: raise(question.shown) }, handled: handledAnswer(next) };
 }
 
-const decides = (question: Taking, by: User) => [undefined, by.id].includes(deciderOf(question));
+const decides = (question: Taking, by: User) => [undefined, by.id].includes(deciderOf(question.spec));
 
 const lastOf = (question: Taking, by: User): Answer | undefined => (decides(question, by) ? (question.status === 'answered' ? question.answer : undefined) : question.votes?.find((vote) => vote.by.id === by.id)?.answer);
 
@@ -314,7 +314,7 @@ export function reduce(question: Question | undefined, event: QuestionEvent, ctx
 		if (question) return { question: expire(question, ctx.now, labels), calls: [] };
 		const { spec, ref, chat, topic, viewOrigin, allow, expiresAt, meta } = event;
 		checkSpec(spec, { ref, viewOrigin: spec.view !== undefined ? viewOrigin : undefined });
-		const decider = deciderOf({ spec });
+		const decider = deciderOf(spec);
 		if (decider !== undefined && !allow.includes(decider)) refuse(`the decider ${decider} is none of the users who may answer: ${allow.join(', ')}`);
 		const asked: Question = {
 			v: 1,

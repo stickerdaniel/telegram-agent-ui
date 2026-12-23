@@ -100,6 +100,7 @@ describe('parseQuestion', () => {
 			expect(question.votes).toMatchObject([{ by: { id: 112 }, answer: { index: 1 } }]);
 			expect(parseQuestion(JSON.parse(JSON.stringify(question)))).toEqual(question);
 		}
+		expect(parseQuestion({ ...JSON.parse(JSON.stringify(decided)), by: { id: 112 } })).toBeUndefined();
 	});
 
 	test('keeps well-formed rich blocks and a resolved body of the same form', () => {

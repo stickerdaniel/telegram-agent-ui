@@ -22,7 +22,7 @@ export function parseQuestion(value: unknown): Question | undefined {
 	if (!answerSpec || specIssue(spec) !== undefined) return undefined;
 	if ((viewOrigin !== undefined) !== (spec.view !== undefined) || (viewOrigin !== undefined && !isOrigin(viewOrigin))) return undefined;
 
-	const decider = deciderOf({ spec: { ...spec, answer: answerSpec } });
+	const decider = deciderOf({ answer: answerSpec });
 	if (decider !== undefined && !allow.includes(decider)) return undefined;
 
 	const isOwnSent = (value: unknown): value is Sent =>
@@ -37,6 +37,7 @@ export function parseQuestion(value: unknown): Question | undefined {
 	if (!optional((body: unknown): body is Body => isBody(body) && sameForm(body, spec.body) && questionBodyIssue(body) === undefined)(resolved)) return undefined;
 	if (answer !== undefined && sent === undefined) return undefined;
 	if ((answer === undefined) !== (by === undefined) || (answer === undefined) !== (answeredAt === undefined)) return undefined;
+	if (decider !== undefined && by !== undefined && by.id !== decider) return undefined;
 	if (previous !== undefined && (answer === undefined || seq < 2)) return undefined;
 	if (bindingOwed !== undefined && (bindingOwed !== true || status !== 'closed')) return undefined;
 

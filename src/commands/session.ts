@@ -149,7 +149,7 @@ async function fakeSession(context: Context, dir: string, onAnswer: ((answer: De
 	const scenario = name !== undefined && isScenario(name) ? name : undefined;
 	await mkdir(dir, { recursive: true });
 	const store = fileStore(join(dir, 'store'));
-	await writeListener(store, { heartbeat: Date.now(), ...(scenario === 'no-listener' ? { stopped: 'fake mode: no-listener' } : {}) });
+	await writeListener(store, { heartbeat: Date.now(), deciders: true, ...(scenario === 'no-listener' ? { stopped: 'fake mode: no-listener' } : {}) });
 	const call = recorder(join(dir, 'calls.jsonl'), store, scenario, context.command);
 	const views = scenario === 'no-view-host' ? undefined : fakeViews(join(dir, 'views'), join(dir, 'views.jsonl'), context.command, scenario);
 	const config: Config = views ? FAKE_CONFIG : { ...FAKE_CONFIG, views: {} };

@@ -165,7 +165,7 @@ async function run(options: ListenOptions, push: { metaKeys: string[] } | undefi
 
 	const previous = parseListener(await store.get(LISTENER_KEY));
 	let polled = previous?.polled ?? previous?.heartbeat;
-	const record = (extra: { stopped?: string } = {}) => ({ heartbeat: now(), ...(polled !== undefined ? { polled } : {}), ...(push ? { push } : {}), ...extra });
+	const record = (extra: { stopped?: string } = {}) => ({ heartbeat: now(), deciders: true as const, ...(polled !== undefined ? { polled } : {}), ...(push ? { push } : {}), ...extra });
 	let writing: Promise<void> = Promise.resolve();
 	const write = (extra: { stopped?: string } = {}) => {
 		writing = writing.then(() => writeListener(store, record(extra))).catch((error: unknown) => log(`the listener record was not stored: ${describe(error)}`));

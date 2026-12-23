@@ -123,7 +123,7 @@ pre, code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-si
 .gallery img, .gallery video { display: block; width: 100%; height: auto; max-height: 70vh; object-fit: contain; border-radius: var(--radius); background: var(--muted); }
 .gallery figcaption { margin-top: 6px; color: var(--muted-foreground); font-size: 14px; overflow-wrap: anywhere; }
 #picks { flex: none; max-height: 30%; overflow-y: auto; padding: 8px 16px 4px; font-size: 14px; line-height: 20px; overflow-wrap: anywhere; }
-#picks p { margin: 0 0 4px; white-space: pre-line; }
+#picks p { margin: 0 0 4px; }
 .hint, .notice { flex: none; margin: 0; padding: 8px 16px 12px; color: var(--muted-foreground); font-size: 13px; text-align: center; overflow-wrap: anywhere; }
 .hint[hidden], .notice[hidden] { display: none; }
 .notice .link { font-size: 15px; }

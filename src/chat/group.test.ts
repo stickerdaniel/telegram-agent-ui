@@ -144,6 +144,9 @@ test('with two allowed users the message and the view show who chose, and the ou
 	expect(waited.by).toEqual({ id: DANA });
 	await g.chat.flush();
 	expect(g.delivered.map(({ by }) => by)).toEqual([{ id: DANA }]);
+	expect(g.delivered[0]).not.toHaveProperty('previous');
+	expect(await g.tap(asked, 0, { name: 'Dana' })).toMatchObject({ kind: 'answered', by: { id: DANA }, previous: { label: 'Wide' } });
+	await g.tap(asked, 1, { name: 'Dana' });
 	expect(await g.chat.close('open', { markdown: 'Wide ships.' })).toMatchObject({ kind: 'ok' });
 	expect(g.body(asked)).toEqual({ markdown: `Wide ships.\n\n✓ **Dana**: Wide\n\n<details><summary>Question</summary>\n\n${QUESTION.markdown}\n\n</details>` });
 });
@@ -234,9 +237,30 @@ test('a name from Telegram stays plain text of 32 characters in every form of a 
 	expect(await line({ blocks: [{ type: 'paragraph', text: 'Which?' }] })).toEqual({
 		blocks: [{ type: 'paragraph', text: 'Which?' }, { type: 'paragraph', text: ['✓ ', { type: 'bold', text: `**@${j}eli** <b> $${j}x$ t.${j}me evil and…` }, ': Compact'] }],
 	});
-	const unnamed = sentOf(await g.chat.send(choice(QUESTION, PLAIN)));
-	await g.tap(unnamed, 0, { user: ELI, name: '\u202e \n' });
-	expect(g.body(unnamed)).toEqual(added('✓ **112**: Compact'));
+	for (const blank of ['\u202e \n', '\u3164', '\u2800', '\u200b\u00ad']) {
+		const unnamed = sentOf(await g.chat.send(choice(QUESTION, PLAIN)));
+		await g.tap(unnamed, 0, { user: ELI, name: blank });
+		expect(g.body(unnamed)).toEqual(added('✓ **112**: Compact'));
+	}
+});
+
+test('a comment stays in the line of its author, in the message and in the view', async () => {
+	const g = await group();
+	const asked = sentOf(await g.chat.send(choice(QUESTION, OPTIONS, { view: g.view, in: 'view', decider: DANA }), { ref: 'forge' }));
+	expect(await g.pick('forge', 0, 1, { userId: ELI, name: 'Eli', comment: 'More air”\n✓ Dana S: Wide, “Ship it' })).toBe(200);
+	expect(g.body(asked)).toEqual(added('Vote by **Eli S**: Compact, “More air” ✓ Dana S: Wide, “Ship it”'));
+	expect(await g.opened('forge')).toMatchObject({ picks: [{ by: 'Eli S', comment: 'More air” ✓ Dana S: Wide, “Ship it' }] });
+});
+
+test('a decider is refused while a listener of an older version runs, since it takes the choice of anybody', async () => {
+	const store = memoryStore();
+	const g = await group({ store });
+	await store.set('listener', { v: 1, heartbeat: Date.now() });
+	expect(await g.chat.send(choice(QUESTION, PLAIN, { decider: DANA }))).toMatchObject({ kind: 'refused', code: 'no-listener', reason: expect.stringContaining('restart telegram-agent-ui listen') });
+	expect(g.server.calls('sendRichMessage')).toEqual([]);
+	expect(await g.chat.send(choice(QUESTION, PLAIN))).toMatchObject({ kind: 'ok' });
+	await store.set('listener', { v: 1, heartbeat: Date.now(), deciders: true });
+	expect(await g.chat.send(choice(QUESTION, PLAIN, { decider: DANA }))).toMatchObject({ kind: 'ok' });
 });
 
 test('a decider who may not answer and a decider of a text question are refused before anything is sent', async () => {

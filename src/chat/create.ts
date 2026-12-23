@@ -3,7 +3,7 @@ import { classify } from '../core/classify.ts';
 import { isBody, isSent } from '../core/guards.ts';
 import { mergeLabels } from '../core/labels.ts';
 import { parseQuestion } from '../core/parse.ts';
-import { identity, isGroup, isShared, picksOf, votesOf } from '../core/people.ts';
+import { deciderOf, identity, isGroup, isShared, picksOf, votesOf } from '../core/people.ts';
 import { locate, RECHECK_DELAY, reduce } from '../core/reduce.ts';
 import { bindingOf, inView, kindOf, render, renderEdit } from '../core/render.ts';
 import { isOrigin, REF, VIEW_ID } from '../core/shape.ts';
@@ -35,7 +35,7 @@ import {
 	type Warning,
 } from '../core/types.ts';
 import { DEADLINES, deadlineOf, messageIds, NO_ANSWER, paced, RETRY_WINDOW, replyingTo, START_WINDOW, sleep, within } from './calls.ts';
-import { DELIVERY_ATTEMPTS, LISTENER_KEY, listenerStatus, readRenewed, renew, spent } from './listener.ts';
+import { parseListener, DELIVERY_ATTEMPTS, LISTENER_KEY, listenerStatus, readRenewed, renew, spent } from './listener.ts';
 
 export type Delivered = Extract<Handled, { kind: 'answered' }> & { delivery: string };
 
@@ -443,7 +443,10 @@ export function createChat(io: ChatIO): Chat {
 				const { question: stored, held: taken } = await load(ref);
 				if (taken) return stored && sameJson(stored.spec, asked.spec) ? held(stored, steps, warnings) : refused('ref-conflict', `the ref ${ref} belongs to another question`);
 				if (asked.status === 'closed') return refused('closed', 'expiresAt has passed');
-				if (needsListener && !listenerStatus(await store.get(LISTENER_KEY), now()).alive) return refused('no-listener', 'no listener is alive to receive the answer');
+				const listener = await store.get(LISTENER_KEY);
+				const { alive } = listenerStatus(listener, now());
+				if (needsListener && !alive) return refused('no-listener', 'no listener is alive to receive the answer');
+				if (alive && deciderOf(asked.spec) !== undefined && !parseListener(listener)?.deciders) return refused('no-listener', 'the running listener is of an older version, which takes the choice of anybody: restart telegram-agent-ui listen');
 				const viewOnly = inView(asked.spec.answer);
 				const lacking = (await groupRefusal(asked.spec)) ?? (viewOnly ? undefined : await tabRefusal(asked.spec));
 				if (lacking) return lacking;
