@@ -124,16 +124,24 @@ export const PAGE_BRIDGE_HASH = 'sha256-62YhffcvkfiEOkQ6fNnkw0VONR189GEtV3rgujGA
 
 export const PAGE_LINKS = `(function () {
 'use strict';
+function address(node) {
+	if (!(node instanceof Element) || !node.matches('a, area')) return null;
+	var href = node.getAttribute('href');
+	return href === null ? node.getAttributeNS('http://www.w3.org/1999/xlink', 'href') : href;
+}
 addEventListener('click', function (event) {
-	var link = event.composedPath().find(function (node) { return node instanceof Element && node.matches('a[href], area[href]'); });
+	var link = event.composedPath().find(function (node) { return address(node) !== null; });
 	if (!link) return;
-	var href = link.getAttribute('href').trim();
 	var target = link.getAttribute('target');
 	link.setAttribute('target', '_blank');
 	setTimeout(function () {
-		if (target === null) link.removeAttribute('target');
-		else link.setAttribute('target', target);
-		if (event.defaultPrevented) return;
+		if (link.getAttribute('target') === '_blank') {
+			if (target === null) link.removeAttribute('target');
+			else link.setAttribute('target', target);
+		}
+		var href = address(link);
+		if (event.defaultPrevented || href === null) return;
+		href = href.trim();
 		if (href.charAt(0) !== '#') return parent.postMessage({ type: 'view-link', href: href }, '*');
 		var name = href.slice(1);
 		try { name = decodeURIComponent(name); } catch (error) {}
@@ -144,4 +152,4 @@ addEventListener('click', function (event) {
 }, true);
 })();`;
 
-export const PAGE_LINKS_HASH = 'sha256-QdEDjOr9ThNtC+Yo+3ElgNaKabbZ6T6FYZSmwbPb+P0=';
+export const PAGE_LINKS_HASH = 'sha256-/O5vxjMDWzaTBlz+lrabJsPDjapF7GwCN9vQRZz3oJU=';

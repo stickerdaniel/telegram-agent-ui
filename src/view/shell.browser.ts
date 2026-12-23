@@ -1095,6 +1095,7 @@ root.dataset.reach = [read(function () { return sessionStorage.getItem('__telegr
 			'<a id="web" href="https://github.com/acme/app/pull/1"><b id="nested">PR 1</b></a>',
 			'<a id="blank" href="https://github.com/acme/app/pull/2" target="_blank">PR 2</a>',
 			'<a id="chat" href="t.me/acme/3">Post 3</a>',
+			'<svg width="80" height="40"><a id="node" xlink:href="https://github.com/acme/app/pull/4"><rect width="80" height="40"/></a></svg>',
 			'<a id="code" href="javascript:void(0)">Code</a>',
 			'<a id="file" href="file:///etc/hosts">File</a>',
 			'<a id="path" href="/api/view">Path</a>',
@@ -1109,9 +1110,9 @@ root.dataset.reach = [read(function () { return sessionStorage.getItem('__telegr
 		])('a tap on a web or Telegram link in %s opens it through Telegram, a part link scrolls, and any other link leaves the page in place', async (_, contents) => {
 			const { page: tab } = await open(contents.map((content, i) => ({ label: 'AB'[i] ?? '', content })), { device: 'phone' });
 			const frame = await preview(tab, 0);
-			for (const id of ['nested', 'blank', 'chat', 'code', 'file', 'path']) await frame.locator(`#${id}`).tap();
-			await tab.waitForFunction(() => Reflect.get(window, 'opened').length === 3);
-			expect(await opened(tab)).toEqual(['https://github.com/acme/app/pull/1', 'https://github.com/acme/app/pull/2', 'https://t.me/acme/3']);
+			for (const id of ['nested', 'blank', 'chat', 'node', 'code', 'file', 'path']) await frame.locator(`#${id}`).tap();
+			await tab.waitForFunction(() => Reflect.get(window, 'opened').length === 4);
+			expect(await opened(tab)).toEqual(['https://github.com/acme/app/pull/1', 'https://github.com/acme/app/pull/2', 'https://t.me/acme/3', 'https://github.com/acme/app/pull/4']);
 			expect(await frame.locator('h1').textContent()).toBe('A');
 			expect(context?.pages().length).toBe(1);
 			await frame.locator('#part').tap();
@@ -1121,10 +1122,11 @@ root.dataset.reach = [read(function () { return sessionStorage.getItem('__telegr
 		});
 
 		test('a script page opens a link while the browser reports a tap, and none otherwise', async () => {
-			const board = `<h1>A</h1><button id="go">Go</button><a id="own" href="https://example.com/own">Own</a> <a id="card" href="https://example.com/card">Card</a><script>
+			const board = `<h1>A</h1><button id="go">Go</button><a id="own" href="https://example.com/own">Own</a> <a id="card" href="https://example.com/card">Card</a> <a id="late" href="#">Late</a><script>
 document.getElementById('go').addEventListener('click', function () { parent.postMessage({ type: 'view-link', href: 'https://example.com/go' }, '*'); });
 addEventListener('click', function (event) { if (event.target.id === 'own') event.preventDefault(); });
 document.getElementById('card').addEventListener('click', function (event) { event.stopPropagation(); });
+document.getElementById('late').addEventListener('click', function (event) { event.target.href = 'https://example.com/late'; event.target.target = 'own'; });
 </script>`;
 			const { page: tab } = await open([{ label: 'A', content: { page: board, script: true } }]);
 			const frame = await preview(tab, 0);
@@ -1137,8 +1139,10 @@ document.getElementById('card').addEventListener('click', function (event) { eve
 			await frame.locator('#go').click();
 			await frame.locator('#own').click();
 			await frame.locator('#card').click();
-			await tab.waitForFunction(() => Reflect.get(window, 'opened').length === 2);
-			expect(await opened(tab)).toEqual(['https://example.com/go', 'https://example.com/card']);
+			await frame.locator('#late').click();
+			await tab.waitForFunction(() => Reflect.get(window, 'opened').length === 3);
+			expect(await opened(tab)).toEqual(['https://example.com/go', 'https://example.com/card', 'https://example.com/late']);
+			expect(await frame.locator('#late').getAttribute('target')).toBe('own');
 		});
 
 		test('a page runs the bridge alone: inline scripts, handlers, script links, nested content and an allowed host stay blocked, and the page reaches no launch data', async () => {
