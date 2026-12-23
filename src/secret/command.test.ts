@@ -350,6 +350,43 @@ if (NODE_MAJOR !== undefined && NODE_MAJOR < 22) {
 			expect(parsed(await secret('forget', id))).toMatchObject({ code: 'unknown-secret' });
 		});
 
+		const ended = (at: { holder: () => number }) => until(() => !alive(at.holder()), 5_000, 'the end of the holder');
+
+		test('forget ends the holder while the command of --on-received still runs', async () => {
+			const at = await received(undefined, { args: ['--on-received', 'touch started; sleep 25'] });
+			await until(() => existsSync(join(at.work, 'started')), 15_000, 'the command');
+			await at.secret('forget', at.id);
+			await ended(at);
+		});
+
+		test('the end of the minutes ends the holder while Telegram holds the edit back', async () => {
+			const at = await received(undefined, { before: ({ server }) => void server.stall('editMessageText') });
+			await at.server.waitFor('editMessageText');
+			at.ahead(2 * HOUR + 1_000);
+			await ended(at);
+		});
+
+		test('the end of the minutes ends the holder while a stopped secret wait is still connected', async () => {
+			const at = await waiting();
+			const { child } = at.start(['secret', 'wait', at.id, '--seconds', '50']);
+			await at.heardWait();
+			child.kill('SIGSTOP');
+			at.relay.submit(newSid(), await at.form.sealed({ password: VALUE }));
+			expect(parsed(await at.secret('wait', at.id, '--seconds', '50'))).toMatchObject({ status: 'received' });
+			at.ahead(2 * HOUR + 1_000);
+			await ended(at);
+			child.kill('SIGKILL');
+		});
+
+		test('forget during the confirmation ends the holder at once', async () => {
+			const at = await waiting();
+			at.relay.on.received = () => 'silent';
+			at.relay.submit(newSid(), await at.form.sealed({ password: VALUE }));
+			await at.frame();
+			await at.secret('forget', at.id);
+			await until(() => !alive(at.holder()), 3_000, 'the end of the holder');
+		});
+
 		test.each(['SIGTERM', 'SIGINT', 'SIGHUP', 'SIGKILL'] as const)('after %s to the holder run gets nothing', async (signal) => {
 			const { run, holder } = await received();
 			process.kill(holder(), signal);

@@ -124,7 +124,7 @@ export function openLink(form: SecretForm, origin: string): SecretLink {
 		connected: connected.promise,
 		ending: ending.promise,
 		cancel() {
-			if (!taken) end({ status: 'cancelled' });
+			end({ status: 'cancelled' });
 		},
 	};
 }

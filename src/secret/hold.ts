@@ -11,6 +11,7 @@ import { encode } from './seal.ts';
 const REQUEST_LENGTH = 1_000;
 const ANSWER_WINDOW = 5_000;
 const SHORTEST_WAIT = 500;
+const LAST_WORDS = 100;
 const SOCKET_PATH_BYTES = 103;
 const FOLDER = 'telegram-agent-ui';
 
@@ -96,7 +97,8 @@ export async function openHold(root: string): Promise<Hold> {
 		for (const socket of waiting) socket.destroy();
 		running?.destroy();
 		rmSync(path, { force: true });
-		server.close(() => ended.resolve(undefined));
+		server.close();
+		setTimeout(() => ended.resolve(undefined), LAST_WORDS);
 	}
 	function expire(): void {
 		if (held && Date.now() >= held.until) close();

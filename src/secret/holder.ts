@@ -1,5 +1,8 @@
+import { spawn } from 'node:child_process';
 import { writeSync } from 'node:fs';
+import { extname } from 'node:path';
 import { createInterface } from 'node:readline';
+import { fileURLToPath } from 'node:url';
 import { sendForm } from '../chat/create.ts';
 import { sleep } from '../chat/calls.ts';
 import { mergeLabels } from '../core/labels.ts';
@@ -16,6 +19,7 @@ import { openLink, registerForm } from './link.ts';
 import { closedBody, openBody } from './message.ts';
 
 const REPEAT = { tries: 5, pause: 30_000 };
+const HANDOVER = 2_000;
 const CANCELLED = { error: 'refused', code: 'cancelled', message: 'the request was cancelled, and no value is held' } as const;
 
 const stop = new AbortController();
@@ -51,6 +55,18 @@ async function repeated(attempt: () => Promise<boolean>, over: Promise<unknown>)
 		if (left > 1) await Promise.race([sleep(REPEAT.pause), over]);
 		if (ended) return;
 	}
+}
+
+function handOver(sent: Sent, body: Body): Promise<void> {
+	const here = fileURLToPath(import.meta.url);
+	const closer = spawn(process.execPath, [fileURLToPath(new URL(`closer${extname(here)}`, import.meta.url))], { detached: true, stdio: ['pipe', 'ignore', 'ignore'] });
+	closer.unref();
+	const written = new Promise<void>((resolve) => {
+		closer.on('error', () => resolve());
+		closer.stdin.on('error', () => resolve());
+		closer.stdin.end(JSON.stringify({ sent, body }), () => resolve());
+	});
+	return Promise.race([written, sleep(HANDOVER)]);
 }
 
 async function hosted({ config }: Session): Promise<{ origin: string; uploadKey: string }> {
@@ -100,26 +116,20 @@ async function serve({ spec, topic, replyTo, onReceived }: HoldJob, { session, h
 	const outcome = await sendForm(session.chat, openBody(spec, labels), { text: labels.secretButton, url }, { ...(topic !== undefined ? { topic } : {}), ...(replyTo !== undefined ? { replyTo } : {}) });
 	const sent: Sent | undefined = outcome.kind === 'ok' ? outcome.sent : undefined;
 	if (!sent) return tell(fromOutcome(outcome, () => ({})));
-	const show = (body: Body) => async () => {
-		const edited = await session.chat.edit(sent, body);
-		return edited.kind === 'ok';
-	};
 	if (!quit.signal.aborted) tell(done({ status: 'waiting', id: hold.id, sent, expiresAt: form.exp * 1000 }));
 
 	const ending = await link.ending;
 	if (ending.status === 'received' && (await known.promise) && hold.keep(ending.values, ending.at + spec.minutes * 60_000)) {
 		const fields = Object.keys(ending.values);
-		await Promise.all([
-			repeated(show(closedBody(spec, 'received', labels)), hold.ended),
-			...(onReceived !== undefined ? [repeated(() => runShell(onReceived, { sent, fields }).then(() => true), hold.ended)] : []),
-			hold.ended,
-		]);
+		void handOver(sent, closedBody(spec, 'received', labels));
+		if (onReceived !== undefined) void repeated(() => runShell(onReceived, { sent, fields }).then(() => true), hold.ended);
+		await hold.ended;
 		return;
 	}
 	const status = ending.status === 'expired' ? 'expired' : 'cancelled';
 	hold.end({ status });
 	tell(failed(CANCELLED));
-	await repeated(show(closedBody(spec, status, labels)), aborted(stop.signal));
+	await Promise.all([handOver(sent, closedBody(spec, status, labels)), hold.ended]);
 }
 
 const given = await job.promise;
