@@ -672,7 +672,7 @@ export function createChat(io: ChatIO): Chat {
 				return shapeRefusal(error);
 			}
 			const joined = body && (await mentionRefusal(questionBody(next, labels, false).body));
-			if (joined) return joined;
+			if (joined) return { ...joined, reason: `${joined.reason}. The name comes from the question, which the closed message folds in. A close without a result works` };
 			return stated(await settle(await show(await save(question, next))));
 		});
 	}
