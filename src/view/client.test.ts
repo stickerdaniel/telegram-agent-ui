@@ -170,10 +170,10 @@ test('a comment marker inside a quoted attribute opens no comment, and a later i
 test('a page publishes the images of quoted, unquoted and entity-encoded src and poster attributes, through the same roots', async () => {
 	const at = project();
 	writeFileSync(join(at.dir, 'shots', 'a&b.png'), MEDIA.png);
-	const page = '<!-- <img src=missing.png> --><img alt="x src=missing.png" src=shots/a.png><video poster=shots/b.jpg></video><img src="shots/a&amp;b.png"><img SRC = \'shots/a.png\'>';
+	const page = '<!-- <img src=missing.png> --><img alt="x src=missing.png" src=shots/a.png><video poster = shots/b.jpg></video><img src="shots/a&amp;b.png"><img SRC = \'shots/a.png\'>';
 	const ready = await prepared({ tabs: [{ label: 'Mock', content: { page, base: at.dir } }] }, at.roots);
 	expect(ready.prepared.view.tabs[0]?.content).toEqual({
-		page: '<!-- <img src=missing.png> --><img alt="x src=missing.png" src=media:0><video poster=media:1></video><img src="media:2"><img SRC = \'media:0\'>',
+		page: '<!-- <img src=missing.png> --><img alt="x src=missing.png" src=media:0><video poster =media:1></video><img src="media:2"><img SRC = \'media:0\'>',
 	});
 	expect(ready.prepared.media.map((item) => item.type)).toEqual(['image/png', 'image/jpeg', 'image/png']);
 	writeFileSync(join(at.dir, '.env.png'), MEDIA.png);

@@ -205,6 +205,14 @@ for (const engine of [chromium, webkit])
 					return Math.round((scroller.scrollTop / (scroller.scrollHeight - scroller.clientHeight)) * 100);
 				}, id),
 			);
+		async function follow(tab: Page, indexes: number[], percent: number) {
+			for (const index of indexes) {
+				await (await preview(tab, index)).waitForFunction((percent) => {
+					const { scrollTop, scrollHeight, clientHeight } = document.scrollingElement ?? document.body;
+					return Math.round((scrollTop / (scrollHeight - clientHeight)) * 100) === percent;
+				}, percent);
+			}
+		}
 		async function scrollIn(tab: Page, index: number, top: number, id?: string) {
 			await (await preview(tab, index)).evaluate(
 				([top, id]) =>
@@ -298,7 +306,7 @@ for (const engine of [chromium, webkit])
 			const { page: tab } = await open(stacked([3000, 1500, 6000]), { device: 'phone' });
 			await preview(tab, 0);
 			await scrollToShare(tab, 0, 0.4);
-			expect([await share(tab, 1), await share(tab, 2)]).toEqual([40, 40]);
+			await follow(tab, [1, 2], 40);
 			await tab.getByRole('tab', { name: 'B', exact: true }).click();
 			await settled(tab, 'B');
 			expect(await share(tab, 1)).toBe(40);
@@ -306,6 +314,7 @@ for (const engine of [chromium, webkit])
 			await settled(tab, 'C');
 			expect(await share(tab, 2)).toBe(40);
 			await scrollIn(tab, 2, 0);
+			await follow(tab, [1], 0);
 			await scrollIn(tab, 0, 500);
 			expect(await share(tab, 0)).toBeGreaterThan(0);
 			expect([await share(tab, 1), await share(tab, 2)]).toEqual([0, 0]);
@@ -993,7 +1002,7 @@ for (const engine of [chromium, webkit])
 			const { page: tab } = await open(tabs, { device: 'phone', holdImages: images.promise, media: [{ type: 'image/png', bytes: MEDIA.png }] });
 			const shown = await preview(tab, 0);
 			await scrollToShare(tab, 0, 0.4);
-			expect(await share(tab, 1)).toBe(40);
+			await follow(tab, [1], 40);
 			expect(await shown.evaluate(() => document.images[0]?.complete)).toBe(false);
 			images.resolve();
 			await shown.waitForFunction(() => document.images[0]?.complete, undefined, { polling: 100, timeout: 10_000 });
@@ -1016,7 +1025,7 @@ for (const engine of [chromium, webkit])
 			await darken(tab);
 			for (const index of [0, 1]) await (await preview(tab, index)).waitForFunction(() => getComputedStyle(document.documentElement).colorScheme === 'dark', undefined, { polling: 100 });
 			expect(await frame.locator('#field').inputValue()).toBe('half a sentence');
-			expect([await share(tab, 0), await share(tab, 1)]).toEqual([40, 40]);
+			await follow(tab, [0, 1], 40);
 		});
 
 		test('a theme change leaves a raw page as its file has it', async () => {
@@ -1238,11 +1247,22 @@ document.getElementById('kept').addEventListener('submit', function (event) { ev
 			expect(await opened(tab)).toEqual(['https://example.com/docs/guide', 'https://example.com/faq', 'https://example.com/docs/search?q=cat']);
 		});
 
+		test.if(engine === chromium)('a link that gets its file at the click downloads it without a line below the page', async () => {
+			const { page: tab } = await open(scripted(`<h1>A</h1><a id="filled" href="#" onclick="this.href = 'data:text/plain,filled'; this.download = 'filled.txt'">Filled</a>`));
+			const frame = await preview(tab, 0);
+			const [file] = await Promise.all([tab.waitForEvent('download'), frame.locator('#filled').click()]);
+			expect(file.suggestedFilename()).toBe('filled.txt');
+			await drain(tab);
+			expect(await noticeOf(tab)).toBeNull();
+		});
+
 		test('on a phone a download opens the share sheet, and a file it refuses shows its name', async () => {
 			const { page: tab } = await open(
-				scripted(`<h1>A</h1><a id="data" download="note.txt" href="data:text/plain,hello">Note</a><button id="made" onclick="table()">Table</button><script>
-function table(name) {
+				scripted(`<h1>A</h1><a id="data" download="note.txt" href="data:text/plain,hello">Note</a><button id="made" onclick="table()">Table</button>
+<a id="filled" href="#" onclick="this.href = 'data:text/plain,filled'; this.download = 'filled.txt'">Filled</a><button id="kept" onclick="table('kept.csv', true)">Kept</button><script>
+function table(name, keep) {
 	var link = document.createElement('a');
+	link.addEventListener('click', function (event) { document.documentElement.dataset.heard = link.download; if (keep) event.preventDefault(); });
 	link.href = URL.createObjectURL(new Blob(['1,2'], { type: 'text/csv' }));
 	link.download = name || 'table.csv';
 	link.click();
@@ -1257,6 +1277,11 @@ Object.defineProperty(navigator, 'share', { configurable: true, value: async (da
 			await frame.waitForFunction(() => document.documentElement.dataset.shared === 'note.txt text/plain hello');
 			await frame.locator('#made').click();
 			await frame.waitForFunction(() => document.documentElement.dataset.shared === 'table.csv text/csv 1,2');
+			await frame.locator('#kept').click();
+			expect(await frame.evaluate(() => document.documentElement.dataset.heard)).toBe('kept.csv');
+			await frame.locator('#filled').click();
+			await frame.waitForFunction(() => document.documentElement.dataset.shared !== 'table.csv text/csv 1,2');
+			expect(await frame.evaluate(() => document.documentElement.dataset.shared)).toBe('filled.txt text/plain filled');
 			expect(await noticeOf(tab)).toBeNull();
 			await frame.evaluate(() => Object.defineProperty(navigator, 'share', { value: () => Promise.reject(new TypeError('refused')) }));
 			await frame.locator('#made').click();

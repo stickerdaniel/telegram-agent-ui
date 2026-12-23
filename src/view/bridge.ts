@@ -166,16 +166,17 @@ function share(link) {
 		file.send();
 	}).then(function (file) { return navigator.share({ files: [file] }); }).catch(function (error) { if (error.name !== 'AbortError') post({ type: 'view-unsaved', name: name }); });
 }
-addEventListener('click', function (event) {
+function offer(event) {
 	var link = linkOf(event);
 	if (!link || event.defaultPrevented || !shares(link)) return;
 	event.preventDefault();
 	share(link);
-});
+}
+addEventListener('click', offer);
 var click = HTMLElement.prototype.click;
 HTMLAnchorElement.prototype.click = function () {
-	if (!this.isConnected && shares(this)) share(this);
-	else click.call(this);
+	if (!this.isConnected) this.addEventListener('click', offer, { once: true });
+	click.call(this);
 };
 addEventListener('click', function (event) {
 	var link = linkOf(event);
@@ -184,7 +185,7 @@ addEventListener('click', function (event) {
 	setTimeout(function () {
 		restore();
 		var href = address(link);
-		if (event.defaultPrevented || href === null) return;
+		if (event.defaultPrevented || href === null || saves(link)) return;
 		href = href.trim();
 		if (scheme(href) === 'javascript:') return run(href);
 		if (href && href.charAt(0) !== '#') return post({ type: 'view-link', href: full(href) });
@@ -238,7 +239,7 @@ var frame = location.search;
 addEventListener('pagehide', function () { post({ type: 'view-leave', frame: frame }); });
 })();`;
 
-export const PAGE_LINKS_HASH = 'sha256-VvW1+f4XaO7b17MmqXSuvCM2HfkogqY0FhWGSX0oUu8=';
+export const PAGE_LINKS_HASH = 'sha256-e6wkj7Fvgc90J584QOyH+fBvBBoCT4gwxhp/23M34Us=';
 
 export const PAGE_STORAGE = `(function () {
 'use strict';

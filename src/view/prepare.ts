@@ -139,7 +139,8 @@ export async function prepareView(input: ViewInput, options: { roots: string[]; 
 			const index = await mediaOf(resolve(base, pathOf(ref)));
 			if (typeof index !== 'number') return index;
 			const quote = /["']/.exec(text.charAt(start))?.[0] ?? '';
-			out += `${text.slice(last, start)}${quote}media:${index}${quote}`;
+			const before = text.slice(last, start);
+			out += `${quote ? before : before.trimEnd()}${quote}media:${index}${quote}`;
 			last = end;
 		}
 		return { text: out + text.slice(last) };
