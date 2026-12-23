@@ -626,3 +626,84 @@ test('a stored vote and a decided answer with its votes reach the update command
 	await until(() => listener.updates.length === 2, 'both stored receipts');
 	expect(listener.updates.map((update) => update.handled)).toEqual(handled);
 });
+
+test('a reaction that is set, changed and removed reaches onMessage with the emoji the person has now and the ref of a question, and onUpdate stays out of it', async () => {
+	const transport = telegram();
+	const store = memoryStore();
+	const listener = run(transport, store, { withoutUpdates: true });
+	await until(() => transport.calls.some((call) => call.method === 'getUpdates'), 'the first poll');
+	const asked = await listener.chat.send(choice({ markdown: 'Merge now?' }, [{ label: 'Merge' }, { label: 'Wait' }]), { ref: 'merge' });
+	if (asked.kind !== 'ok' || !asked.sent) throw new Error('the question was not sent');
+	transport.push(
+		reaction(600),
+		reaction(600, { new_reaction: [{ type: 'emoji', emoji: '👎' }, { type: 'custom_emoji', custom_emoji_id: '5312536423851630001' }] }),
+		reaction(600, { new_reaction: [{ type: 'paid' }] }),
+		reaction(600, { new_reaction: [] }),
+		reaction(600, { user: { ...PERSON, id: 999 } }),
+		reaction(600, { user: undefined, actor_chat: { id: -100, type: 'channel', title: 'News' } }),
+		reaction(600, { chat: { id: 222, type: 'private', first_name: 'Dana' } }),
+		reaction(asked.sent.message),
+	);
+	await until(async () => parseCursor(await store.get(CURSOR_KEY))?.offset === 9 && (await store.list('in:')).length === 0, 'the delivered reactions');
+	const by = { id: 111, name: 'Dana' };
+	expect(listener.messages).toEqual([
+		{ kind: 'reaction', message: 600, by, emoji: ['👍'] },
+		{ kind: 'reaction', message: 600, by, emoji: ['👎', 'custom:5312536423851630001'] },
+		{ kind: 'reaction', message: 600, by, emoji: ['paid'] },
+		{ kind: 'reaction', message: 600, by, emoji: [] },
+		{ kind: 'reaction', message: asked.sent.message, by, emoji: ['👍'], ref: 'merge' },
+	]);
+	expect(parseCursor(await store.get(CURSOR_KEY))?.refused).toBe(3);
+	for (const poll of transport.calls.filter((call) => call.method === 'getUpdates')) expect(poll.payload.allowed_updates).toEqual(['message', 'callback_query', 'message_reaction']);
+	expect(parseQuestion(await store.get('q:merge'))).toMatchObject({ status: 'open', seq: 0 });
+});
+
+test('a message, two reactions on it and one of a later epoch under the same update id stay apart while the command fails, and a restart delivers them in the order they came', async () => {
+	const store = memoryStore();
+	const transport = telegram();
+	let tries = 0;
+	const failing = run(transport, store, {
+		withoutUpdates: true,
+		onMessage: async () => {
+			tries++;
+			throw new Error('consumer unavailable');
+		},
+	});
+	transport.push({ ...message(600), update_id: 7 }, { ...reaction(600), update_id: 8 }, { ...reaction(600, { new_reaction: [] }), update_id: 9 }, { ...message(601), update_id: 10 }, { ...reaction(600, { new_reaction: [{ type: 'emoji', emoji: '🔥' }] }), update_id: 11 });
+	await until(() => tries === 25, 'five attempts each');
+	await failing.stop();
+	const cursor = parseCursor(await store.get(CURSOR_KEY));
+	expect(cursor?.offset).toBe(12);
+	await store.set(CURSOR_KEY, { ...cursor, origin: 'https://api.telegram.org', at: Date.now() - 7 * 86_400_000 });
+
+	const second = telegram();
+	const working = run(second, store, { withoutUpdates: true, onMessage: async () => Promise.reject(new Error('still unavailable')) });
+	second.push({ ...reaction(600, { new_reaction: [{ type: 'emoji', emoji: '🎉' }] }), update_id: 8 });
+	await until(async () => (await store.list('in:')).length === 6, 'six stored items');
+	await working.stop();
+	const received = run(telegram(), store, { withoutUpdates: true });
+	await until(async () => (await store.list('in:')).length === 0, 'the emptied store');
+	expect(received.messages.map((item) => [item.message, item.kind === 'reaction' ? item.emoji.join() : item.kind])).toEqual([[600, 'message'], [600, '👍'], [600, ''], [601, 'message'], [600, '🔥'], [600, '🎉']]);
+});
+
+test('a reaction whose record fails once is fetched again before the offset moves past it', async () => {
+	const inner = memoryStore();
+	let failed = false;
+	const store: Store = {
+		...inner,
+		set: async (key, value) => {
+			if (!failed && key.startsWith('in:')) {
+				failed = true;
+				throw new Error('the disk is busy');
+			}
+			return inner.set(key, value);
+		},
+	};
+	const transport = telegram();
+	const listener = run(transport, store, { withoutUpdates: true });
+	transport.push(reaction(600));
+	await until(async () => parseCursor(await inner.get(CURSOR_KEY))?.offset === 2, 'the moved offset');
+	await until(() => listener.messages.length > 0, 'the reaction');
+	expect(failed).toBe(true);
+	expect(listener.messages).toEqual([{ kind: 'reaction', message: 600, by: { id: 111, name: 'Dana' }, emoji: ['👍'] }]);
+});

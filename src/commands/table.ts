@@ -470,7 +470,7 @@ const listenCommand = command({
 		{ name: 'onAnswer', type: 'string', description: 'A shell command that gets each answer as JSON on stdin and exits 0 within 30 s.', cli: { label: 'cmd' } },
 		{ name: 'metaKey', type: 'string', many: true, description: 'A key of meta the answer command needs to route an answer. ask prints next: push only for a meta with all of them.', cli: { label: 'key' } },
 		{ name: 'onViewChoice', type: 'string', description: 'A shell command that gets each Desk view choice as JSON on stdin and exits 0 once it stored it.', cli: { label: 'cmd' } },
-		{ name: 'onMessage', type: 'string', description: 'A shell command that gets each message that answers nothing as JSON on stdin and exits 0 within 30 s.', cli: { label: 'cmd' } },
+		{ name: 'onMessage', type: 'string', description: 'A shell command that gets each message that answers nothing, and each reaction, as JSON on stdin and exits 0 within 30 s.', cli: { label: 'cmd' } },
 		{
 			name: 'onUpdate',
 			type: 'string',
