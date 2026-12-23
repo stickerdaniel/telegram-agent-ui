@@ -1079,9 +1079,10 @@ addEventListener('load', function () { mark('loaded'); });
 			const { page: tab } = await open(scripted(board));
 			const frame = await preview(tab, 0);
 			for (const id of ['handler', 'code', 'self', 'form']) await frame.locator(`#${id}`).click();
-			await frame.waitForFunction(() => document.documentElement.dataset.fetched !== undefined && document.documentElement.dataset.loaded !== undefined);
 			const ran = Object.fromEntries(['handler', 'code', 'self', 'form', 'error', 'module', 'inline', 'added', 'eval', 'loaded'].map((name) => [name, '1']));
-			expect(await frame.evaluate(() => ({ ...document.documentElement.dataset }))).toEqual({ ...ran, remote: 'ran', fetched: 'got' });
+			const all = { ...ran, remote: 'ran', fetched: 'got' };
+			await frame.waitForFunction((names) => names.every((name) => name in document.documentElement.dataset), Object.keys(all));
+			expect(await frame.evaluate(() => ({ ...document.documentElement.dataset }))).toEqual(all);
 			expect(await noticeOf(tab)).toBeNull();
 		});
 
