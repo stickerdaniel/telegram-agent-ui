@@ -333,6 +333,7 @@ async function run(options: ListenOptions, push: { metaKeys: string[] } | undefi
 			pick();
 		}
 		let cursor: Cursor | undefined;
+		let answered = false;
 		while (!stopped) {
 			try {
 				cursor = await source(cursor);
@@ -343,7 +344,7 @@ async function run(options: ListenOptions, push: { metaKeys: string[] } | undefi
 			}
 			const { offset } = cursor;
 			const missed = polled !== undefined && now() - polled > MISSED_AFTER;
-			const payload = { ...(offset !== undefined ? { offset } : {}), timeout: missed ? 0 : POLL_TIMEOUT, allowed_updates: [...(onUpdate ? ALL_UPDATES : UPDATES)] };
+			const payload = { ...(offset !== undefined ? { offset } : {}), timeout: missed || !answered ? 0 : POLL_TIMEOUT, allowed_updates: [...(onUpdate ? ALL_UPDATES : UPDATES)] };
 			const response = await unlessStopped(call({ method: 'getUpdates', payload }));
 			if (!response) break;
 			const stop = stopFor(response);
@@ -365,6 +366,7 @@ async function run(options: ListenOptions, push: { metaKeys: string[] } | undefi
 			}
 			if (missed) await notice().catch((error: unknown) => log(`the notice about missed taps failed: ${describe(error)}`));
 			polled = now();
+			answered = true;
 			beat();
 			let taken = true;
 			for (const update of fetched) {

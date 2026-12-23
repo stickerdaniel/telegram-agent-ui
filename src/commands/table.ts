@@ -14,6 +14,7 @@ import { typeOf } from '../files/roots.ts';
 import { fetchFile, type FileSource } from '../telegram/fetch-file.ts';
 import { CURSOR_KEY, listen, parseCursor } from '../telegram/listen.ts';
 import { MESSAGE_PREFIX, parseStoredMessage, type StoredMessage, storedKey } from '../telegram/messages.ts';
+import { type ReactResult, react } from '../telegram/react.ts';
 import { createTopic, setTopicIcon, type TopicRefused, type TopicUncertain, topicIcons, topicMode } from '../telegram/topics.ts';
 import { parseStoredUpdate, type StoredUpdate, UPDATE_ATTEMPTS, UPDATE_PREFIX } from '../telegram/updates.ts';
 import { VIEW_TTL } from '../view/client.ts';
@@ -105,6 +106,7 @@ const TOPIC = {
 	description: 'The id of a topic of the private chat, as topic create printed it: the message goes into that topic. Needs topic mode, which info shows.',
 	cli: { label: 'id' },
 } as const;
+const REPLY_TO = { name: 'replyTo', type: 'integer', description: 'The id of a message of the chat: the new message goes out as a reply to it.', cli: { label: 'message id' } } as const;
 const FILES = {
 	name: 'files',
 	type: 'string',
@@ -117,6 +119,7 @@ const STRICT = { name: 'strict', type: 'boolean', description: 'Turns every warn
 const DRY_RUN = { name: 'dryRun', type: 'boolean', description: 'Prints what would be sent and the roots files would come from, and sends nothing.' } as const;
 
 const DAY = 86_400_000;
+const placeOf = (input: { topic?: number; replyTo?: number }) => ({ ...(input.topic !== undefined ? { topic: input.topic } : {}), ...(input.replyTo !== undefined ? { replyTo: input.replyTo } : {}) });
 const TOPIC_MODE_WAIT = 5_000;
 
 const report = (context: Context, warnings: Warning[]) => {
@@ -304,12 +307,12 @@ const send = command({
 	name: 'send',
 	description: 'Sends a message that asks nothing, from Markdown, with its files as replies. Prints its Sent, which edit takes.',
 	tool: 'send_message',
-	params: [FILES, VIEW, TOPIC, { name: 'silent', type: 'boolean', description: 'Sends without a notification sound.' }, STRICT, DRY_RUN, BODY],
+	params: [FILES, VIEW, TOPIC, REPLY_TO, { name: 'silent', type: 'boolean', description: 'Sends without a notification sound.' }, STRICT, DRY_RUN, BODY],
 	async run(input, context) {
 		const attach = attachOf(input.files, context);
 		const session = await openSession(context);
 		const spec = message({ markdown: input.body }, { ...attach, ...viewHost(session, input.view), ...(input.silent ? { silent: true } : {}) });
-		const outcome = await session.chat.send(spec, { ...(input.topic !== undefined ? { topic: input.topic } : {}), ...(input.strict ? { strict: true } : {}), ...(input.dryRun ? { dryRun: true } : {}) });
+		const outcome = await session.chat.send(spec, { ...placeOf(input), ...(input.strict ? { strict: true } : {}), ...(input.dryRun ? { dryRun: true } : {}) });
 		if (outcome.kind === 'ok' || outcome.kind === 'dry') report(context, outcome.warnings);
 		return fromOutcome(outcome, (result) => (result.kind === 'dry' ? dry(result, session) : { ...result.sent }));
 	},
@@ -362,6 +365,7 @@ const ask = command({
 		VIEW,
 		ANSWER_IN,
 		TOPIC,
+		REPLY_TO,
 		{ name: 'meta', type: 'json', description: 'JSON that comes back with the answer, such as the session that asked.' },
 		{ name: 'ref', type: 'string', description: 'The question id: 1 to 32 characters of [A-Za-z0-9_-]. Asking again with it sends nothing.' },
 		STRICT,
@@ -405,7 +409,7 @@ const ask = command({
 				: choice(body, options, { ...extras, ...(labels ? { layout: 'row' as const } : {}), ...(inView ? { in: 'view' as const } : {}) });
 		const outcome = await session.chat.send(spec, {
 			needsListener: true,
-			...(input.topic !== undefined ? { topic: input.topic } : {}),
+			...placeOf(input),
 			...(input.ref !== undefined ? { ref: input.ref } : {}),
 			...(input.meta !== undefined ? { meta: input.meta } : {}),
 			...(input.strict ? { strict: true } : {}),
@@ -516,11 +520,25 @@ const fetchCommand = command({
 	},
 });
 
-function topicFailure(result: TopicRefused | TopicUncertain, uncertain: string): Result {
+function telegramFailure(result: Exclude<ReactResult, { kind: 'ok' }> | TopicRefused | TopicUncertain, uncertain: string): Result {
 	if (result.kind === 'uncertain') return failed({ error: 'uncertain', message: `${result.reason}: ${uncertain}` });
 	if (result.code === 'token') return failed({ error: 'no-config', message: `${result.reason}. Run init with a new token` });
 	return failed({ error: 'refused', code: result.code, message: result.reason });
 }
+
+const reactCommand = command({
+	name: 'react',
+	description: 'Puts one emoji on a message of the chat, such as 👀 for seen or 👍 for done, in place of the one it had. Without an emoji it takes that one off.',
+	params: [
+		{ name: 'message', type: 'integer', required: true, description: 'The id of the message, as send or a message command printed it.', cli: { positional: true, label: 'message id' } },
+		{ name: 'emoji', type: 'string', description: 'One emoji that Telegram allows as a reaction.', cli: { positional: true } },
+	],
+	async run(input, context) {
+		const session = await openSession(context);
+		const set = await react(session.call, session.config.chat, input.message, input.emoji);
+		return set.kind === 'ok' ? done({ message: input.message, emoji: input.emoji ?? null }) : telegramFailure(set, 'run react again, which changes nothing if the reaction is set');
+	},
+});
 
 const topicCreate = command({
 	name: 'topic create',
@@ -530,7 +548,7 @@ const topicCreate = command({
 		const session = await openSession(context);
 		const made = await createTopic(session.call, session.config.chat, input.name);
 		if (made.kind === 'ok') return done({ topic: made.topic, name: made.name });
-		return topicFailure(made, 'the topic may exist; it is not made again, since a second call could make a second one');
+		return telegramFailure(made, 'the topic may exist; it is not made again, since a second call could make a second one');
 	},
 });
 
@@ -541,7 +559,7 @@ const topicIconsCommand = command({
 	async run(_input, context) {
 		const session = await openSession(context);
 		const listed = await topicIcons(session.call);
-		return listed.kind === 'ok' ? done({ icons: listed.icons }) : topicFailure(listed, 'run topic icons again');
+		return listed.kind === 'ok' ? done({ icons: listed.icons }) : telegramFailure(listed, 'run topic icons again');
 	},
 });
 
@@ -555,7 +573,7 @@ const topicIcon = command({
 	async run(input, context) {
 		const session = await openSession(context);
 		const set = await setTopicIcon(session.call, session.config.chat, input.id, input.icon);
-		return set.kind === 'ok' ? done({ topic: input.id, icon: input.icon, changed: set.changed }) : topicFailure(set, 'the icon may be set: run topic icon again, which changes nothing then');
+		return set.kind === 'ok' ? done({ topic: input.id, icon: input.icon, changed: set.changed }) : telegramFailure(set, 'the icon may be set: run topic icon again, which changes nothing then');
 	},
 });
 
@@ -751,6 +769,7 @@ export const commands: readonly Command[] = [
 	viewDeployCommand,
 	listenCommand,
 	fetchCommand,
+	reactCommand,
 	topicCreate,
 	topicIconsCommand,
 	topicIcon,
