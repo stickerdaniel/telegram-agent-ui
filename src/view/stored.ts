@@ -41,13 +41,15 @@ export type ManifestRecord = { v: 1; expiresAt: number; media: MediaEntry[] };
 export type ContextRecord = { v: 1; expiresAt: number; body: Body; choice?: ChoiceBinding };
 export type ChoiceRecord = Pick<StoredChoice, 'index' | 'user' | 'at' | 'desk' | 'comment'> & { v: 1; expiresAt: number };
 
+const IMAGE_BRAND = /^(?:avi[fs]|hei[cmsx]|hev[cx]|mif1|msf1)$/;
+
 export function sniff(bytes: Uint8Array): MediaType | undefined {
 	const starts = (offset: number, ...expected: number[]) => expected.every((byte, index) => bytes[offset + index] === byte);
 	if (starts(0, 0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a)) return 'image/png';
 	if (starts(0, 0xff, 0xd8, 0xff)) return 'image/jpeg';
 	if (starts(0, 0x47, 0x49, 0x46, 0x38) && (bytes[4] === 0x37 || bytes[4] === 0x39) && bytes[5] === 0x61) return 'image/gif';
 	if (starts(0, 0x52, 0x49, 0x46, 0x46) && starts(8, 0x57, 0x45, 0x42, 0x50)) return 'image/webp';
-	if (starts(4, 0x66, 0x74, 0x79, 0x70)) return 'video/mp4';
+	if (starts(4, 0x66, 0x74, 0x79, 0x70) && !IMAGE_BRAND.test(String.fromCharCode(...bytes.subarray(8, 12)))) return 'video/mp4';
 	return undefined;
 }
 

@@ -1,10 +1,10 @@
-import { afterEach, expect, setDefaultTimeout, test } from 'bun:test';
+import { afterEach, expect, setDefaultTimeout, spyOn, test } from 'bun:test';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { type Config, paths, writeConfig } from '../commands/config.ts';
 import { commands } from '../commands/table.ts';
-import { EXIT } from '../commands/result.ts';
+import { EXIT, exitCode, printed } from '../commands/result.ts';
 import { isRecord } from '../core/check.ts';
 import { parseQuestion } from '../core/parse.ts';
 import type { Store } from '../core/types.ts';
@@ -539,6 +539,25 @@ test('view put makes one gallery tab of the images and mp4 videos given under on
 		},
 	});
 	expect(await run(at, ['view', 'put', '--tab', 'Shots', 'a.png', '--tab', 'Shots', 'notes.md'], { env })).toMatchObject({ code: EXIT.refused, out: { code: 'shape', message: expect.stringContaining('used twice') } });
+});
+
+test('view put --dry-run lists a copied address with its bytes like a file, and an address that does not load exits like a missing file', async () => {
+	const dir = realpathSync(mkdtempSync(join(tmpdir(), 'tau-copy-')));
+	cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+	const site = spyOn(globalThis, 'fetch').mockImplementation(Object.assign(async (request: unknown) => (request instanceof Request && request.url.endsWith('/shot.png') ? new Response(MEDIA.png) : new Response('gone', { status: 404 })), { preconnect() {} }));
+	cleanups.push(() => site.mockRestore());
+	const view = commands.find((candidate) => candidate.name === 'view put');
+	const put = async (markdown: string) => {
+		writeFileSync(join(dir, 'notes.md'), markdown);
+		const result = await view?.invoke({ dryRun: true, tabs: [{ label: 'Notes', file: 'notes.md' }] }, { env: { TELEGRAM_AGENT_UI_FAKE: join(dir, 'fake'), HOME: dir }, roots: [dir], cwd: dir, log: () => {}, signal: new AbortController().signal });
+		return result && { code: exitCode(result), out: printed(result) };
+	};
+	const source = '![shot](https://img.example/shot.png)';
+	expect(await put(source)).toMatchObject({ code: 0, out: { dryRun: true, media: 1, files: [{ path: join(dir, 'notes.md'), bytes: source.length }, { path: 'https://img.example/shot.png', bytes: MEDIA.png.length }] } });
+	const missing = await put('![shot](shot.png)');
+	const dead = await put('![shot](https://img.example/gone.png)');
+	expect(missing).toMatchObject({ code: EXIT.refused, out: { error: 'refused', code: 'shape' } });
+	expect(dead).toEqual({ code: EXIT.refused, out: { ...missing?.out, message: expect.stringContaining('https://img.example/gone.png') } });
 });
 
 test('view put --raw stores each page tab as raw, which the view host takes, and without it a page stays themed', async () => {

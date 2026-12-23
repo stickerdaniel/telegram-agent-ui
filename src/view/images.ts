@@ -40,13 +40,15 @@ export function decodeEntities(value: string): string {
 
 const TAG = /<[a-zA-Z][^\s/>]*(?:[^>"']|"[^"]*"|'[^']*')*>/y;
 const NAME = /^<[a-zA-Z][^\s/>]*/;
-const ATTRIBUTE = /[\s/]+([^\s"'>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/y;
+const CONTAINER = /<(\/?)(audio|picture|video)(?=[\s/>])/iy;
+const ATTRIBUTE = /[\s/]+([^\s"'>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`][^\s"'<>`]*)))?/y;
 
-export type Attribute = { name: string; value: string; start: number; end: number; scripted: boolean };
+export type Attribute = { element: string; container: string; name: string; value: string; start: number; end: number; scripted: boolean };
 
-function tagAttributes(text: string, offset: number, scripted: boolean): Attribute[] {
+function tagAttributes(text: string, offset: number, container: string, scripted: boolean): Attribute[] {
 	const found: Attribute[] = [];
 	let at = NAME.exec(text)?.[0].length ?? 1;
+	const element = text.slice(1, at).toLowerCase();
 	while (at < text.length - 1) {
 		ATTRIBUTE.lastIndex = at;
 		const match = ATTRIBUTE.exec(text);
@@ -59,7 +61,7 @@ function tagAttributes(text: string, offset: number, scripted: boolean): Attribu
 		const raw = double ?? single ?? bare;
 		if (raw === undefined) continue;
 		const end = offset + at;
-		found.push({ name: name.toLowerCase(), value: decodeEntities(raw), start: end - raw.length - (bare === undefined ? 2 : 0), end, scripted });
+		found.push({ element, container, name: name.toLowerCase(), value: decodeEntities(raw), start: end - raw.length - (bare === undefined ? 2 : 0), end, scripted });
 	}
 	return found;
 }
@@ -68,6 +70,7 @@ export function htmlAttributes(source: string): Attribute[] {
 	const found: Attribute[] = [];
 	let at = 0;
 	let script = 0;
+	let container = '';
 	while (at < source.length) {
 		const open = source.indexOf('<', at);
 		if (open === -1) break;
@@ -76,13 +79,16 @@ export function htmlAttributes(source: string): Attribute[] {
 			at = close === -1 ? source.length : close + 3;
 			continue;
 		}
+		CONTAINER.lastIndex = open;
+		const edge = open < script ? null : CONTAINER.exec(source);
+		if (edge) container = edge[1] ? '' : (edge[2] ?? '').toLowerCase();
 		TAG.lastIndex = open;
 		const tag = TAG.exec(source);
 		if (!tag) {
 			at = open + 1;
 			continue;
 		}
-		found.push(...tagAttributes(tag[0], open, open < script));
+		found.push(...tagAttributes(tag[0], open, container, open < script));
 		at = open + tag[0].length;
 		if (open >= script && /^<script[\s/>]/i.test(tag[0])) {
 			const close = source.slice(at).search(/<\/script/i);
