@@ -188,6 +188,23 @@ Outputs tell people apart by `id` alone. `by` is `{"id":111}` in `wait`, in `--o
 
 Each choice runs `--on-answer` without a decider. `by` names that person and `answer` holds the latest choice. Two choices within a few seconds can share one run: `answer` holds the later one and `votes` the earlier. Only the decider's choice runs `--on-answer` with a decider.
 
+Telegram turns every `@name` in a message into a mention of the account with that username. In a group `createChat`, the CLI and the MCP tools refuse a message that would mention anybody but `users` and the bot. The refusal has code `shape`, exits 1 and comes before anything is sent or stored. It covers the body of `send`, `ask`, `edit` and `close` in `markdown`, `html` and `blocks`, and the captions of files. `--dry-run` reports it too. Core `render` and `renderEdit` check no mentions.
+
+| In a group | Result |
+| --- | --- |
+| `@name`, the username of one of `users` or of the bot, in any case | sent |
+| any other `@name`, also in `@scope/package` | refused |
+| `[Dana](tg://user?id=111)`, `<a href="tg://user?id=111">Dana</a>` or a `text_mention` block, for one of `users` or the bot | sent |
+| the same for another id | refused |
+| `@name` in inline code, in a fenced code block or as the text of an `https` link | sent, mentions nobody |
+| `a@example.com`, a name of 1 or 2 characters or of more than 32 | sent, mentions nobody |
+
+The error names each unknown name and the usernames that work. The usernames come from `getChatMember`, one request per person with a 3 s deadline, and only for a text with an `@name` other than the bot's. `getMe` gives the id of the bot, and its username if `botUsername` is missing. The message is refused with code `server` if Telegram does not say who a person or the bot is.
+
+A spelling that Telegram may read either way is refused. An `@name` is refused in a code block that is indented by 4 spaces, stands in a quote or is fenced with `~~~`. It is refused in inline code if the line starts with an HTML tag, or if a line of the paragraph up to there has an unpaired backtick. It is refused in a link whose address has parentheses or a title, in the text of an image, and in the path of a bare address. Captions are plain text, so code and links do not work there.
+
+`hook notification` breaks each `@name` of its text in a group with an invisible character, so it mentions nobody.
+
 `hook permission-request` denies every request in a group and sends nothing: one person there could grant rights to another person's agent.
 
 ### In a program
