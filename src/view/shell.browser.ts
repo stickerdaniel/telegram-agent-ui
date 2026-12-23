@@ -210,7 +210,7 @@ for (const engine of [chromium, webkit])
 				await (await preview(tab, index)).waitForFunction((percent) => {
 					const { scrollTop, scrollHeight, clientHeight } = document.scrollingElement ?? document.body;
 					return Math.round((scrollTop / (scrollHeight - clientHeight)) * 100) === percent;
-				}, percent);
+				}, percent, { polling: 100 });
 			}
 		}
 		async function scrollIn(tab: Page, index: number, top: number, id?: string) {
