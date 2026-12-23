@@ -29,6 +29,7 @@ export {
 	type Readable,
 	type Sent,
 	ShapeError,
+	type ShownPick,
 	type Spec,
 	type Step,
 	type Store,
@@ -39,5 +40,6 @@ export {
 	type Update,
 	type User,
 	type ViewClient,
+	type Vote,
 	type Warning,
 } from './core/types.ts';

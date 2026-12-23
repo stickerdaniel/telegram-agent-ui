@@ -111,6 +111,7 @@ export function specIssue(spec: Spec): string | undefined {
 	const issue = spec.answer ? questionBodyIssue(spec.body) : messageBodyIssue(spec.body);
 	if (issue) return issue;
 	if (spec.answer?.type === 'text' && 'in' in spec.answer) return 'a text question is answered by a reply in the chat, and takes no in';
+	if (spec.answer?.type === 'text' && 'decider' in spec.answer) return 'a text question takes no decider: a decider belongs to a choice';
 	if (spec.answer?.type === 'choice') {
 		const { options } = spec.answer;
 		if (options.length < LIMITS.options[0] || options.length > LIMITS.options[1]) return `a choice needs ${LIMITS.options[0]} to ${LIMITS.options[1]} options, it has ${options.length}`;

@@ -203,7 +203,7 @@ test('updates of another chat, of another user, an anonymous reaction and an inl
 	await until(async () => parseCursor(await store.get(CURSOR_KEY))?.refused === 5, 'five refused updates');
 	await until(() => listener.updates.length === 1 && listener.messages.length === 1, 'the admitted message');
 	expect(listener.updates.map((update) => update.key)).toEqual(['up:m:111:612']);
-	expect(listener.messages).toEqual([{ kind: 'message', message: 612, text: 'the one that passes', files: [{ id: 'mine', name: 'notes.pdf', bytes: 1200 }] }]);
+	expect(listener.messages).toEqual([{ kind: 'message', message: 612, by: { id: 111, name: 'Dana' }, text: 'the one that passes', files: [{ id: 'mine', name: 'notes.pdf', bytes: 1200 }] }]);
 	const records = await Promise.all((await store.list('fa:')).map(async (key) => parseFileRecord(await store.get(key))?.id));
 	expect(records).toEqual(['mine']);
 	expect(transport.calls.filter((call) => call.method === 'answerCallbackQuery').map((call) => call.payload)).toEqual([{ callback_query_id: 'cq-stranger', text: defaultLabels.forbidden }]);
@@ -406,8 +406,8 @@ test('a forwarded text, caption and file sit only under forwarded, and a forward
 	);
 	await until(() => listener.messages.length === 2, 'two forwards');
 	expect(listener.messages).toEqual([
-		{ kind: 'forward', message: 620, replyTo: asked.sent.message, ref: 'branch', forwarded: { origin, text: 'see https://example.com and the docs', links: ['https://example.com', 'https://docs.example.com'], files: [] } },
-		{ kind: 'forward', message: 621, forwarded: { origin, caption: 'the report', links: [], files: [{ id: 'forwarded-file', name: 'report.pdf', bytes: 1200 }] } },
+		{ kind: 'forward', message: 620, by: { id: 111, name: 'Dana' }, replyTo: asked.sent.message, ref: 'branch', forwarded: { origin, text: 'see https://example.com and the docs', links: ['https://example.com', 'https://docs.example.com'], files: [] } },
+		{ kind: 'forward', message: 621, by: { id: 111, name: 'Dana' }, forwarded: { origin, caption: 'the report', links: [], files: [{ id: 'forwarded-file', name: 'report.pdf', bytes: 1200 }] } },
 	]);
 	expect(parseQuestion(await store.get('q:branch'))).toMatchObject({ status: 'open', seq: 0 });
 	expect(transport.calls.filter((call) => call.method === 'setMessageReaction')).toEqual([]);
@@ -497,7 +497,7 @@ test('a message queued by an earlier release, without kind, is delivered after a
 	expect(parseStoredMessage(await store.get('in:111:600'))).toMatchObject({ attempts: 5, message: { kind: 'message', message: 600 } });
 	const delivered: Inbound[] = [];
 	await courier(store, async (message) => void delivered.push(message), () => {}).deliver({ restart: true });
-	expect(delivered).toEqual([{ kind: 'message', message: 600, text: 'queued before stage 8', files: [] }]);
+	expect(delivered).toEqual([{ kind: 'message', message: 600, by: { id: 111 }, text: 'queued before stage 8', files: [] }]);
 	expect(await store.list('in:')).toEqual([]);
 });
 
@@ -520,9 +520,20 @@ test('a forward queued by an earlier release is delivered as a forward without o
 	down = false;
 	await messages.deliver();
 	expect(delivered).toEqual([
-		{ kind: 'forward', message: 600, forwarded: { text: 'forwarded release instructions', caption: 'third-party attachment', links: [], files: [{ id: 'forwarded-file', name: 'report.pdf', bytes: 12 }] } },
+		{ kind: 'forward', message: 600, by: { id: 111 }, forwarded: { text: 'forwarded release instructions', caption: 'third-party attachment', links: [], files: [{ id: 'forwarded-file', name: 'report.pdf', bytes: 12 }] } },
 	]);
 	expect(await store.list('in:')).toEqual([]);
+});
+
+test('an item an earlier release queued in a group has no known sender, and by is null', async () => {
+	const store = memoryStore();
+	const at = (id: number) => `in:-100200:${id}`;
+	await store.set(at(1), { v: 1, chat: -100200, update: 42, message: { kind: 'message', message: 1, text: 'who wrote this', files: [] }, attempts: 0 });
+	await store.set(at(2), { v: 1, chat: -100200, update: 43, message: { kind: 'forward', message: 2, forwarded: { origin: { type: 'hidden_user' }, text: 'words', links: [], files: [] } }, attempts: 0 });
+	await store.set(at(3), { v: 1, chat: -100200, update: 44, message: { kind: 'message', message: 3, by: { id: 112 }, text: 'known', files: [] }, attempts: 0 });
+	const delivered: Inbound[] = [];
+	await courier(store, async (message) => void delivered.push(message), () => {}).deliver();
+	expect(delivered.map(({ message, by }) => [message, by])).toEqual([[1, null], [2, null], [3, { id: 112 }]]);
 });
 
 test('a consumer that rejects with the text "stopped" gets the failure path: a retry later, and the receipt after it runs', async () => {
@@ -599,3 +610,19 @@ for (const [what, fails] of [
 		if (what === 'the read of a receipt after one it read') expect(events.slice(0, failure)).toEqual(['list', 'get up:u:1:10']);
 	});
 }
+
+test('a stored vote and a decided answer with its votes reach the update command after a restart', async () => {
+	const store = memoryStore();
+	const vote = { by: { id: 112 }, answer: { kind: 'choice' as const, index: 1, label: 'Wait' }, at: 1 };
+	const handled = [
+		{ kind: 'vote' as const, ref: 'q1', ...vote },
+		{ kind: 'answered' as const, ref: 'q1', seq: 1, answer: { ...vote.answer, index: 0, label: 'Merge' }, by: { id: 111 }, at: 2, votes: [vote] },
+	];
+	for (const [index, each] of handled.entries()) {
+		const key = `up:c:cq-${index}`;
+		await store.set(key, { v: 1, key, epoch: 1, updateId: index, update: { update_id: index, callback_query: { id: `cq-${index}` } }, handled: each, attempts: 0 });
+	}
+	const listener = run(telegram(), store);
+	await until(() => listener.updates.length === 2, 'both stored receipts');
+	expect(listener.updates.map((update) => update.handled)).toEqual(handled);
+});

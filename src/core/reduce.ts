@@ -2,9 +2,10 @@ import type { CallbackQuery, InlineKeyboardMarkup, Message, Update } from '@gram
 import { arrayOf, isInt, isNat, isRecord, isString, optional, storable } from './check.ts';
 import { isBody, isCallClass, isSent, isSpec, isUser } from './guards.ts';
 import { checkLabels } from './labels.ts';
+import { deciderOf, identity, placed, votesOf } from './people.ts';
 import { bodyLike, inView } from './render.ts';
 import { CHOICE_ID, checkQuestionBody, checkSpec, metaIssue, sameForm } from './shape.ts';
-import { type Answer, type Body, type Call, type CallClass, defaultLabels, type Handled, type Labels, type Question, type QuestionEvent, type Sent, ShapeError, type User } from './types.ts';
+import { type Answer, type Body, type Call, type CallClass, defaultLabels, type Handled, type Labels, type Question, type QuestionEvent, type Sent, ShapeError, type User, type Vote } from './types.ts';
 
 export const APPLIED_WINDOW = 32;
 export const EDIT_FAILURES = 10;
@@ -42,7 +43,7 @@ type Result = { question?: Question; calls: Call[]; handled?: Handled };
 const sentOf = (question: Question) => ('sent' in question ? question.sent : undefined);
 const raise = (shown: Question['shown']): Question['shown'] => ({ ...shown, want: shown.want + 1 });
 const remember = (applied: string[], key: string) => [...applied, key].slice(-APPLIED_WINDOW);
-const userOf = (from: { id: number; first_name: string; last_name?: string }): User => ({ id: from.id, name: from.last_name ? `${from.first_name} ${from.last_name}` : from.first_name });
+export const userOf = (from: { id: number; first_name: string; last_name?: string }): User => ({ id: from.id, name: from.last_name ? `${from.first_name} ${from.last_name}` : from.first_name });
 const viewOf = (question: Question) => (question.spec.view !== undefined && question.viewOrigin !== undefined ? { view: { id: question.spec.view, origin: question.viewOrigin } } : {});
 
 const revealed = (question: Question, message: number): Sent => ({
@@ -71,7 +72,7 @@ function expire(question: Question, now: number, labels: Labels): Question {
 
 function answered(question: Extract<Question, { status: 'open' | 'answered' }>, answer: Answer, by: User, now: number, key: string): Extract<Question, { status: 'answered' }> {
 	const { status, ...rest } = question;
-	const previous = status === 'answered' ? question.answer : undefined;
+	const previous = status === 'answered' && question.by.id === by.id ? question.answer : undefined;
 	return {
 		...rest,
 		status: 'answered',
@@ -91,12 +92,30 @@ function handledAnswer(question: Extract<Question, { status: 'answered' }>): Han
 		ref: question.ref,
 		seq: question.seq,
 		answer: question.answer,
-		by: question.by,
+		by: identity(question, question.by),
 		at: question.answeredAt,
 		...(question.previous ? { previous: question.previous } : {}),
+		...votesOf(question),
 		...(question.meta !== undefined ? { meta: question.meta } : {}),
 	};
 }
+
+type Taking = Extract<Question, { status: 'open' | 'answered' }>;
+type Choice = Vote['answer'];
+
+function take(question: Taking, answer: Choice, by: User, now: number, key: string): { question: Question; handled: Handled } {
+	if (!decides(question, by)) {
+		const vote: Vote = { by, answer, at: now };
+		const votes = [...(question.votes ?? []).filter((other) => other.by.id !== by.id), vote];
+		return { question: { ...question, votes, applied: remember(question.applied, key), shown: raise(question.shown) }, handled: { kind: 'vote', ref: question.ref, ...vote, by: identity(question, by) } };
+	}
+	const next = answered(question, answer, by, now, key);
+	return { question: { ...next, shown: raise(question.shown) }, handled: handledAnswer(next) };
+}
+
+const decides = (question: Taking, by: User) => [undefined, by.id].includes(deciderOf(question.spec));
+
+const lastOf = (question: Taking, by: User): Answer | undefined => (decides(question, by) ? (question.status === 'answered' ? question.answer : undefined) : question.votes?.find((vote) => vote.by.id === by.id)?.answer);
 
 const stale = (question: Question | undefined, reason: Extract<Handled, { kind: 'stale' }>['reason'], calls: Call[]): Result => ({
 	...(question ? { question } : {}),
@@ -120,12 +139,14 @@ function tap(question: Question, callback: CallbackQuery, now: number, labels: L
 	if (current.status === 'closed' || current.status === 'sending') return stale(current, 'closed', toast(callback, labels.closed));
 	const key = `cq:${callback.id}`;
 	if (current.applied.includes(key)) return stale(current, 'repeat', []);
-	if (current.status === 'answered' && (current.spec.answer.once || (current.answer.kind === 'choice' && current.answer.index === at.button))) {
+	const user = userOf(callback.from);
+	const last = lastOf(current, user);
+	if ((current.status === 'answered' && current.spec.answer.once) || (last?.kind === 'choice' && last.index === at.button)) {
 		return stale(current, 'repeat', toast(callback, labels.repeat));
 	}
-	const answer: Answer = { kind: 'choice', index: at.button, label: option.label, ...(option.value !== undefined ? { value: option.value } : {}) };
-	const next = { ...answered(current, answer, userOf(callback.from), now, key), shown: raise(current.shown) };
-	return { question: next, calls: toast(callback, `✓ ${option.label}`), handled: handledAnswer(next) };
+	const answer: Choice = { kind: 'choice', index: at.button, label: option.label, ...(option.value !== undefined ? { value: option.value } : {}) };
+	const taken = take(current, answer, user, now, key);
+	return { ...taken, calls: toast(callback, taken.handled.kind === 'vote' ? placed(labels.voted, '{option}', option.label) : `✓ ${option.label}`) };
 }
 
 function reply(question: Question, message: Message, now: number, labels: Labels): Result {
@@ -152,11 +173,11 @@ function choose(question: Question, event: Extract<QuestionEvent, { type: 'choic
 	if (question.status === 'closed' || question.status === 'sending') return stale(question, 'closed', []);
 	const key = `view:${event.id}`;
 	if (question.applied.includes(key)) return stale(question, 'repeat', []);
-	if (question.status === 'answered' && (answer.once || (question.answer.kind === 'choice' && question.answer.index === event.index && question.answer.comment === event.comment))) return stale(question, 'repeat', []);
-	const picked: Answer = { kind: 'choice', index: event.index, label: option.label, ...(option.value !== undefined ? { value: option.value } : {}), ...(event.comment !== undefined ? { comment: event.comment } : {}) };
+	const last = lastOf(question, event.user);
+	if ((question.status === 'answered' && answer.once) || (last?.kind === 'choice' && last.index === event.index && last.comment === event.comment)) return stale(question, 'repeat', []);
+	const picked: Choice = { kind: 'choice', index: event.index, label: option.label, ...(option.value !== undefined ? { value: option.value } : {}), ...(event.comment !== undefined ? { comment: event.comment } : {}) };
 	const user: User = { id: event.user.id, ...(event.user.name !== undefined ? { name: event.user.name } : {}) };
-	const next = { ...answered(question, picked, user, now, key), shown: raise(question.shown) };
-	return { question: next, calls: [], handled: handledAnswer(next) };
+	return { ...take(question, picked, user, now, key), calls: [] };
 }
 
 function orphan(update: Update, labels: Labels): Result {
@@ -293,6 +314,8 @@ export function reduce(question: Question | undefined, event: QuestionEvent, ctx
 		if (question) return { question: expire(question, ctx.now, labels), calls: [] };
 		const { spec, ref, chat, topic, viewOrigin, allow, expiresAt, meta } = event;
 		checkSpec(spec, { ref, viewOrigin: spec.view !== undefined ? viewOrigin : undefined });
+		const decider = deciderOf(spec);
+		if (decider !== undefined && !allow.includes(decider)) refuse(`the decider ${decider} is none of the users who may answer: ${allow.join(', ')}`);
 		const asked: Question = {
 			v: 1,
 			ref,

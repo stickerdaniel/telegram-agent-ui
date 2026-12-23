@@ -1,6 +1,7 @@
 import { choice, message } from '../core/builders.ts';
 import { isJson, isRecord, isString, sameJson } from '../core/check.ts';
 import { mergeLabels } from '../core/labels.ts';
+import { isGroup } from '../core/people.ts';
 import { bodyLike } from '../core/render.ts';
 import { questionBodyIssue } from '../core/shape.ts';
 import type { Body, Json, Labels, Question } from '../core/types.ts';
@@ -121,6 +122,7 @@ export async function permissionRequest(input: { client: HookClient; seconds?: n
 	const call = readToolCall(input.client, await stdinOf(context));
 	if (!call) return done(denial(`stdin holds no PermissionRequest hook input of ${input.client === 'claude' ? 'Claude Code' : 'Codex'}`));
 	const session = await openSession(context);
+	if (isGroup(session.config.chat)) return done(denial('a permission is asked for in a private chat only, and the configured chat is a group'));
 	const { chat } = session;
 	const labels: Labels = mergeLabels(session.config.labels);
 	const body = approvalBody(call);

@@ -12,7 +12,7 @@ export type Spec = {
 	silent?: boolean;
 };
 
-export type AnswerSpec = { type: 'choice'; options: Option[]; layout?: 'rows' | 'row'; once?: boolean; in?: 'chat' | 'view' } | { type: 'text'; once?: boolean };
+export type AnswerSpec = { type: 'choice'; options: Option[]; layout?: 'rows' | 'row'; once?: boolean; in?: 'chat' | 'view'; decider?: number } | { type: 'text'; once?: boolean };
 export type Option = { label: string; value?: string; style?: 'primary' | 'danger'; tab?: string };
 export type Attachment = { path: string; as?: 'photo' | 'video' | 'document'; caption?: string };
 
@@ -20,6 +20,8 @@ export type Sent = { chat: number; topic?: number; message: number; files: numbe
 
 export type Answer = { kind: 'choice'; index: number; label: string; value?: string; comment?: string } | { kind: 'text'; text: string };
 export type User = { id: number; name?: string };
+export type Vote = { by: User; answer: Extract<Answer, { kind: 'choice' }>; at: number };
+export type ShownPick = { by: string; label: string; comment?: string; counts?: true };
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 
 export type Question = {
@@ -35,6 +37,7 @@ export type Question = {
 	applied: string[];
 	shown: { want: number; done: number; failures: number; retryAt?: number; recheckAt?: number; error?: string };
 	delivery: { seq: number; attempts: number; error?: string };
+	votes?: Vote[];
 	meta?: Json;
 	bindingOwed?: true;
 	createdAt: number;
@@ -64,7 +67,8 @@ export type StoredChoice = { key: string; view: string; ref: string; id: string;
 export type Handled =
 	| { kind: 'ignored' }
 	| { kind: 'stale'; reason: 'unknown' | 'closed' | 'forbidden' | 'repeat' }
-	| { kind: 'answered'; ref: string; seq: number; answer: Answer; by: User; at: number; previous?: Answer; meta?: Json };
+	| { kind: 'answered'; ref: string; seq: number; answer: Answer; by: User; at: number; previous?: Answer; votes?: Vote[]; meta?: Json }
+	| ({ kind: 'vote'; ref: string } & Vote);
 
 export type Call = { method: string; payload: Record<string, unknown>; files?: { field: string; path: string }[] };
 export type Step = { call: Call; role: 'body' | 'files' };
@@ -96,7 +100,7 @@ export type HostRefusal = { kind: 'refused'; reason: string; status?: number };
 
 export type ViewClient = {
 	put(prepared: PreparedView, options?: { id?: string; ttlDays?: number }): Promise<{ kind: 'ok'; id: string; url: string; expiresAt: number } | HostRefusal | { kind: 'uncertain'; id: string; reason: string }>;
-	context(id: string, ref: string, body: Body, choice?: ChoiceBinding): Promise<{ kind: 'ok' } | { kind: 'missing' } | HostRefusal>;
+	context(id: string, ref: string, body: Body, choice?: ChoiceBinding, picks?: ShownPick[]): Promise<{ kind: 'ok' } | { kind: 'missing' } | HostRefusal>;
 	has(id: string): Promise<{ kind: 'present'; tabs: string[]; options?: string[]; recommended?: string; expiresAt: number } | { kind: 'missing' } | HostRefusal>;
 	delete(id: string): Promise<{ kind: 'ok' } | { kind: 'missing' } | HostRefusal>;
 	version(): Promise<{ kind: 'ok'; formats: string[] } | HostRefusal>;
@@ -130,6 +134,8 @@ export type Labels = {
 	repeat: string;
 	closed: string;
 	unknown: string;
+	vote: string;
+	voted: string;
 	forbidden: string;
 	question: string;
 	ack: string;
@@ -139,6 +145,7 @@ export type Labels = {
 	viewSelected: string;
 	viewGone: string;
 	viewExpired: string;
+	viewChanged: string;
 	viewError: string;
 	allow: string;
 	deny: string;
@@ -157,6 +164,14 @@ export type Labels = {
 	viewCopied: string;
 	viewLeft: string;
 	viewRestore: string;
+	viewLoading: string;
+	viewSending: string;
+	viewRetry: string;
+	viewUnsent: string;
+	viewOutside: string;
+	viewMediaError: string;
+	viewMediaOld: string;
+	viewMediaGone: string;
 	hintWords: readonly string[];
 };
 
@@ -166,6 +181,8 @@ export const defaultLabels: Readonly<Labels> = Object.freeze({
 	repeat: 'Already answered',
 	closed: 'This question is closed',
 	unknown: 'This question is unknown',
+	vote: 'Vote by {name}',
+	voted: 'Your vote: {option}',
 	forbidden: 'You may not answer this question',
 	question: 'Question',
 	ack: '👍',
@@ -173,8 +190,9 @@ export const defaultLabels: Readonly<Labels> = Object.freeze({
 	view: 'Open view',
 	viewRecommended: 'Recommended',
 	viewSelected: 'Chosen',
-	viewGone: 'This view is gone.',
+	viewGone: 'This view is gone. Ask for a new one in the chat.',
 	viewExpired: 'This view expired. Open it again from the chat.',
+	viewChanged: 'This view changed. Open it again from the chat.',
 	viewError: 'This view could not load.',
 	allow: 'Allow',
 	deny: 'Deny',
@@ -187,11 +205,19 @@ export const defaultLabels: Readonly<Labels> = Object.freeze({
 	changePrompt: 'What should change?',
 	cancel: 'Cancel',
 	chosen: 'Sent. It shows on the message once applied.',
-	viewLate: 'This question is not on the view yet. Close the view and open it again in a moment.',
+	viewLate: 'This question is not on the view yet.',
 	viewLinkBlocked: 'This link does not open here: {address}',
 	viewFormBlocked: 'This form cannot be sent here.',
 	viewCopied: 'Copied: {address}',
 	viewLeft: 'This page left the view.',
 	viewRestore: 'Show the page again',
+	viewLoading: 'Loading',
+	viewSending: 'Sending',
+	viewRetry: 'Try again',
+	viewUnsent: 'Your answer may not have arrived.',
+	viewOutside: 'This view opens from its button in the chat.',
+	viewMediaError: 'This image or video could not load.',
+	viewMediaOld: 'Open the view again from the chat to see this image or video.',
+	viewMediaGone: 'This image or video is not available. Ask for it in the chat.',
 	hintWords: Object.freeze(['tap', 'press', 'click', 'button', 'buttons', 'reply with']),
 });
