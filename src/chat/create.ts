@@ -671,6 +671,8 @@ export function createChat(io: ChatIO): Chat {
 			} catch (error) {
 				return shapeRefusal(error);
 			}
+			const joined = body && (await mentionRefusal(questionBody(next, labels, false).body));
+			if (joined) return joined;
 			return stated(await settle(await show(await save(question, next))));
 		});
 	}

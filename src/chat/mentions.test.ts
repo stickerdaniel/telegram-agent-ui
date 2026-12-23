@@ -75,7 +75,10 @@ const NOT_MENTIONED: Body[] = [
 	{ markdown: 'Run ```npm ci``` first.\n\nBump `@effect/ui`.' },
 	{ markdown: '- ```\n  npm ci\n  ```\n  Bump `@effect/ui`.' },
 	{ markdown: '<pre>\nnpm ci\n</pre>\n\nBump `@effect/ui`.' },
+	{ markdown: '<https://example.com/@Fadi> has `@effect/ui`.' },
 	{ markdown: 'See <https://example.com> and <a@example.com>, then `@effect/ui`.' },
+	{ markdown: '````md\n```sh\nnpm i @effect/ui\n```\n````' },
+	{ markdown: '`Map` was Map<string, User>.\n- `@effect/ui` bumped' },
 	{ markdown: 'Import `<Button` from `@effect/ui`, if a < b.' },
 	{ markdown: '[@Fadi](https://example.com)' },
 	{ markdown: 'a@fadi.de x@Fadi ü@Fadi @ab' },
@@ -131,6 +134,17 @@ const HIDDEN: Body[] = [
 	{ markdown: 'a <b x="|`"> @Fadi ` z\n\n| x |\n| --- |' },
 	{ markdown: '<code "x>@Fadi</code>' },
 	{ markdown: 'a <?`?> @Fadi ` z' },
+	{ markdown: '<https://localhost/@Fadi>' },
+	{ markdown: '<foo:@Fadi>' },
+	{ markdown: '$<https://example.com/$@Fadi>' },
+	{ markdown: '<https://example.com/\x02@Fadi>' },
+	{ markdown: '\\_@Dana_ now' },
+	{ markdown: 'x_@Dana_ now' },
+	{ markdown: '<b>\n_@dana_k_ now' },
+	{ markdown: '`x\n_@Fadi_ @dana_k' },
+	{ markdown: '````md\n```\n@Fadi\n```\n```\n`@Fadi`' },
+	{ markdown: '<-@Fadi.example>' },
+	{ markdown: '.<pre\n\nm</pre> <b\nx="`"> @Fadi ` z' },
 	{ markdown: '<!x\n\n`@Fadi`' },
 	{ markdown: 'a <https://example.com/`> @Fadi ` z' },
 	{ markdown: 'a \\<b x="`"> @Fadi ` z' },
@@ -166,7 +180,7 @@ test.each(HIDDEN.map((body) => [body]))('a mention beside or inside something th
 test('the usernames of users and of the bot pass without case, in every form and beside markup', async () => {
 	const g = crew();
 	const bodies: Body[] = [
-		{ markdown: 'Hi @dana_k, **@DANA_K** @dana\\_k and @Probe_Bot.' },
+		{ markdown: 'Hi @dana_k, **@DANA_K** @dana\\_k, _@dana_k_, __@dana_k__ and @Probe_Bot.' },
 		{ markdown: '| Who | What |\n| --- | --- |\n| @dana_k | [`@effect/ui`](https://example.com/@effect/ui) |' },
 		{ html: '<table><tr><td>@dana_k</td><td>on call</td></tr></table>@dana_k<br>next' },
 		{ blocks: [{ type: 'paragraph', text: '@dana_k' }, { type: 'paragraph', text: 'on call' }] },
@@ -212,6 +226,17 @@ test('a refused question leaves no view context and no stored question, and a dr
 	expect(g.changes()).toHaveLength(before);
 	expect(await g.chat.get('layout')).toMatchObject({ status: 'open', spec: { body: { markdown: 'Which layout ships?' } } });
 	expect(await g.chat.close('layout', { markdown: '@dana_k chose Wide.' })).toMatchObject({ kind: 'ok' });
+});
+
+test('a result that lets a name out of the code of the question is refused, and the question stays open', async () => {
+	const g = crew();
+	const body = { markdown: 'Run this?\n\n```\nnpm i @effect/ui\n```' };
+	expect(await g.chat.send(choice(body, [{ label: 'Yes' }, { label: 'No' }]), { ref: 'run' })).toMatchObject({ kind: 'ok' });
+	const before = g.changes().length;
+	expect(await g.chat.close('run', { markdown: 'Done:\n\n```\nnpm ci\n``` ok' })).toMatchObject({ kind: 'refused', code: 'shape', reason: expect.stringContaining('@effect') });
+	expect(g.changes()).toHaveLength(before);
+	expect(await g.chat.get('run')).toMatchObject({ status: 'open' });
+	expect(await g.chat.close('run', { markdown: 'Done:\n\n```\nnpm ci\n```' })).toMatchObject({ kind: 'ok' });
 });
 
 test('the refusal names the unknown names, the usernames that work, and what to write instead', async () => {
