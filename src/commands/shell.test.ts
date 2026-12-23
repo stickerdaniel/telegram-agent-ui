@@ -28,19 +28,20 @@ test('the deadline ends the command and everything it started', async () => {
 	const sleep = marker();
 	await expect(runShell(`${sleep} & echo started > ${started}; wait`, {}, 3_000)).rejects.toThrow('did not exit within 3 s');
 	expect(existsSync(started)).toBe(true);
-	expect(spawnSync('pgrep', ['-f', sleep]).status).toBe(1);
+	expect(pgrep(sleep)).toBe(1);
 }, 40_000);
 
 function owner(command: string, then: string, env: NodeJS.ProcessEnv = process.env) {
 	const shell = JSON.stringify(join(import.meta.dir, 'shell.ts'));
 	return spawnSync(process.execPath, ['-e', `import { existsSync } from 'node:fs'; import { runShell } from ${shell}; void runShell(${JSON.stringify(command)}, {}); ${then} process.kill(process.pid, 'SIGKILL');`], { env, timeout: 20_000 });
 }
+const pgrep = (pattern: string) => spawnSync('pgrep', ['-f', pattern], { env: { ...process.env, LC_ALL: 'C' } }).status;
 function marker() {
 	return `sleep 59.${process.pid}${Date.now() % 100_000}`;
 }
 async function goneWithin(ms: number, pattern: string): Promise<boolean> {
 	const until = Date.now() + ms;
-	while (spawnSync('pgrep', ['-f', pattern]).status === 0) {
+	while (pgrep(pattern) === 0) {
 		if (Date.now() >= until) return false;
 		await Bun.sleep(50);
 	}

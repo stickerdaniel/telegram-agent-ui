@@ -180,7 +180,7 @@ writeFileSync(
 const holdEnv = { ...process.env, NODE_OPTIONS: [process.env.NODE_OPTIONS, `--import=${pathToFileURL(hold).href}`].filter(Boolean).join(' ') };
 const owner = spawnSync(process.execPath, ['--input-type=module', '-e', `import { runShell } from ${JSON.stringify(shell)}; void runShell(${JSON.stringify(`echo started > ${startedFile}; sleep 59`)}, {}, ${deadline}); process.kill(process.pid, 'SIGKILL');`], { env: holdEnv, timeout: 30_000 });
 assert.equal(owner.signal, 'SIGKILL');
-const alive = () => spawnSync('pgrep', ['-f', `supervise.js ${deadline}`]).status === 0;
+const alive = () => spawnSync('pgrep', ['-f', `supervise.js ${deadline}`], { env: { ...process.env, LC_ALL: 'C' } }).status === 0;
 for (const until = Date.now() + 60_000; alive() && !existsSync(startedFile) && Date.now() < until; ) await new Promise((resolve) => setTimeout(resolve, 50));
 assert.equal(alive(), false);
 assert.equal(existsSync(heldFile), true);
