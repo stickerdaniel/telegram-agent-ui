@@ -142,20 +142,22 @@ A view opens only with launch data signed by Telegram for an allowed user within
 
 ### In a group
 
-`chat` in the config takes the id of a group, and `users` the people whose taps, replies and picks count. A view button in a group is the link `https://t.me/<bot>?startapp=<start parameter>`: Telegram opens a `web_app` button in a private chat only. The start parameter has at most 61 characters: the view id, a key of the picked tab and the question's ref. `createChat` takes the bot's username as `botUsername` for this link.
+`chat` in the config takes the group id. `users` lists the people whose taps, replies and picks count. `createChat` takes the bot's username as `botUsername` for group view links.
 
-A person sets the bot's main Mini App once in @BotFather: `/mybots`, the bot, `Bot Settings`, `Configure Mini App`, `Enable Mini App`, then the origin of the view host. Without it, a tap on the view button in a group does not open the view. In a group, `info` prints `miniApp` under `viewHost`, and `view deploy` prints it too: `true`, `false`, or `null` without an answer from Telegram. `next` says what is left to do, also after the view host moved to another origin. Telegram asks each person to agree to its terms for Mini Apps before their first view opens from a link.
+Set the bot's main Mini App once in @BotFather: `/mybots`, the bot, `Bot Settings`, `Configure Mini App`, `Enable Mini App`, then the view host origin. Group view buttons do not open the view without it. `info` prints `miniApp` under `viewHost` in a group, and `view deploy` prints it at the top level: `true`, `false`, or `null` if Telegram does not answer. `next` says what remains, also after the view host moves to another origin.
 
 ```sh
 telegram-agent-ui info
 # {..., "viewHost":{"origin":"https://telegram-agent-ui-222.<you>.workers.dev","miniApp":false,"next":"Views open from the group once a person sets the Mini App in @BotFather: ..."}}
 ```
 
-The view host must list the formats `start` and `picks`: with an older one `send` and `ask` refuse `--view` in a group and exit 7. The view host takes the `users` of its last `view deploy`.
+The view host must list the `start` and `picks` formats. `send` and `ask` refuse `--view` in a group and exit 7 with an older view host. The view host uses `users` from its last `view deploy`.
 
-With 2 or more `users` the message shows who chose: `✓ Dana: Wide`, with the comment behind it. The view shows the same line above its buttons, up to 60 s later while Cloudflare KV holds the earlier state. The name comes from Telegram and shows as plain text of at most 32 characters. Every output names the person by `id` alone: `by` is `{"id":111}` in `wait`, in the item of `--on-answer` and `--on-message`, and in `handled` of `--on-update`, whose `update` holds the name as Telegram sent it.
+`ask --decider <user id>` names one of `users` whose choice answers the question. Library `choice` and `yesNo` and MCP `ask_question` take `decider`. Text questions take none. `ask --decider` exits 3 while an older `listen` runs, since that version takes anyone's choice. Restart `listen` to fix it.
 
-`ask --decider <user id>` names the person whose choice answers the question, one of `users`. A choice of anybody else shows as `Vote by Eli: Compact`, answers nothing and can change. Both the votes and the decider's choice can change until `close`. The library takes `decider` in `choice` and `yesNo`, and the MCP tool `ask_question` takes `decider`. A text question takes none.
+Group view buttons link to `https://t.me/<bot>?startapp=<start parameter>`, since Telegram opens `web_app` buttons in private chats only. The start parameter holds at most 61 characters: view id, picked tab key and question ref. Telegram asks each person to accept its Mini App terms before their first linked view opens.
+
+Messages show who chose when `users` has 2 or more people: `✓ Dana: Wide`, with the comment after. Views show that line above their buttons, up to 60 s later while Cloudflare KV holds prior state. Names come from Telegram as plain text of at most 32 characters. Two people with the same Telegram name look the same in the message. A non-decider's choice shows as `Vote by Eli: Compact`. It answers nothing. Votes and the decider's choice can change until `close`.
 
 ```sh
 telegram-agent-ui ask --decider 111 -o Compact -o Wide question.md
@@ -163,7 +165,7 @@ telegram-agent-ui wait k7q2m4xa
 # {"status":"answered","answer":{"kind":"choice","index":1,"label":"Wide"},"by":{"id":111},"votes":[{"by":{"id":112},"answer":{"kind":"choice","index":0,"label":"Compact","comment":"More air"},"at":1794908513000}],"listener":{"alive":true}}
 ```
 
-`votes` lists the last choice of each person who does not decide, in `wait`, also while the question is `pending`, and in the item of `--on-answer`. A vote runs no `--on-answer` command. A comment of such a person stands only there, beside their `by.id`.
+Outputs tell people apart by `id` alone. `by` is `{"id":111}` in `wait`, in `--on-answer` and `--on-message` items, and in `handled` of `--on-update`. `update` holds the name as Telegram sent it. `votes` lists each non-decider's last choice in `wait` (also while `pending`) and in `--on-answer` items. A non-decider's comment appears beside `by.id` in `votes` and in `handled` of `--on-update`, and never in `answer`. Votes run no `--on-answer` command.
 
 `hook permission-request` denies every request in a group and sends nothing: one person there could grant rights to another person's agent.
 
