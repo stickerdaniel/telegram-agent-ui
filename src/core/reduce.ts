@@ -104,18 +104,18 @@ type Taking = Extract<Question, { status: 'open' | 'answered' }>;
 type Choice = Vote['answer'];
 
 function take(question: Taking, answer: Choice, by: User, now: number, key: string): { question: Question; handled: Handled } {
-	const decider = deciderOf(question);
-	if (decider !== undefined && by.id !== decider) {
+	if (!decides(question, by)) {
 		const vote: Vote = { by, answer, at: now };
 		const votes = [...(question.votes ?? []).filter((other) => other.by.id !== by.id), vote];
 		return { question: { ...question, votes, applied: remember(question.applied, key), shown: raise(question.shown) }, handled: { kind: 'vote', ref: question.ref, ...vote, by: identity(question, by) } };
 	}
 	const next = answered(question, answer, by, now, key);
-	return { question: decider === undefined ? { ...next, shown: raise(question.shown) } : close(next, undefined), handled: handledAnswer(next) };
+	return { question: { ...next, shown: raise(question.shown) }, handled: handledAnswer(next) };
 }
 
-const lastOf = (question: Taking, by: User): Answer | undefined =>
-	deciderOf(question) === undefined ? (question.status === 'answered' ? question.answer : undefined) : question.votes?.find((vote) => vote.by.id === by.id)?.answer;
+const decides = (question: Taking, by: User) => [undefined, by.id].includes(deciderOf(question));
+
+const lastOf = (question: Taking, by: User): Answer | undefined => (decides(question, by) ? (question.status === 'answered' ? question.answer : undefined) : question.votes?.find((vote) => vote.by.id === by.id)?.answer);
 
 const stale = (question: Question | undefined, reason: Extract<Handled, { kind: 'stale' }>['reason'], calls: Call[]): Result => ({
 	...(question ? { question } : {}),

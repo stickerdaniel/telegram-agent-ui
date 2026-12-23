@@ -362,7 +362,7 @@ const ask = command({
 		{
 			name: 'decider',
 			type: 'integer',
-			description: 'The user id of the one person whose choice answers the question, one of users in info. A choice of anybody else shows as a vote, and the question stays open until the decider chooses.',
+			description: 'The user id of the one person whose choice answers the question, one of users in info. A choice of anybody else shows as a vote and answers nothing.',
 			cli: { label: 'user id' },
 		},
 		FILES,

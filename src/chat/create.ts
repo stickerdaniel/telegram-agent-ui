@@ -3,7 +3,7 @@ import { classify } from '../core/classify.ts';
 import { isBody, isSent } from '../core/guards.ts';
 import { mergeLabels } from '../core/labels.ts';
 import { parseQuestion } from '../core/parse.ts';
-import { deciderOf, identity, isGroup, isShared, picksOf, votesOf } from '../core/people.ts';
+import { identity, isGroup, isShared, picksOf, votesOf } from '../core/people.ts';
 import { locate, RECHECK_DELAY, reduce } from '../core/reduce.ts';
 import { bindingOf, inView, kindOf, render, renderEdit } from '../core/render.ts';
 import { isOrigin, REF, VIEW_ID } from '../core/shape.ts';
@@ -87,8 +87,7 @@ export const indexKey = (at: { chat: number; message: number }) => `m:${at.chat}
 
 const refused = (code: Refused['code'], reason: string): Refused => ({ kind: 'refused', code, reason });
 const sentOf = (question: Question): Sent | undefined => ('sent' in question ? question.sent : undefined);
-const isDecided = (question: Question) => deciderOf(question) !== undefined && 'answer' in question && question.answer !== undefined;
-const statusOf = (question: Question) => (isDecided(question) ? 'answered' : question.status === 'answered' || question.status === 'closed' ? question.status : 'pending');
+const statusOf = (question: Question) => (question.status === 'answered' || question.status === 'closed' ? question.status : 'pending');
 const isQuestionSpec = (spec: Spec): spec is Question['spec'] => spec.answer !== undefined;
 function sameRef(ref: string, value: unknown): Question | undefined {
 	const question = parseQuestion(value);
@@ -727,8 +726,7 @@ export function createChat(io: ChatIO): Chat {
 			if (!question || question.status === 'answered' || question.status === 'closed') {
 				const answer = question && 'answer' in question ? question.answer : undefined;
 				const by = question && 'by' in question ? question.by : undefined;
-				const status = question && (question.status === 'answered' || isDecided(question)) ? 'answered' : 'closed';
-				return { status, ...(answer ? { answer } : {}), ...(question && by ? { by: identity(question, by) } : {}), ...(question ? votesOf(question) : {}), listener };
+				return { status: question?.status === 'answered' ? 'answered' : 'closed', ...(answer ? { answer } : {}), ...(question && by ? { by: identity(question, by) } : {}), ...(question ? votesOf(question) : {}), listener };
 			}
 			const left = deadline - Date.now();
 			if (!listener.alive || left <= 0) return { status: 'pending', ...votesOf(question), listener };

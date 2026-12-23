@@ -95,7 +95,7 @@ describe('parseQuestion', () => {
 	test('keeps the votes of an open and of a decided question', () => {
 		const voted = step(voting, input(tap({ button: 1, id: 'v1', user: 112 })));
 		const decided = step(voted, input(tap({ button: 0, id: 'v2' })));
-		expect([voted.status, decided.status]).toEqual(['open', 'closed']);
+		expect([voted.status, decided.status]).toEqual(['open', 'answered']);
 		for (const question of [voted, decided]) {
 			expect(question.votes).toMatchObject([{ by: { id: 112 }, answer: { index: 1 } }]);
 			expect(parseQuestion(JSON.parse(JSON.stringify(question)))).toEqual(question);

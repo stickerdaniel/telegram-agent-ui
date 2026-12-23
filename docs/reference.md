@@ -155,7 +155,7 @@ The view host must list the formats `start` and `picks`: with an older one `send
 
 With 2 or more `users` the message shows who chose: `✓ Dana: Wide`, with the comment behind it. The view shows the same line above its buttons, up to 60 s later while Cloudflare KV holds the earlier state. The name comes from Telegram and shows as plain text of at most 32 characters. Every output names the person by `id` alone: `by` is `{"id":111}` in `wait`, in the item of `--on-answer` and `--on-message`, and in `handled` of `--on-update`, whose `update` holds the name as Telegram sent it.
 
-`ask --decider <user id>` names the person whose choice answers the question, one of `users`. A choice of anybody else shows as `Vote by Eli: Compact`, leaves the question open and can change until the decider chooses. The decider's choice closes the question: `wait` prints `answered`, and every later tap or pick is refused. The library takes `decider` in `choice` and `yesNo`, and the MCP tool `ask_question` takes `decider`. A text question takes none.
+`ask --decider <user id>` names the person whose choice answers the question, one of `users`. A choice of anybody else shows as `Vote by Eli: Compact`, answers nothing and can change. Both the votes and the decider's choice can change until `close`. The library takes `decider` in `choice` and `yesNo`, and the MCP tool `ask_question` takes `decider`. A text question takes none.
 
 ```sh
 telegram-agent-ui ask --decider 111 -o Compact -o Wide question.md

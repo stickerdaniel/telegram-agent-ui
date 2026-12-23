@@ -148,7 +148,7 @@ test('with two allowed users the message and the view show who chose, and the ou
 	expect(g.body(asked)).toEqual({ markdown: `Wide ships.\n\n✓ **Dana**: Wide\n\n<details><summary>Question</summary>\n\n${QUESTION.markdown}\n\n</details>` });
 });
 
-test('with a decider the choice of anybody else is a vote that can change, and the choice of the decider closes the question', async () => {
+test('with a decider the choice of anybody else is a vote that can change, and only the decider answers', async () => {
 	const g = await group();
 	const asked = sentOf(await g.chat.send(choice(QUESTION, OPTIONS, { view: g.view, in: 'view', decider: DANA }), { ref: 'last', meta: { session: 's1' } }));
 	expect(await g.pick('last', 0, 1, { userId: ELI, name: 'Eli', comment: 'More air' })).toBe(200);
@@ -168,9 +168,7 @@ test('with a decider the choice of anybody else is a vote that can change, and t
 	expect(await g.pick('last', 0, 3, { comment: 'Ship it' })).toBe(200);
 	expect(g.body(asked)).toEqual(added('✓ **Dana S**: Compact, “Ship it”', 'Vote by **Eli S**: Wide'));
 	expect(g.buttons(asked)).toMatchObject([{ text: '✓ Compact', style: 'success' }]);
-	expect(await g.opened('last')).toMatchObject({ choice: { closed: true }, picks: [{ by: 'Dana S', counts: true }, { by: 'Eli S' }] });
-	expect(await g.pick('last', 1, 4)).toBe(410);
-	expect(await g.pick('last', 0, 5, { userId: ELI })).toBe(410);
+	expect(await g.opened('last')).toMatchObject({ picks: [{ by: 'Dana S', counts: true }, { by: 'Eli S' }] });
 
 	const decided = { answer: { kind: 'choice', index: 0, label: 'Compact', comment: 'Ship it' }, by: { id: DANA } };
 	const waited = await g.chat.wait('last', { seconds: 0 });
@@ -179,9 +177,21 @@ test('with a decider the choice of anybody else is a vote that can change, and t
 	await g.chat.flush();
 	expect(g.delivered).toMatchObject([{ ref: 'last', seq: 1, ...decided, votes: [{ by: { id: ELI }, answer: { index: 1 } }], meta: { session: 's1' } }]);
 	expect(JSON.stringify([pending, waited, g.delivered])).not.toContain('Eli');
+
+	expect(await g.pick('last', 0, 4, { userId: ELI, name: 'Eli', comment: 'Changed my mind' })).toBe(200);
+	await g.chat.flush();
+	expect(g.delivered).toHaveLength(1);
+	expect(await g.chat.wait('last', { seconds: 0 })).toMatchObject({ status: 'answered', ...decided, votes: [{ by: { id: ELI }, answer: { label: 'Compact', comment: 'Changed my mind' } }] });
+	expect(await g.pick('last', 1, 5)).toBe(200);
+	await g.chat.flush();
+	expect(g.delivered.at(-1)).toMatchObject({ seq: 2, answer: { label: 'Wide' }, by: { id: DANA } });
+	expect(g.body(asked)).toEqual(added('✓ **Dana S**: Wide', 'Vote by **Eli S**: Compact, “Changed my mind”'));
+	await g.chat.close('last');
+	expect(await g.pick('last', 0, 6)).toBe(410);
+	expect(await g.pick('last', 0, 7, { userId: ELI })).toBe(410);
 });
 
-test('a tap tells a voter that it is a vote, repeats it once, and meets a closed question after the decision', async () => {
+test('a tap tells a voter that it is a vote, and repeats it once, before and after the decision', async () => {
 	const g = await group();
 	const asked = sentOf(await g.chat.send(choice(QUESTION, PLAIN, { decider: DANA }), { ref: 'taps' }));
 	expect(await g.tap(asked, 1, { user: ELI, name: 'Eli' })).toMatchObject({ kind: 'vote', ref: 'taps', by: { id: ELI }, answer: { label: 'Wide' } });
@@ -190,10 +200,11 @@ test('a tap tells a voter that it is a vote, repeats it once, and meets a closed
 	expect(await g.tap(asked, 1, { user: ELI })).toEqual({ kind: 'stale', reason: 'repeat' });
 	expect(await g.tap(asked, 1)).toMatchObject({ kind: 'answered', by: { id: DANA } });
 	expect(g.toast()).toBe('✓ Wide');
-	expect(g.buttons(asked)).toMatchObject([{ text: '✓ Wide', style: 'success' }]);
-	for (const user of [DANA, ELI]) expect(await g.tap(asked, 0, { user })).toEqual({ kind: 'stale', reason: 'closed' });
-	expect(g.toast()).toBe(defaultLabels.closed);
-	expect(g.body(asked)).toEqual(added('✓ **Dana**: Wide', 'Vote by **Eli**: Wide'));
+	expect(g.buttons(asked).map((button) => button.text)).toEqual(['Compact', '✓ Wide']);
+	expect(await g.tap(asked, 1, { user: ELI })).toEqual({ kind: 'stale', reason: 'repeat' });
+	expect(await g.tap(asked, 0, { user: ELI, name: 'Eli' })).toMatchObject({ kind: 'vote', answer: { label: 'Compact' } });
+	expect(g.buttons(asked).map((button) => button.text)).toEqual(['Compact', '✓ Wide']);
+	expect(g.body(asked)).toEqual(added('✓ **Dana**: Wide', 'Vote by **Eli**: Compact'));
 });
 
 test('a question that ends without the decider keeps its votes in sight and has no answer', async () => {
