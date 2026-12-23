@@ -116,7 +116,7 @@
 	"scripts": {
 		"build": "tsc -p tsconfig.build.json",
 		"test": "bun test",
-		"test:browser": "bun test ./src/view/shell.browser.ts",
+		"test:browser": "bun test ./src/view/shell.browser.ts ./src/secret/form.browser.ts",
 		"test:node": "rm -rf dist && tsc -p tsconfig.build.json && ${NODE:-node} scripts/node-entries.mjs",
 		"check": "tsc --noEmit && tsc --noEmit -p tsconfig.browser.json"
 	},
