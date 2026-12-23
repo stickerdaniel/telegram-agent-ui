@@ -69,7 +69,7 @@ function filesCall(group: { file: Attachment; kind: Kind }[], base: Record<strin
 	return { method: 'sendMediaGroup', payload: { ...base, media }, files: group.map(({ file }, index) => ({ field: `file${index}`, path: file.path })) };
 }
 
-export function render(spec: Spec, at: { chat: number; topic?: number; ref?: string; viewOrigin?: string; labels?: Labels }): { steps: Step[]; warnings: Warning[] } {
+export function render(spec: Spec, at: { chat: number; topic?: number; replyTo?: number; ref?: string; viewOrigin?: string; labels?: Labels }): { steps: Step[]; warnings: Warning[] } {
 	checkSpec(spec, at);
 	const labels = at.labels ? checkLabels(at.labels) : defaultLabels;
 	const base = { chat_id: at.chat, ...(at.topic !== undefined ? { message_thread_id: at.topic } : {}), ...(spec.silent ? { disable_notification: true } : {}) };
@@ -77,7 +77,7 @@ export function render(spec: Spec, at: { chat: number; topic?: number; ref?: str
 		...(spec.answer && at.ref !== undefined ? answerRows(at.ref, spec.answer, undefined, false) : []),
 		...(spec.view !== undefined && at.viewOrigin !== undefined ? [viewRow({ id: spec.view, origin: at.viewOrigin }, labels, at.ref)] : []),
 	];
-	const steps: Step[] = [{ role: 'body', call: { method: 'sendRichMessage', payload: { ...base, rich_message: spec.body, ...markup(rows) } } }];
+	const steps: Step[] = [{ role: 'body', call: { method: 'sendRichMessage', payload: { ...base, ...(at.replyTo !== undefined ? { reply_parameters: { message_id: at.replyTo } } : {}), rich_message: spec.body, ...markup(rows) } } }];
 	const files = (spec.attach ?? []).map((file) => ({ file, kind: kindOf(file) }));
 	for (const group of [files.filter(({ kind }) => kind !== 'document'), files.filter(({ kind }) => kind === 'document')]) {
 		if (group.length > 0) steps.push({ role: 'files', call: filesCall(group, base) });

@@ -52,7 +52,7 @@ export type ChatIO = {
 	onAnswer?: (answer: Delivered) => Promise<void>;
 };
 
-export type SendOptions = { ref?: string; topic?: number; meta?: Json; expiresAt?: number; strict?: boolean; dryRun?: boolean; needsListener?: boolean };
+export type SendOptions = { ref?: string; topic?: number; replyTo?: number; meta?: Json; expiresAt?: number; strict?: boolean; dryRun?: boolean; needsListener?: boolean };
 export type Waited = { status: 'pending' | 'answered' | 'closed'; answer?: Answer; by?: User; listener: { alive: boolean; stopped?: string } };
 
 export type Chat = {
@@ -484,15 +484,16 @@ export function createChat(io: ChatIO): Chat {
 	}
 
 	async function send(spec: Spec, options: SendOptions = {}): Promise<Outcome> {
-		const { topic, meta, expiresAt, strict, dryRun, needsListener } = options;
+		const { topic, replyTo, meta, expiresAt, strict, dryRun, needsListener } = options;
 		if (!isRecord(spec)) return refused('shape', 'the spec is not an object');
 		if (!optional(isInt)(topic)) return refused('shape', 'the topic is not an integer');
+		if (replyTo !== undefined && !(isInt(replyTo) && replyTo > 0)) return refused('shape', 'replyTo is no message id');
 		const asks = isQuestionSpec(spec);
 		if (!asks && (options.ref !== undefined || meta !== undefined || expiresAt !== undefined)) return refused('shape', 'ref, meta and expiresAt belong to a question, and the spec has no answer');
 		const ref = asks ? (options.ref ?? newRef()) : undefined;
 		let rendered: { steps: Step[]; warnings: Warning[] };
 		try {
-			rendered = render(spec, { chat, ...(topic !== undefined ? { topic } : {}), ...(ref !== undefined ? { ref } : {}), ...origin, labels });
+			rendered = render(spec, { chat, ...(topic !== undefined ? { topic } : {}), ...(replyTo !== undefined ? { replyTo } : {}), ...(ref !== undefined ? { ref } : {}), ...origin, labels });
 		} catch (error) {
 			return shapeRefusal(error);
 		}
