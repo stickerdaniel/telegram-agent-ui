@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { type Config, paths, writeConfig, writeSecrets } from '../commands/config.ts';
@@ -8,7 +8,6 @@ import { isRecord } from '../core/check.ts';
 import { fakeBotApi, TOKEN } from '../telegram/fake-server.ts';
 import { ORIGIN, UPLOAD_KEY, USER } from '../view/fixtures.ts';
 import { filesIn, pageOf, SPEC, until } from './fixtures.ts';
-import { holdRoot } from './hold.ts';
 
 const NODE = process.env.SECRET_NODE;
 export const RUNTIME = NODE ?? process.execPath;
@@ -41,6 +40,9 @@ export function fakeRelay(options: { formats?: unknown[] } = {}) {
 		},
 		websocket: {
 			open: (opened) => void (socket = opened),
+			close(closed) {
+				if (socket === closed) socket = undefined;
+			},
 			message(from, message) {
 				if (message === 'ping') return void from.send('pong');
 				const frame = JSON.parse(String(message)) as Frame;
@@ -58,6 +60,7 @@ export function fakeRelay(options: { formats?: unknown[] } = {}) {
 		protocols,
 		registered,
 		on,
+		left: () => until(() => !socket, 15_000, 'the end of the connection to the relay'),
 		submit: (sid: string, sealed: string) => socket?.send(JSON.stringify({ type: 'submission', sid, sealed })),
 		stop: () => void server.stop(true),
 	};
@@ -97,9 +100,6 @@ export async function machine(origin: string, options: { env?: Record<string, st
 	};
 	await writeConfig(env, { ...CONFIG, apiUrl: server.url }, TOKEN);
 	await writeSecrets(env, { [KEY_NAMES.upload]: UPLOAD_KEY });
-	const place = holdRoot(env);
-	const listed = () => (place.ok && existsSync(place.root) ? readdirSync(place.root) : []);
-	const earlier = new Set(listed());
 	const outputs: string[] = [];
 	const lists: string[] = [];
 	const read = (name: string) => (existsSync(join(probe, name)) ? readFileSync(join(probe, name), 'utf8') : '');
@@ -131,7 +131,12 @@ export async function machine(origin: string, options: { env?: Record<string, st
 		store: paths(env).store(222),
 		privateKey: () => read('key'),
 		list: () => void lists.push(process.platform === 'linux' ? readFileSync(`/proc/${holder()}/cmdline`, 'utf8') : spawnSync('ps', ['-ww', '-o', 'args=', '-p', String(holder())], { encoding: 'utf8' }).stdout),
-		sockets: () => listed().filter((name) => !earlier.has(name)),
+		holding() {
+			const socket = read('socket');
+			if (!socket) throw new Error('the holder opened no socket');
+			return existsSync(socket);
+		},
+		heardWait: () => until(() => read('waited'), 15_000, 'the wait at the holder'),
 		ahead: (ms: number) => writeFileSync(join(probe, 'ahead'), String(ms)),
 		files: () => [home, work, temp, runtime].flatMap(filesIn),
 		ask(spec: unknown = SPEC, args: string[] = [], setup?: string) {

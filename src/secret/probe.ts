@@ -1,4 +1,5 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { Server, Socket } from 'node:net';
 import { join } from 'node:path';
 
 const dir = process.env.SECRET_PROBE ?? '';
@@ -28,6 +29,21 @@ if (typeof WebSocket !== 'undefined') {
 
 if (/secret[\\/]holder\.[jt]s$/.test(process.argv[1] ?? '')) {
 	writeFileSync(join(dir, 'pid'), String(process.pid));
+	const { listen } = Server.prototype;
+	Object.defineProperty(Server.prototype, 'listen', {
+		value(this: Server, ...args: unknown[]) {
+			writeFileSync(join(dir, 'socket'), String(args[0]));
+			return Reflect.apply(listen, this, args);
+		},
+	});
+	const { emit } = Socket.prototype;
+	Object.defineProperty(Socket.prototype, 'emit', {
+		value(this: Socket, ...args: unknown[]) {
+			const handled: unknown = Reflect.apply(emit, this, args);
+			if (args[0] === 'data' && String(args[1]).includes('"act":"wait"')) writeFileSync(join(dir, 'waited'), '.');
+			return handled;
+		},
+	});
 	const { subtle } = crypto;
 	const curve = { name: 'ECDH', namedCurve: 'P-256' };
 	const generate = subtle.generateKey.bind(subtle);

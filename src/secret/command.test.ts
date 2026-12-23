@@ -151,12 +151,12 @@ if (NODE_MAJOR !== undefined && NODE_MAJOR < 22) {
 		test('forget before the submission cancels the form, tells who waits and edits the message', async () => {
 			const at = await waiting();
 			const wait = at.secret('wait', at.id, '--seconds', '50');
-			await Bun.sleep(1_500);
+			await at.heardWait();
 			expect(parsed(await at.secret('forget', at.id))).toEqual({ exit: 0, status: 'cancelled' });
 			expect(parsed(await wait)).toMatchObject({ exit: 1, code: 'cancelled' });
 			expect(textOf(await at.edited())).toContain('Cancelled. Nothing was received.');
 			await at.gone();
-			expect(at.sockets()).toEqual([]);
+			expect(at.holding()).toBe(false);
 		});
 
 		test('forgotten while the values wait for their confirmation, the message says cancelled and --on-received does not run', async () => {
@@ -177,7 +177,7 @@ if (NODE_MAJOR !== undefined && NODE_MAJOR < 22) {
 			const { child, result } = at.ask();
 			await at.server.waitFor('sendRichMessage');
 			child.kill(signal);
-			if (signal === 'SIGKILL') await child.exited;
+			await at.relay.left();
 			release();
 			if (signal === 'SIGTERM') expect(parsed(await result)).toMatchObject({ exit: 1, code: 'cancelled' });
 			await at.gone();
@@ -191,7 +191,7 @@ if (NODE_MAJOR !== undefined && NODE_MAJOR < 22) {
 			await Bun.sleep(1_500);
 			expect(await at.secret('run', at.id, '--env', 'V=password', '--', 'echo', 'ran')).toEqual({ code: 1, out: '', err: 'telegram-agent-ui: the user has not sent this secret yet: run secret wait\n' });
 			const wait = at.secret('wait', at.id, '--seconds', '50');
-			await Bun.sleep(1_000);
+			await at.heardWait();
 			at.ahead(24 * HOUR + 1_000);
 			at.relay.submit(newSid(), sealed);
 			expect(parsed(await wait)).toMatchObject({ exit: 1, code: 'expired' });
@@ -214,7 +214,7 @@ if (NODE_MAJOR !== undefined && NODE_MAJOR < 22) {
 			at.server.fail('sendRichMessage', { status: 400, description: 'Bad Request: chat not found' });
 			expect(parsed(await at.ask().result)).toMatchObject({ code: 'server', error: 'refused', message: 'Bad Request: chat not found' });
 			await at.gone();
-			expect(at.sockets()).toEqual([]);
+			expect(at.holding()).toBe(false);
 		});
 
 		test.each([
@@ -330,13 +330,13 @@ if (NODE_MAJOR !== undefined && NODE_MAJOR < 22) {
 			['2 hours', SPEC, 2 * HOUR],
 			['the time of the spec', { ...SPEC, minutes: 5 }, 5 * 60_000],
 		])('after %s by the wall clock run and wait get nothing, and the holder is gone', async (_, spec, life) => {
-			const { run, secret, id, ahead, gone, sockets } = await received(undefined, { spec });
+			const { run, secret, id, ahead, gone, holding } = await received(undefined, { spec });
 			ahead(life - 30_000);
 			expect((await run('--env', 'V=password', '--', 'true')).code).toBe(0);
 			ahead(life);
 			expect(await run('--env', 'V=password', '--', 'echo', 'ran')).toEqual(UNKNOWN);
 			await gone();
-			expect(sockets()).toEqual([]);
+			expect(holding()).toBe(false);
 			expect(parsed(await secret('wait', id))).toMatchObject({ error: 'refused', code: 'unknown-secret' });
 		});
 
@@ -361,7 +361,7 @@ if (NODE_MAJOR !== undefined && NODE_MAJOR < 22) {
 			at.relay.submit(newSid(), await at.form.sealed({ password: VALUE }));
 			await at.server.waitFor('editMessageText');
 			process.kill(at.holder(), 'SIGTERM');
-			await Bun.sleep(300);
+			await until(() => !at.holding(), 15_000, 'the end of the socket');
 			expect(alive(at.holder())).toBe(true);
 			expect(await at.secret('run', at.id, '--env', 'V=password', '--', 'echo', 'ran')).toEqual(UNKNOWN);
 			release();
