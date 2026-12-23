@@ -233,7 +233,7 @@ export function createViewHandler(config: ViewHandlerConfig): (request: Request)
 		const expires = Math.min(now + MEDIA_URL_LIFE, record.expiresAt);
 		const media = await Promise.all(record.media.map(async (_entry, index) => `${url.origin}${await mediaPath(mediaKey, { id, generation: record.generation, index, expires })}`));
 		const shown = context ? { context: context.body, ...(context.choice ? { choice: context.choice } : {}) } : {};
-		return json({ view: record.view, ...shown, media, expiresAt: record.expiresAt });
+		return json({ view: record.view, ...shown, media, expiresAt: record.expiresAt, generation: record.generation });
 	}
 
 	async function getMedia(request: Request, url: URL, [id, generation, index]: string[]): Promise<Response> {
@@ -331,7 +331,7 @@ export function createViewHandler(config: ViewHandlerConfig): (request: Request)
 		const query = (name: string) => url.searchParams.get(name) ?? '';
 		const [id, ref, n, c] = [query('v'), query('q'), query('n'), query('c')] as const;
 		if (!isViewId(id) || !isRef(ref) || !OPTION.test(n) || !CHOICE_ID.test(c)) {
-			return refuse(400, 'the query is v=<view id>&q=<ref>&n=<option index 0 to 79>&c=<choice id of 22 base64url characters>');
+			return refuse(400, 'the query is v=<view id>&q=<ref>&n=<option index 0 to 79>&c=<choice id of 22 base64url characters>&g=<generation of the opened view>');
 		}
 		const record = await viewOf(id);
 		if (!record) return refuse(404, 'no such view');
@@ -349,6 +349,8 @@ export function createViewHandler(config: ViewHandlerConfig): (request: Request)
 		const listed = await storage.list(keys.choices(id, ref));
 		const stored = { view: id, ref, choice: c, stored: true };
 		if (listed.includes(key)) return json(stored);
+		const opened = url.searchParams.get('g');
+		if (opened !== null && opened !== record.generation) return refuse(409, 'the view was replaced since it was opened');
 		if (listed.length >= CHOICE_LIMITS.perRef) return refuse(429, `question ${ref} holds ${listed.length} choices that are not applied yet`);
 		const expiresAt = Math.max(record.expiresAt, now + CHOICE_LIMITS.life);
 		const choice: ChoiceRecord = { v: 1, expiresAt, index, user, at: now, ...(binding.desk ? { desk: true } : {}), ...(comment !== undefined ? { comment } : {}) };

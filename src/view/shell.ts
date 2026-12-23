@@ -681,10 +681,11 @@ var mediaUntil = 0;
 var probes = {};
 // What each Try again button of a failed load runs, by the place it stands at.
 var failures = new Map();
-// The tabs, their letters and the open one, the binding of the question once visible, and the state of a choice:
+// The generation the host served, the tabs, their letters and the open one, the binding of the question once visible, and the state of a choice:
 // sending while the host has not answered, done once it stored one, refused with the reason once the
 // question takes no more, unsent while the last tap has no answer, and the option, comment and
 // choice id of that tap, which the same choice sends again.
+var generation = '';
 var tabs = [];
 var letters = [];
 var current = 0;
@@ -777,8 +778,8 @@ function named(label, name) {
 	return placed(label, '{option}', name);
 }
 // Posts the choice of option with the launch data. A 2xx means the host stored it: the shell
-// says so and closes. Old launch data, a closed question and a view that is gone or has other
-// options now end the choice and keep its comment in sight; any other failure keeps the view open
+// says so and closes. Old launch data, a closed question and a view that is gone or was
+// replaced end the choice and keep its comment in sight; any other failure keeps the view open
 // for another tap, which sends the same choice id.
 function choose(option, comment) {
 	if (sending) return;
@@ -787,7 +788,7 @@ function choose(option, comment) {
 	sending = true;
 	forget();
 	bottom();
-	var url = '/api/answer?v=' + encodeURIComponent(viewId) + '&q=' + encodeURIComponent(ref) + '&n=' + option.index + '&c=' + pending.id;
+	var url = '/api/answer?v=' + encodeURIComponent(viewId) + '&q=' + encodeURIComponent(ref) + '&n=' + option.index + '&c=' + pending.id + '&g=' + generation;
 	io.fetch(url, { method: 'POST', headers: { Authorization: 'tma ' + initData }, body: comment }).then(function (response) {
 		sending = false;
 		if (response.ok) {
@@ -806,7 +807,7 @@ function choose(option, comment) {
 			setTimeout(function () { app.close(); }, CLOSE_DELAY);
 			return;
 		}
-		refused = { 400: labels.viewExpired, 401: labels.viewExpired, 404: labels.viewGone, 410: labels.closed }[response.status] || '';
+		refused = { 400: labels.viewChanged, 401: labels.viewExpired, 404: labels.viewGone, 409: labels.viewChanged, 410: labels.closed }[response.status] || '';
 		unsent = !refused;
 		bottom();
 	}, function () {
@@ -1376,6 +1377,7 @@ function draw(answer) {
 	expiresAt = answer.expiresAt;
 	arm();
 	media = answer.media;
+	generation = answer.generation;
 	mediaUntil = Date.now() + MEDIA_LIFE;
 	tabs = answer.view.tabs;
 	binding = answer.choice || null;
@@ -1590,6 +1592,7 @@ export function shellPage(options: { labels: Labels; theme?: CssVars | undefined
 		viewSelected: labels.viewSelected,
 		viewGone: labels.viewGone,
 		viewExpired: labels.viewExpired,
+		viewChanged: labels.viewChanged,
 		viewError: labels.viewError,
 		viewLate: labels.viewLate,
 		viewLinkBlocked: labels.viewLinkBlocked,

@@ -80,17 +80,21 @@ async function openShell(
 	const requests: string[] = [];
 	const answers: number[] = [];
 	let offline = false;
+	let lost = false;
 	const fetchHost = async (url: string, init?: RequestInit) => {
 		requests.push(url);
 		if (offline) throw new TypeError('Load failed');
 		const scripted = url.startsWith('/api/answer') ? answers.shift() : undefined;
 		if (scripted !== undefined) return Response.json({ error: 'scripted' }, { status: scripted });
-		return handle(new Request(new URL(url, ORIGIN).href, init));
+		const response = await handle(new Request(new URL(url, ORIGIN).href, init));
+		if (!lost) return response;
+		lost = false;
+		throw new TypeError('Load failed');
 	};
 	const timeout = (run: () => void, ms: number) => (ms > 10_000 ? 0 : setTimeout(run, 0));
 	const globals = { window, document: window.document, location: window.location, history: window.history, fetch: fetchHost, getComputedStyle: window.getComputedStyle.bind(window), DOMParser: window.DOMParser, setTimeout: timeout, clearTimeout };
 	new Function(...Object.keys(globals), SHELL_SCRIPT)(...Object.values(globals));
-	return { window, document: window.document, app, requests, memory, fetchHost, views: viewClient({ origin: ORIGIN, uploadKey: UPLOAD_KEY, fetch: handle }), answer: (status: number) => void answers.push(status), offline: (value: boolean) => void (offline = value) };
+	return { window, document: window.document, app, requests, memory, fetchHost, views: viewClient({ origin: ORIGIN, uploadKey: UPLOAD_KEY, fetch: handle }), answer: (status: number) => void answers.push(status), offline: (value: boolean) => void (offline = value), lose: () => void (lost = true) };
 }
 
 const objectKey = `m:${ID}:g1:0`;
@@ -394,7 +398,7 @@ test('a tap on Choose posts the choice with the launch data and no comment, show
 	await until(() => hintOf(shell.document) === labels.chosen);
 	await until(() => shell.app.calls.at(-1) === 'close');
 	const [url] = posts(shell.requests);
-	expect(url).toMatch(new RegExp(`^/api/answer\\?v=${ID}&q=ask1&n=1&c=[A-Za-z0-9_-]{22}$`));
+	expect(url).toMatch(new RegExp(`^/api/answer\\?v=${ID}&q=ask1&n=1&c=[A-Za-z0-9_-]{22}&g=g1$`));
 	const read = await shell.views.choices();
 	expect(read).toMatchObject({ kind: 'ok', choices: [{ index: 1, ref: 'ask1', user: { id: USER } }] });
 	const [choice] = read.kind === 'ok' ? read.choices : [];
@@ -505,7 +509,7 @@ test.each([429, 500, 503])('an answer without a reply (%p) says so, and Try agai
 	expect(await shell.views.choices()).toMatchObject({ kind: 'ok', choices: [{ index: 1, comment: 'Darker header' }] });
 });
 
-test.each([[400, labels.viewExpired], [401, labels.viewExpired], [404, labels.viewGone], [410, labels.closed]])('after a refusal with %p a typed comment stays in sight below the reason, and nothing can be sent', async (status, reason) => {
+test.each([[400, labels.viewChanged], [401, labels.viewExpired], [404, labels.viewGone], [410, labels.closed]])('after a refusal with %p a typed comment stays in sight below the reason, and nothing can be sent', async (status, reason) => {
 	const shell = await openShell(`/?v=${ID}&q=ask1&t=Mock`, () => false, { binding: BINDING });
 	await typed(shell, 'Use mock', 'Darker header');
 	shell.answer(status);
@@ -516,6 +520,27 @@ test.each([[400, labels.viewExpired], [401, labels.viewExpired], [404, labels.vi
 	expect(shell.document.querySelector('.hint')?.nextElementSibling?.id).toBe('actions');
 	(await pill(shell.document, 'Notes')).click();
 	expect([hintOf(shell.document), shown(shell.document)]).toEqual([reason, []]);
+});
+
+test('a tab opened before the view was replaced sends no answer for the new content, and an answer stored before counts once', async () => {
+	const shell = await openShell(`/?v=${ID}&q=ask1&t=Mock`, () => false, { binding: BINDING });
+	const replace = () => shell.views.put({ view: { v: 1, tabs: [{ label: 'Notes', content: { markdown: 'new' } }, { label: 'Mock', content: { markdown: 'new' } }] }, media: [] }, { id: ID });
+	await typed(shell, 'Use mock', 'Darker header');
+	shell.lose();
+	await submit(shell, 'Use mock');
+	await until(() => hintOf(shell.document) === labels.viewUnsent + labels.viewRetry);
+	expect(await replace()).toMatchObject({ kind: 'ok' });
+	shell.document.querySelector('.hint')?.querySelector('button')?.click();
+	await until(() => hintOf(shell.document) === labels.chosen);
+	expect(await shell.views.choices()).toMatchObject({ kind: 'ok', choices: [{ index: 1, comment: 'Darker header' }] });
+
+	const old = await openShell(`/?v=${ID}&q=ask1&t=Mock`, () => false, { binding: BINDING });
+	await button(old.document, 'Choose Use mock');
+	await old.views.put({ view: { v: 1, tabs: [{ label: 'Notes', content: { markdown: 'new' } }, { label: 'Mock', content: { markdown: 'new' } }] }, media: [] }, { id: ID });
+	(await button(old.document, 'Choose Use mock')).click();
+	await until(() => hintOf(old.document) === labels.viewChanged);
+	expect(shown(old.document)).toEqual([]);
+	expect(await old.views.choices()).toEqual({ kind: 'ok', choices: [] });
 });
 
 test('launch data that grew older than 24 hours asks to open the view again and stores nothing', async () => {

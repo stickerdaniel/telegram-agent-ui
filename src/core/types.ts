@@ -139,6 +139,7 @@ export type Labels = {
 	viewSelected: string;
 	viewGone: string;
 	viewExpired: string;
+	viewChanged: string;
 	viewError: string;
 	allow: string;
 	deny: string;
@@ -183,6 +184,7 @@ export const defaultLabels: Readonly<Labels> = Object.freeze({
 	viewSelected: 'Chosen',
 	viewGone: 'This view is gone. Ask for a new one in the chat.',
 	viewExpired: 'This view expired. Open it again from the chat.',
+	viewChanged: 'This view changed. Open it again from the chat.',
 	viewError: 'This view could not load.',
 	allow: 'Allow',
 	deny: 'Deny',
