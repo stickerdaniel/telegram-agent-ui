@@ -9,23 +9,23 @@ const JOIN = '\x01';
 
 const HTTP = String.raw`https?:\/\/(?:[a-z\d-]+\.)+[a-z]{2,}(?::\d{2,4})?(?:[\/?#][^\s()<>"'\x60\\]*)?`;
 const GAP = String.raw`[ \t\n]`;
-const TAG = String.raw`<!---?>|<!--[\s\S]*?-->|<\/?[a-z][\w-]*(?:${GAP}+[a-z_:][\w:.-]*(?:${GAP}*=${GAP}*(?:"[^"]*"|'[^']*'|[^\s"'=<>\x60]+))?)*${GAP}*\/?>`;
+const TAG = String.raw`<!---?>|<!--[\s\S]*?-->|<[a-z][a-z\d+.-]+:[^\s<>]*>|<[\w.+-]+@[\w.-]+>|<\/?[a-z][\w-]*(?:${GAP}+[a-z_:][\w:.-]*(?:${GAP}*=${GAP}*(?:"[^"]*"|'[^']*'|[^\s"'=<>\x60]+))?)*${GAP}*\/?>`;
 const elements = (inside: string) => String.raw`<(?<element>code|pre)(?:${GAP}+class="[\w -]*")?${GAP}*>${inside}*<\/\k<element>${GAP}*>|<a${GAP}+href=(?<quote>["'])${HTTP}\k<quote>${GAP}*>${inside}*<\/a${GAP}*>`;
 const SPAN = String.raw`(?<ticks>\x60+)(?!\x60)[\s\S]*?[^\x60]\k<ticks>(?!\x60)`;
-const TORN = String.raw`(?<torn><[a-z\/!?])`;
-const LINK = String.raw`(?<!!)\[(?:[^[\]\x60\\<]|\\.|\x60[^\x60]+\x60(?!\x60))*\]\(${HTTP}\)`;
+const TORN = String.raw`(?<torn>\\?<[a-z\/!?])`;
+const LINK = String.raw`(?<!!)\[(?:[^[\]\x60\\<]|\\[^<]|\x60[^\x60]+\x60(?!\x60))*\]\(${HTTP}\)`;
 const MATH = String.raw`(?<![\w$])\$[^\s$\x60\\<]+\$(?![\w$])`;
-const ESCAPE = String.raw`\\[!-%'-\/:-?[-\x60{-~]`;
+const ESCAPE = String.raw`\\[!-%'-\/:;=-?[-\x60{-~]`;
 
 const reader = (...parts: string[]) => new RegExp(parts.join('|'), 'gi');
 const IN_HTML = reader(`(?<safe>${elements('[^<]')})`, TAG);
 const IN_MARKDOWN = reader(ESCAPE, `(?<safe>${elements(String.raw`[^<\x60\\]`)}|${SPAN}|${LINK}|${MATH})`, TAG, TORN, String.raw`(?<open>\x60+)`, String.raw`[*~[\]]`);
 const IN_DOUBT = reader(ESCAPE, `(?<safe>${elements(String.raw`[^<\x60\\]`)})`, TAG, TORN, String.raw`[*~[\]]`);
-const IN_RAW = reader(ESCAPE, TAG, TORN, String.raw`[*~[\]]`);
+const IN_RAW = reader(ESCAPE, TAG, String.raw`[*~[\]]`);
 
 const BLOCK_TAG = /^<\/?(?:aside|blockquote|br|caption|cite|details|figcaption|figure|footer|h[1-6]|hr|li|ol|p|pre|summary|table|td|th|tr|ul)(?![\w-])/i;
 const HTML_LINE = /^(?:[\s>*+\-\d.)]|\[[ x]\])*<[a-z\/!?]/i;
-const COMMENT_LINE = /^(?:[\s>*+\-\d.)]|\[[ x]\])*<!--/i;
+const COMMENT_LINE = /^(?:[\s>*+\-\d.)]|\[[ x]\])*<[!?]/i;
 const PRE_LINE = /^(?:[\s>*+\-\d.)]|\[[ x]\])*<(?:pre|script|style|textarea)(?:[\s>]|$)/i;
 const PRE_END = /<\/(?:pre|script|style|textarea)>/i;
 const BLANK = /^[ \t]*$/;
@@ -66,7 +66,7 @@ function inline(text: string, pattern: RegExp): { text: string; open: boolean; t
 			if (pattern === IN_DOUBT || pattern === IN_RAW) hidden.push(inline(found.slice(1), IN_RAW).text);
 			return tag(found);
 		}
-		if (found.startsWith('\\')) return found === '\\<' ? found : found.slice(1);
+		if (found.startsWith('\\')) return found.slice(1);
 		return found.startsWith('`') ? found : JOIN;
 	});
 	return { text: [read, ...hidden].join(' '), open, torn };
@@ -94,9 +94,9 @@ function readMarkdown(markdown: string): string {
 	const take = (text: string): string => {
 		const pattern = raw || pre || torn ? IN_RAW : html || open ? IN_DOUBT : IN_MARKDOWN;
 		const first = inline(text, pattern);
-		const last = first.open ? inline(text, IN_DOUBT) : first;
+		const last = first.torn ? inline(text, IN_RAW) : first.open ? inline(text, IN_DOUBT) : first;
 		open ||= first.open || (pattern === IN_RAW && text.includes('`'));
-		torn ||= first.torn || last.torn;
+		torn ||= first.torn;
 		return last.text;
 	};
 	for (let index = 0; index < lines.length; index++) {
