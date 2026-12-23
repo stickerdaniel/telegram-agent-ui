@@ -121,3 +121,27 @@ new ResizeObserver(report).observe(document.documentElement);
 })();`;
 
 export const PAGE_BRIDGE_HASH = 'sha256-62YhffcvkfiEOkQ6fNnkw0VONR189GEtV3rgujGA2JQ=';
+
+export const PAGE_LINKS = `(function () {
+'use strict';
+addEventListener('click', function (event) {
+	var link = event.composedPath().find(function (node) { return node instanceof Element && node.matches('a[href], area[href]'); });
+	if (!link) return;
+	var href = link.getAttribute('href').trim();
+	var target = link.getAttribute('target');
+	link.setAttribute('target', '_blank');
+	setTimeout(function () {
+		if (target === null) link.removeAttribute('target');
+		else link.setAttribute('target', target);
+		if (event.defaultPrevented) return;
+		if (href.charAt(0) !== '#') return parent.postMessage({ type: 'view-link', href: href }, '*');
+		var name = href.slice(1);
+		try { name = decodeURIComponent(name); } catch (error) {}
+		var part = document.getElementById(name);
+		if (part) part.scrollIntoView();
+		else if (!name || name === 'top') scrollTo(0, 0);
+	});
+}, true);
+})();`;
+
+export const PAGE_LINKS_HASH = 'sha256-QdEDjOr9ThNtC+Yo+3ElgNaKabbZ6T6FYZSmwbPb+P0=';

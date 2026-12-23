@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { PAGE_BRIDGE, PAGE_BRIDGE_HASH } from './bridge.ts';
+import { PAGE_BRIDGE, PAGE_BRIDGE_HASH, PAGE_LINKS, PAGE_LINKS_HASH } from './bridge.ts';
 import { BOT, ID, launchKey, MEDIA_KEY, memoryStorage, ORIGIN, UPLOAD_KEY, USER } from './fixtures.ts';
 import { createViewHandler } from './handler.ts';
 import { PLACEHOLDER_SVG } from './media.ts';
@@ -90,14 +90,15 @@ test('a context that a storage shows after its view is asked for again, for up t
 	expect(never.clock).toEqual({ now: 10_000, asks: 10 });
 });
 
-const policy = `<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src '${PAGE_BRIDGE_HASH}'; style-src 'unsafe-inline'; img-src data: ${ORIGIN}; media-src data: ${ORIGIN}; font-src data:">`;
+const policy = `<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src '${PAGE_BRIDGE_HASH}' '${PAGE_LINKS_HASH}'; style-src 'unsafe-inline'; img-src data: ${ORIGIN}; media-src data: ${ORIGIN}; font-src data:">`;
 const theme = ':root { --background: #101010; --foreground: #fafafa; color-scheme: dark; }';
 
 test('a page starts with the doctype, the page policy of its origin and the resolved theme', () => {
 	const prefix = lib.pagePrefix(ORIGIN, { background: '#101010', foreground: '#fafafa' }, true, false, false);
 	expect(prefix.startsWith(policy)).toBe(true);
 	expect(prefix).toContain(theme);
-	expect(prefix).not.toContain('<script');
+	expect(prefix.match(/<script/g)).toHaveLength(1);
+	expect(prefix).toContain(`<script>${PAGE_LINKS}</script>`);
 });
 
 test('a page of a view of several tabs runs the bridge, and a raw page gets no theme and no body rule', () => {
@@ -106,12 +107,15 @@ test('a page of a view of several tabs runs the bridge, and a raw page gets no t
 	expect(several).toContain(`<script>${PAGE_BRIDGE}</script>`);
 	expect(several).toContain(theme);
 	const raw = lib.pagePrefix(ORIGIN, { background: '#101010', foreground: '#fafafa' }, true, true, true);
-	expect(raw).toBe(`${policy}<meta name="viewport" content="width=device-width, initial-scale=1"><script>${PAGE_BRIDGE}</script>`);
+	expect(raw).toBe(`${policy}<meta name="viewport" content="width=device-width, initial-scale=1"><script>${PAGE_LINKS}</script><script>${PAGE_BRIDGE}</script>`);
 });
 
-test('the bridge hash is the sha256 of the bridge text', async () => {
-	const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(PAGE_BRIDGE));
-	expect(PAGE_BRIDGE_HASH).toBe(`sha256-${Buffer.from(digest).toString('base64')}`);
+test.each([
+	['bridge', PAGE_BRIDGE, PAGE_BRIDGE_HASH],
+	['link script', PAGE_LINKS, PAGE_LINKS_HASH],
+])('the %s hash is the sha256 of its text', async (_, text, hash) => {
+	const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+	expect(hash).toBe(`sha256-${Buffer.from(digest).toString('base64')}`);
 });
 
 test('a theme block wins in its own colour scheme, and a value that could leave its declaration is dropped', () => {

@@ -1,5 +1,5 @@
 import type { Labels } from '../core/types.ts';
-import { NAVIGATION_KEY, PAGE_BRIDGE, PAGE_BRIDGE_HASH } from './bridge.ts';
+import { NAVIGATION_KEY, PAGE_BRIDGE, PAGE_BRIDGE_HASH, PAGE_LINKS, PAGE_LINKS_HASH } from './bridge.ts';
 import { MEDIA_URL_LIFE, PLACEHOLDER_SVG } from './media.ts';
 import { CHOICE_LIMITS } from './stored.ts';
 import type { CssVars } from './theme.ts';
@@ -137,6 +137,8 @@ var CLOSE_DELAY = ${CHOSEN_CLOSE};
 var PLACEHOLDER = 'data:image/svg+xml,' + encodeURIComponent(${JSON.stringify(PLACEHOLDER_SVG)});
 var BRIDGE = ${JSON.stringify(PAGE_BRIDGE)};
 var BRIDGE_HASH = '${PAGE_BRIDGE_HASH}';
+var LINKS = ${JSON.stringify(PAGE_LINKS)};
+var LINKS_HASH = '${PAGE_LINKS_HASH}';
 
 ${NAVIGATION_KEY}
 
@@ -186,15 +188,15 @@ function choiceId(bytes) {
 
 // The policy of a page, as the meta element in front of its markup states it.
 function pagePolicy(origin, script) {
-	return "default-src 'none'; script-src " + (script ? "'unsafe-inline'" : "'" + BRIDGE_HASH + "'") + "; style-src 'unsafe-inline'; img-src data: " + origin + '; media-src data: ' + origin + '; font-src data:';
+	return "default-src 'none'; script-src " + (script ? "'unsafe-inline'" : "'" + BRIDGE_HASH + "' '" + LINKS_HASH + "'") + "; style-src 'unsafe-inline'; img-src data: " + origin + '; media-src data: ' + origin + '; font-src data:';
 }
 
-// What a page's srcdoc starts with: the doctype, the page policy, a viewport, the bridge in a view
-// of several tabs, and, unless the page is raw, the resolved theme as a :root block with a base
-// rule for the body. A script page runs inline scripts as far as the shell policy, which it
-// inherits, lists their hashes.
+// What a page's srcdoc starts with: the doctype, the page policy, a viewport, the link script, the
+// bridge in a view of several tabs, and, unless the page is raw, the resolved theme as a :root
+// block with a base rule for the body. A script page runs inline scripts as far as the shell
+// policy, which it inherits, lists their hashes.
 function pagePrefix(origin, vars, dark, raw, bridge, script) {
-	var head = '<!doctype html><meta http-equiv="Content-Security-Policy" content="' + pagePolicy(origin, script) + '"><meta name="viewport" content="width=device-width, initial-scale=1">' +
+	var head = '<!doctype html><meta http-equiv="Content-Security-Policy" content="' + pagePolicy(origin, script) + '"><meta name="viewport" content="width=device-width, initial-scale=1"><script>' + LINKS + '<\/script>' +
 		(bridge ? '<script>' + BRIDGE + '<\/script>' : '');
 	if (raw) return head;
 	var lines = Object.keys(vars).map(function (name) { return '--' + name + ': ' + vars[name] + ';'; }).join(' ');
@@ -830,6 +832,14 @@ function place(entry) {
 	if (entry && entry.frame.contentWindow) entry.frame.contentWindow.postMessage({ type: 'view-position', ratio: ratio }, '*');
 }
 
+function openPageLink(event) {
+	var entry = frames.find(function (candidate) { return candidate.frame.contentWindow === event.source; });
+	if (!entry || entry.index !== current || !event.data || event.data.type !== 'view-link') return;
+	if (entry.script && !(navigator.userActivation && navigator.userActivation.isActive)) return;
+	var link = safeLink(event.data.href);
+	if (link) openLink(link);
+}
+
 function openLink(node) {
 	if (!app) return;
 	if (node.telegram) app.openTelegramLink(node.href);
@@ -1055,10 +1065,10 @@ function unfold(row, stage, nodes) {
 		measure();
 	});
 	button.addEventListener('click', function () { show(!open()); });
-	// A tap anywhere on the folded text opens it, a link in it too, which then opens nothing; a
+	// A tap anywhere on the folded text opens it, except on a link, which opens its target; a
 	// selection made in it keeps it folded.
 	fold.addEventListener('click', function (event) {
-		if (open() || box.classList.contains('whole') || button.contains(event.target)) return;
+		if (open() || box.classList.contains('whole') || button.contains(event.target) || event.target.closest('.link')) return;
 		event.preventDefault();
 		event.stopPropagation();
 		var selection = window.getSelection();
@@ -1239,6 +1249,7 @@ function draw(answer) {
 applyTheme();
 arm();
 document.addEventListener('visibilitychange', check);
+window.addEventListener('message', openPageLink);
 if (app) {
 	try { app.ready(); app.expand(); } catch (error) {}
 	if (['ios', 'android', 'android_x'].indexOf(app.platform) > -1 && typeof app.isVersionAtLeast === 'function' && app.isVersionAtLeast('8.0')) {
@@ -1285,7 +1296,7 @@ export function shellScriptHash(): Promise<string> {
 }
 
 export const shellPolicy = (origin: string, hash: string, pages: readonly string[] = []) =>
-	`default-src 'none'; script-src '${hash}' '${PAGE_BRIDGE_HASH}'${pages.map((page) => ` '${page}'`).join('')} https://telegram.org; style-src 'unsafe-inline'; img-src data: ${origin}; media-src data: ${origin}; font-src data:; connect-src 'self'; frame-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'`;
+	`default-src 'none'; script-src '${hash}' '${PAGE_BRIDGE_HASH}' '${PAGE_LINKS_HASH}'${pages.map((page) => ` '${page}'`).join('')} https://telegram.org; style-src 'unsafe-inline'; img-src data: ${origin}; media-src data: ${origin}; font-src data:; connect-src 'self'; frame-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'`;
 
 const dataBlock = (value: unknown) => JSON.stringify(value).replaceAll('<', '\\u003c');
 
