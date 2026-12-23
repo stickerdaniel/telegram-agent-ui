@@ -157,6 +157,13 @@ export type Labels = {
 	viewCopied: string;
 	viewLeft: string;
 	viewRestore: string;
+	viewLoading: string;
+	viewSending: string;
+	viewRetry: string;
+	viewUnsent: string;
+	viewOutside: string;
+	viewMediaError: string;
+	viewMediaOld: string;
 	hintWords: readonly string[];
 };
 
@@ -187,11 +194,18 @@ export const defaultLabels: Readonly<Labels> = Object.freeze({
 	changePrompt: 'What should change?',
 	cancel: 'Cancel',
 	chosen: 'Sent. It shows on the message once applied.',
-	viewLate: 'This question is not on the view yet. Close the view and open it again in a moment.',
+	viewLate: 'This question is not on the view yet.',
 	viewLinkBlocked: 'This link does not open here: {address}',
 	viewFormBlocked: 'This form cannot be sent here.',
 	viewCopied: 'Copied: {address}',
 	viewLeft: 'This page left the view.',
 	viewRestore: 'Show the page again',
+	viewLoading: 'Loading',
+	viewSending: 'Sending',
+	viewRetry: 'Try again',
+	viewUnsent: 'Your answer may not have arrived.',
+	viewOutside: 'This view opens from its button in the chat.',
+	viewMediaError: 'This image or video could not load.',
+	viewMediaOld: 'Open the view again from the chat to see this image or video.',
 	hintWords: Object.freeze(['tap', 'press', 'click', 'button', 'buttons', 'reply with']),
 });

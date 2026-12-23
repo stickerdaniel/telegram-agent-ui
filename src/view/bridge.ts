@@ -1,8 +1,16 @@
-export const NAVIGATION_KEY = `function navigationKey(event) {
+export const NAVIGATION_KEY = `function scrolls(node, key) {
+	var room = node.scrollWidth - node.clientWidth;
+	var style = getComputedStyle(node);
+	if (room <= 0 || !/auto|scroll/.test(style.overflowX)) return false;
+	var left = node.scrollLeft + (style.direction === 'rtl' ? room : 0);
+	return key === 'ArrowRight' ? left < room - 1 : left > 1;
+}
+function navigationKey(event, strip) {
 	if (event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
 	if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
 	var target = event.composedPath()[0];
 	if (target && (target.isContentEditable || (target.closest && target.closest('input, textarea, select, video, audio')))) return;
+	if (target instanceof Element && target !== strip && scrolls(target, event.key)) return;
 	return event.key;
 }`;
 
@@ -61,7 +69,6 @@ function report() {
 document.addEventListener('keydown', function (event) {
 	var key = navigationKey(event);
 	if (key) post({ type: 'view-key', key: key });
-	else if (event.key === 'Escape') post({ type: 'view-escape' });
 	else if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
 		if (!held) document.addEventListener('wheel', free, blocking);
 		held = true;
@@ -120,7 +127,7 @@ document.addEventListener('toggle', report, true);
 new ResizeObserver(report).observe(document.documentElement);
 })();`;
 
-export const PAGE_BRIDGE_HASH = 'sha256-62YhffcvkfiEOkQ6fNnkw0VONR189GEtV3rgujGA2JQ=';
+export const PAGE_BRIDGE_HASH = 'sha256-mxnOJLBH/rb0JkCBKZhxnzCT3D2D44cs1Tt2WmZlt3E=';
 
 export const PAGE_LINKS = `(function () {
 'use strict';
@@ -235,11 +242,25 @@ addEventListener('message', function (event) {
 	var style = document.querySelector('style[data-view-theme]');
 	if (style) style.textContent = event.data.css;
 });
+addEventListener('keydown', function (event) { if (event.key === 'Escape') post({ type: 'view-escape' }); });
+addEventListener('error', function (event) { if (event.target.src) post({ type: 'view-media', src: event.target.src }); }, true);
+addEventListener('message', function (event) {
+	if (event.source !== parent || !event.data || event.data.type !== 'view-media') return;
+	['src', 'poster'].forEach(function (name) {
+		document.querySelectorAll('[' + name + ']').forEach(function (node) {
+			if (node[name] !== event.data.from) return;
+			node.removeAttribute(name);
+			node[name] = event.data.to;
+			var player = node.closest('video, audio');
+			if (player && name === 'src') player.load();
+		});
+	});
+});
 var frame = location.search;
 addEventListener('pagehide', function () { post({ type: 'view-leave', frame: frame }); });
 })();`;
 
-export const PAGE_LINKS_HASH = 'sha256-e6wkj7Fvgc90J584QOyH+fBvBBoCT4gwxhp/23M34Us=';
+export const PAGE_LINKS_HASH = 'sha256-SCzF8D96znOj/DCLxFJYxwpLshSPtVSUEb04kTopxkw=';
 
 export const PAGE_STORAGE = `(function () {
 'use strict';

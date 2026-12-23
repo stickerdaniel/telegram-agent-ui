@@ -135,7 +135,7 @@ test('GET /api/version names this version, the view formats, answers and roles, 
 	}
 });
 
-test('the view answers 401 without launch data, for another user, for older than 600 s and for more than 60 s ahead', async () => {
+test('the view answers 401 without launch data, for another user, for older than 24 hours and for more than 60 s ahead', async () => {
 	const now = 1_800_000_000;
 	setSystemTime(new Date(now * 1000 + 999));
 	const at = host();
@@ -144,7 +144,7 @@ test('the view answers 401 without launch data, for another user, for older than
 		['no launch data', undefined, 'Authorization is tma'],
 		['another user', await launch({ userId: 42 }), 'not an allowed user'],
 		['another bot', await launch({ botId: '223' }), 'bad signature'],
-		['601 s old', await launch({ authDate: now - 601 }), 's old'],
+		['24 hours and 1 s old', await launch({ authDate: now - 86_401 }), 's old'],
 		['61 s ahead', await launch({ authDate: now + 61 }), 's ahead'],
 	];
 	for (const [name, initData, reason] of refused) {
@@ -152,7 +152,7 @@ test('the view answers 401 without launch data, for another user, for older than
 		expect(response.status, name).toBe(401);
 		expect(((await response.json()) as { error: string }).error, name).toContain(reason);
 	}
-	for (const authDate of [now - 600, now + 60]) expect((await getView(at, `v=${ID}`, await launch({ authDate }))).status, String(authDate - now)).toBe(200);
+	for (const authDate of [now - 86_400, now + 60]) expect((await getView(at, `v=${ID}`, await launch({ authDate }))).status, String(authDate - now)).toBe(200);
 	expect((await getView(at, `v=${ID}`, await launch({ userId: 112 }))).status).toBe(200);
 });
 
@@ -305,11 +305,11 @@ test('a choice is stored only for a bound option of a registered question, with 
 	expect(await open(at, `v=${ID}&q=ask1`)).toMatchObject({ context: { markdown: 'Which one stays?' }, choice: BINDING });
 	expect((await open(at, `v=${ID}&q=chat1`)).choice).toBeUndefined();
 	const before = at.snapshot();
-	const old = await launch({ authDate: now - 601 });
+	const old = await launch({ authDate: now - 86_401 });
 	const refused: [string, Promise<Response>, number][] = [
 		['no launch data', postAnswer(at, `v=${ID}&q=ask1&n=1&c=${CHOICE}`), 401],
 		['another user', postAnswer(at, `v=${ID}&q=ask1&n=1&c=${CHOICE}`, await launch({ userId: 42 })), 401],
-		['launch data 601 s old', postAnswer(at, `v=${ID}&q=ask1&n=1&c=${CHOICE}`, old), 401],
+		['launch data older than 24 hours', postAnswer(at, `v=${ID}&q=ask1&n=1&c=${CHOICE}`, old), 401],
 		['an unregistered ref', postAnswer(at, `v=${ID}&q=nosuch&n=1&c=${CHOICE}`, await launch()), 404],
 		['a question answered in the chat', postAnswer(at, `v=${ID}&q=chat1&n=1&c=${CHOICE}`, await launch()), 404],
 		['an index the binding does not list', postAnswer(at, `v=${ID}&q=ask1&n=2&c=${CHOICE}`, await launch()), 400],
@@ -332,7 +332,7 @@ test('a choice is stored only for a bound option of a registered question, with 
 	expect(entry && decode(entry.value)).toEqual({ v: 1, expiresAt: Date.now() + 7 * DAY, index: 1, user: { id: USER, name: 'Dana S' }, at: Date.now() });
 
 	const changed = 'd'.repeat(22);
-	expect((await postAnswer(at, `v=${ID}&q=ask1&n=0&c=${changed}`, await launch(), '  Keep the header  ')).status).toBe(200);
+	expect((await postAnswer(at, `v=${ID}&q=ask1&n=0&c=${changed}`, await launch({ authDate: now - 86_400 }), '  Keep the header  ')).status).toBe(200);
 	const commented = at.entries.get(`a:${ID}:ask1:${changed}`);
 	expect(commented && decode(commented.value)).toEqual({ v: 1, expiresAt: Date.now() + 7 * DAY, index: 0, user: { id: USER, name: 'Dana S' }, at: Date.now(), comment: 'Keep the header' });
 });
@@ -452,7 +452,7 @@ test('the media wait is 10 s of elapsed time on a slow storage, and an aborted r
 test('the media wait ends at the signature expiry, and a cache lifetime counts from the answer', async () => {
 	const objectKey = `m:${ID}:g1:0`;
 	const start = 1_800_000_000_000;
-	const expires = start + 2 * HOUR;
+	const expires = start + DAY;
 	const slow = (key: string, read: number) => {
 		if (key !== objectKey || read !== 1) return false;
 		setSystemTime(new Date(Date.now() + 100));
@@ -464,7 +464,7 @@ test('the media wait ends at the signature expiry, and a cache lifetime counts f
 	] as const) {
 		setSystemTime(new Date(start));
 		const at = host({}, { hidden: slow });
-		await publish(at, 'g1', start + DAY);
+		await publish(at, 'g1', start + 2 * DAY);
 		const [png = ''] = (await open(at)).media;
 		expect(png).toContain(`e=${expires}&`);
 		setSystemTime(new Date(expires - before));
@@ -486,8 +486,8 @@ test('a media URL serves its object, and fails after its expiry, after a key rot
 	expect(served.headers.get('Content-Type')).toBe('image/png');
 	expect(served.headers.get('Accept-Ranges')).toBe('bytes');
 	const maxAge = Number(/^private, max-age=(\d+)$/.exec(served.headers.get('Cache-Control') ?? '')?.[1]);
-	expect(maxAge).toBeGreaterThan(7_000);
-	expect(maxAge).toBeLessThanOrEqual(7_200);
+	expect(maxAge).toBeGreaterThan(86_000);
+	expect(maxAge).toBeLessThanOrEqual(86_400);
 
 	const rotated = host({ mediaKey: 'media-key-rotated-0123456789' });
 	for (const [key, value] of at.entries) rotated.entries.set(key, value);
@@ -496,7 +496,7 @@ test('a media URL serves its object, and fails after its expiry, after a key rot
 	const forged = [png.replace(/s=./, (match) => (match === 's=A' ? 's=B' : 's=A')), png.replace('/g1/0', '/g1/1'), png.replace('/g1/', '/g2/'), png.replace(/e=(\d+)/, (_, e) => `e=${Number(e) + 1}`)];
 	for (const url of forged) expect((await getMedia(at, url)).status, url).toBe(403);
 
-	setSystemTime(new Date(Date.now() + 2 * HOUR + 1_000));
+	setSystemTime(new Date(Date.now() + DAY + 1_000));
 	expect((await getMedia(at, png)).status).toBe(403);
 	expect(((await (await getMedia(at, png)).json()) as { error: string }).error).toContain('expired');
 });

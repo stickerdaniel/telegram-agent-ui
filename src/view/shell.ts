@@ -8,6 +8,8 @@ import type { CssVars } from './theme.ts';
 export const LATE_KEY = { window: 10_000, pause: 1_000 } as const;
 export const CHOSEN_CLOSE = 1_500;
 export const AWAY = 1_000;
+export const REQUEST = { shown: 300, deadline: 20_000 } as const;
+const LONGEST_TIMER = 2 ** 31 - 1;
 
 const VARIABLES: readonly [name: string, telegram: string | undefined, light: string, dark: string][] = [
 	['background', 'bg-color', 'oklch(1 0 0)', 'oklch(0.145 0 0)'],
@@ -73,7 +75,7 @@ body { background: var(--background); color: var(--foreground); font: 16px/1.5 s
 #tabs button[data-recommended] b { background: var(--choice-primary); color: var(--choice-on-primary); }
 #tabs button.lead { padding-inline-start: 8px; }
 #tabs [role="tablist"] { flex: none; display: flex; gap: 6px; }
-#actions :focus-visible, #tabs button:focus-visible, #ask:focus-visible, .link:focus-visible, .notice button:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+#actions :focus-visible, #tabs button:focus-visible, #ask:focus-visible, .link:focus-visible, :is(.notice, .hint, .state) button:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 #question { flex: none; margin: 12px 12px 0; padding: 11px 10px 11px 16px; border-radius: 20px; background: var(--secondary); color: var(--secondary-foreground); font-size: 15px; line-height: 22px; }
 #question + #stage { margin-top: 12px; }
 #question:focus { outline: none; }
@@ -123,7 +125,7 @@ pre, code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-si
 .hint, .notice { flex: none; margin: 0; padding: 8px 16px 12px; color: var(--muted-foreground); font-size: 13px; text-align: center; overflow-wrap: anywhere; }
 .hint[hidden], .notice[hidden] { display: none; }
 .notice .link { font-size: 15px; }
-.notice button { display: block; min-height: 40px; margin: 8px auto 0; padding: 0 16px; border: 0; border-radius: 20px; background: var(--choice-neutral); color: var(--foreground); font: 600 15px/1.2 system-ui, -apple-system, sans-serif; cursor: pointer; }
+:is(.notice, .hint, .state) button { display: block; min-height: 40px; margin: 8px auto 0; padding: 0 16px; border: 0; border-radius: 20px; background: var(--choice-neutral); color: var(--foreground); font: 600 15px/1.2 system-ui, -apple-system, sans-serif; cursor: pointer; }
 #actions { flex: none; padding: 10px 12px 12px; background: var(--background); }
 #actions [hidden] { display: none; }
 .action-row { display: flex; gap: 8px; }
@@ -131,12 +133,17 @@ pre, code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-si
 .action-row .confirm { background: var(--choice-success); color: var(--choice-on-success); }
 .action-row button:disabled { opacity: .55; cursor: default; }
 #actions textarea { box-sizing: border-box; width: 100%; min-height: 72px; margin-bottom: 8px; padding: 8px 10px; border: 1px solid var(--input); border-radius: 12px; background: var(--secondary); color: var(--foreground); font: inherit; resize: vertical; }
+@media (min-width: 500px) and (max-height: 500px) {
+	.typing > :is(.title, #question, #tabs) { display: none; }
+	.typing form { display: flex; gap: 8px; }
+	.typing form .action-row { flex: 0 1 50%; }
+	.typing #actions textarea { flex: 1; min-height: 44px; margin: 0; resize: none; }
+}
 .state { margin: auto; padding: 24px; color: var(--muted-foreground); text-align: center; }
 `;
 
 export const SHELL_LIB = String.raw`
 var RETRY = { window: ${LATE_KEY.window}, pause: ${LATE_KEY.pause} };
-var LIFE = ${MEDIA_URL_LIFE};
 var CLOSE_DELAY = ${CHOSEN_CLOSE};
 var PLACEHOLDER = 'data:image/svg+xml,' + encodeURIComponent(${JSON.stringify(PLACEHOLDER_SVG)});
 var BRIDGE = ${JSON.stringify(PAGE_BRIDGE)};
@@ -245,19 +252,24 @@ function resolveVars(names, read) {
 	return vars;
 }
 
+var MEDIA = /(["'=(])media:(\d{1,3})(?!\d)/g;
 function mediaIndexes(text) {
 	var found = [];
-	String(text).replace(/["'=(]media:(\d{1,2})(?!\d)/g, function (whole, index) {
+	String(text).replace(MEDIA, function (whole, before, index) {
 		if (found.indexOf(Number(index)) < 0) found.push(Number(index));
 		return whole;
 	});
 	return found;
 }
 
+// The address a page shows for a media index: its URL, or a placeholder of its own when it did not load.
+function pageSource(url, index) {
+	return url || PLACEHOLDER + '#' + index;
+}
 function resolveMedia(text, urls) {
-	return String(text).replace(/(["'=(])media:(\d{1,2})(?!\d)/g, function (whole, before, index) {
+	return String(text).replace(MEDIA, function (whole, before, index) {
 		var url = urls[Number(index)];
-		return url === undefined ? whole : before + (url || PLACEHOLDER);
+		return url === undefined ? whole : before + pageSource(url, Number(index));
 	});
 }
 
@@ -274,12 +286,17 @@ function mapIndexes(map) {
 	return found;
 }
 
+function imageIndex(src, map) {
+	var index = Object.prototype.hasOwnProperty.call(map, src) ? map[src] : undefined;
+	return typeof index === 'number' ? index : undefined;
+}
+
+// The URL of a Markdown image, '' for one whose probe failed, and undefined for one the shell may not load.
 function imageSource(src, images) {
 	if (!images) return undefined;
 	var key = String(src || '');
-	var index = Object.prototype.hasOwnProperty.call(images.map, key) ? images.map[key] : undefined;
-	var url = typeof index === 'number' ? images.urls[index] : undefined;
-	if (url !== undefined) return url || PLACEHOLDER;
+	var url = images.urls[imageIndex(key, images.map)];
+	if (url !== undefined) return url;
 	var remote = /^(?:https?:)?\/\/(.+)$/i.exec(key);
 	return remote ? 'https://' + remote[1] : undefined;
 }
@@ -300,6 +317,10 @@ function safeLink(href) {
 
 function pageLink(href) {
 	return safeLink(href) || (/^(mailto|tel):./i.test(href) ? { href: href, contact: true } : null);
+}
+
+function linkNode(link, children) {
+	return { t: 'a', href: link.href, telegram: link.telegram, contact: link.contact, c: children };
 }
 
 function addressText(href) {
@@ -388,9 +409,9 @@ function markdownInline(text) {
 			i += run.length;
 			continue;
 		}
-		if (ch === '<' && (found = /^<((?:https?:\/\/|t\.me\/)[^\s<>]+)>/.exec(rest))) {
-			var auto = safeLink(found[1]);
-			if (auto) { push({ t: 'a', href: auto.href, telegram: auto.telegram, c: [found[1]] }); i += found[0].length; continue; }
+		if (ch === '<' && (found = /^<((?:https?:\/\/|t\.me\/|mailto:|tel:)[^\s<>]+)>/i.exec(rest))) {
+			var auto = pageLink(found[1]);
+			if (auto) { push(linkNode(auto, [found[1]])); i += found[0].length; continue; }
 		}
 		if (ch === '!' && text.charAt(i + 1) === '[' && (found = linkAt(text, i + 1))) {
 			push({ t: 'img', src: found.href, alt: found.label });
@@ -398,8 +419,9 @@ function markdownInline(text) {
 			continue;
 		}
 		if (ch === '[' && (found = linkAt(text, i))) {
-			var link = safeLink(found.href);
-			push(link ? { t: 'a', href: link.href, telegram: link.telegram, c: markdownInline(found.label) } : { t: 'span', c: markdownInline(found.label) });
+			var link = pageLink(found.href);
+			var label = markdownInline(found.label);
+			push(link ? linkNode(link, label) : { t: 'span', c: label });
 			i = found.end;
 			continue;
 		}
@@ -524,17 +546,13 @@ function diffLines(text) {
 	});
 }
 
-// The items of a gallery tab, in order, as { kind, src, caption }: a video with its probed URL,
-// an image with its probed URL, and the placeholder image for an item whose probe found it
-// missing or whose index has no URL. urls holds the probed URL of each media index, '' for one
-// found missing.
+// The items of a gallery tab, in order, as { kind, index, src, caption }. urls holds the probed URL
+// of each media index, '' for one that did not load.
 function galleryItems(gallery, urls) {
 	return (Array.isArray(gallery) ? gallery : []).filter(function (item) {
 		return item && typeof item.media === 'number';
 	}).map(function (item) {
-		var url = urls[item.media];
-		var video = /^video\//.test(String(item.type));
-		return { kind: url && video ? 'video' : 'image', src: url || PLACEHOLDER, caption: typeof item.caption === 'string' ? item.caption : '' };
+		return { kind: /^video\//.test(String(item.type)) ? 'video' : 'image', index: item.media, src: urls[item.media] || '', caption: typeof item.caption === 'string' ? item.caption : '' };
 	});
 }
 
@@ -605,11 +623,11 @@ function legacyTab(tabs, chosen) {
 	});
 }
 
-// A question's body as nodes: Markdown drawn, HTML and blocks as plain text. htmlText turns HTML into its text.
-function contextNodes(body, htmlText) {
+// A question's body as nodes: Markdown drawn, blocks as plain text, and HTML by htmlNodes.
+function contextNodes(body, htmlNodes) {
 	if (!body || typeof body !== 'object') return [];
 	if (typeof body.markdown === 'string') return markdownBlocks(body.markdown);
-	if (typeof body.html === 'string') return [{ t: 'p', c: [htmlText(body.html)] }];
+	if (typeof body.html === 'string') return [{ t: 'p', c: htmlNodes(body.html) }];
 	return blocksText(body.blocks);
 }
 `;
@@ -620,6 +638,8 @@ var root = document.documentElement;
 var view = document.getElementById('view');
 var SANDBOX = '${PAGE_SANDBOX}';
 var AWAY = ${AWAY};
+var REQUEST = { shown: ${REQUEST.shown}, deadline: ${REQUEST.deadline} };
+var MEDIA_LIFE = ${MEDIA_URL_LIFE};
 var VARS = ${JSON.stringify(THEME_VARIABLES)};
 var CLASSES = ['wide', 'diff', 'add', 'del', 'hunk', 'meta', 'ctx', 'markdown', 'context', 'muted', 'plain'];
 
@@ -645,29 +665,40 @@ var recommended = query.get('r');
 var chosen = query.get('c');
 if (legacy) ref = null;
 var initData = app ? app.initData : '';
-// The SDK has read the launch data from the fragment, and keeps it in sessionStorage.
-history.replaceState(null, '', location.pathname + location.search);
+// The SDK has read the launch data from the fragment, and keeps it in sessionStorage. Without the
+// SDK the fragment stays for the next load.
+if (app) history.replaceState(null, '', location.pathname + location.search);
 
-var expiresAt = Date.now() + LIFE;
+var expiresAt = Infinity;
 var expired = false;
 var timer = 0;
 var themed = [];
 var frames = [];
 // The share of its scroll range the shown page is at; every other page follows it.
 var ratio = 0;
+var media = [];
+var mediaUntil = 0;
 var probes = {};
+// What each Try again button of a failed load runs, by the place it stands at.
+var failures = new Map();
 // The tabs, their letters and the open one, the binding of the question once visible, and the state of a choice:
-// sending while the host has not answered, done once it stored one, and the option and choice id
-// of the last tap, which a second tap on the same option sends again.
+// sending while the host has not answered, done once it stored one, refused with the reason once the
+// question takes no more, unsent while the last tap has no answer, and the option, comment and
+// choice id of that tap, which the same choice sends again.
 var tabs = [];
 var letters = [];
 var current = 0;
 var binding = null;
 var sending = false;
 var done = false;
+var refused = '';
+var unsent = false;
 var pending = null;
+// The comment field of each option that got one, by option index, and whether its form is open.
+var drafts = {};
 var hint = null;
 var notice = null;
+var notices = {};
 var actions = null;
 
 function element(tag, className, text) {
@@ -676,27 +707,68 @@ function element(tag, className, text) {
 	if (text !== undefined) node.textContent = text;
 	return node;
 }
-function state(text) {
-	view.replaceChildren(element('p', 'state', text));
+function retryButton(run) {
+	var button = element('button', '', labels.viewRetry);
+	button.type = 'button';
+	button.addEventListener('click', function (event) {
+		event.preventDefault();
+		event.stopPropagation();
+		run();
+	});
+	return button;
+}
+// The button of a failed load, which coming back to the view presses too.
+function reloadButton(place, load) {
+	var run = function () {
+		failures.delete(place);
+		load();
+	};
+	failures.set(place, run);
+	return retryButton(run);
+}
+function state(text, button) {
+	var line = element('div', 'state', text);
+	if (button) line.append(button);
+	view.replaceChildren(line);
+}
+// Shows Loading in place once REQUEST.shown ms have passed, until the function it returns runs.
+function loading(place) {
+	var line = element('p', 'state', labels.viewLoading);
+	var wait = setTimeout(function () { place.append(line); }, REQUEST.shown);
+	return function () {
+		clearTimeout(wait);
+		line.remove();
+	};
 }
 // The line below the content: a hint, a late question, or what became of a choice. Empty hides it.
-function say(text) {
+function say(text, button) {
 	if (!hint) return;
 	hint.textContent = text;
+	if (button) hint.append(button);
 	hint.hidden = !text;
 }
-// The option bound to the open tab, while a choice can still be made.
-function chosenOption() {
-	if (!binding || binding.closed || done || expired || !tabs[current]) return null;
-	return boundOption(binding, tabs[current].label);
+function openOption() {
+	return binding && tabs[current] ? boundOption(binding, tabs[current].label) : null;
+}
+function nameOf(option) {
+	return letters[tabs.findIndex(function (tab) { return tab.label === option.tab; })] || option.label;
 }
 function bottom() {
-	var option = chosenOption();
+	if (expired) return;
+	var option = openOption();
 	if (option && !actions) {
 		actions = choiceActions();
 		view.append(actions.node);
 	}
-	if (actions) actions.update(option);
+	if (actions) actions.update(option, !binding.closed && !refused);
+	if (refused) say(refused);
+	if (!unsent) return;
+	if (option && option.index === pending.index) say(labels.viewUnsent, retryButton(function () { choose(option, pending.comment); }));
+	else say('');
+}
+function forget() {
+	if (unsent) say('');
+	unsent = false;
 }
 function placed(label, slot, value) {
 	return label.indexOf(slot) > -1 ? label.split(slot).join(value) : label + ' ' + value;
@@ -705,19 +777,19 @@ function named(label, name) {
 	return placed(label, '{option}', name);
 }
 // Posts the choice of option with the launch data. A 2xx means the host stored it: the shell
-// says so and closes. Old launch data ends the choice until the view opens again, and a closed
-// question ends it too; any other failure keeps the view open for another tap.
+// says so and closes. Old launch data and a closed question end the choice and keep its comment in
+// sight; any other failure keeps the view open for another tap, which sends the same choice id.
 function choose(option, comment) {
 	if (sending) return;
 	var desk = binding.desk;
 	if (!pending || pending.index !== option.index || pending.comment !== comment) pending = { index: option.index, comment: comment, id: choiceId(crypto.getRandomValues(new Uint8Array(16))) };
 	sending = true;
+	forget();
 	bottom();
 	var url = '/api/answer?v=' + encodeURIComponent(viewId) + '&q=' + encodeURIComponent(ref) + '&n=' + option.index + '&c=' + pending.id;
 	io.fetch(url, { method: 'POST', headers: { Authorization: 'tma ' + initData }, body: comment }).then(function (response) {
 		sending = false;
 		if (response.ok) {
-			pending = null;
 			done = true;
 			if (desk) {
 				var answeredUrl = new URL(location.href);
@@ -733,12 +805,13 @@ function choose(option, comment) {
 			setTimeout(function () { app.close(); }, CLOSE_DELAY);
 			return;
 		}
-		if (response.status === 401 || response.status === 410) binding = null;
-		say(response.status === 401 ? labels.viewExpired : response.status === 410 ? labels.closed : labels.viewError);
+		if (response.status === 401) refused = labels.viewExpired;
+		else if (response.status === 410) refused = labels.closed;
+		else unsent = true;
 		bottom();
 	}, function () {
 		sending = false;
-		say(labels.viewError);
+		unsent = true;
 		bottom();
 	});
 }
@@ -750,68 +823,103 @@ function choiceActions() {
 	var pick = element('button', 'confirm');
 	var change = element('button');
 	var form = element('form');
-	var draft = element('textarea');
 	var submit = element('button', 'confirm');
 	var cancel = element('button', '', labels.cancel);
 	var fields = element('div', 'action-row');
 	var active = null;
-	var composing = false;
+	var draft = null;
 	pick.type = change.type = cancel.type = 'button';
 	submit.type = 'submit';
-	draft.maxLength = ${CHOICE_LIMITS.comment};
-	draft.placeholder = labels.changePrompt;
-	draft.setAttribute('aria-label', labels.changePrompt);
-	draft.required = true;
 	row.append(pick, change);
 	fields.append(submit, cancel);
-	form.append(draft, fields);
+	form.append(fields);
 	bar.append(row, form);
-	function update(option) {
-		if (active !== option) {
-			composing = false;
-			draft.value = '';
-		}
-		active = option;
-		bar.hidden = !option;
-		if (!option) return;
-		var name = letters[current] || option.label;
-		pick.textContent = named(labels.choose, name);
-		change.textContent = named(labels.chooseChanged, name);
-		submit.textContent = named(labels.confirmChanged, name);
-		row.hidden = composing;
-		form.hidden = !composing;
-		pick.disabled = change.disabled = cancel.disabled = draft.disabled = sending;
-		submit.disabled = sending || !draft.value.trim();
+	function draftOf(option) {
+		if (drafts[option.index]) return drafts[option.index];
+		var field = element('textarea');
+		field.maxLength = ${CHOICE_LIMITS.comment};
+		field.placeholder = labels.changePrompt;
+		field.setAttribute('aria-label', labels.changePrompt);
+		field.required = true;
+		field.rows = 1;
+		field.addEventListener('input', edited);
+		drafts[option.index] = { option: option, field: field, open: false };
+		return drafts[option.index];
 	}
-	pick.addEventListener('click', function () { if (active) choose(active); });
+	function edited() {
+		forget();
+		bottom();
+	}
+	function update(option, live) {
+		active = option;
+		draft = option && draftOf(option);
+		var kept = !!draft && draft.field.value.trim() !== '';
+		bar.hidden = !option || done || !(live || kept);
+		view.classList.toggle('typing', !bar.hidden && live && draft.open);
+		if (bar.hidden) return;
+		if (draft.field.parentNode !== form) {
+			form.querySelectorAll('textarea').forEach(function (other) { other.remove(); });
+			form.prepend(draft.field);
+		}
+		var name = nameOf(option);
+		var sent = sending && pending.index === option.index;
+		pick.textContent = sent && !draft.open ? labels.viewSending : named(labels.choose, name);
+		change.textContent = named(labels.chooseChanged, name);
+		submit.textContent = sent && draft.open ? labels.viewSending : named(labels.confirmChanged, name);
+		row.hidden = !live || draft.open;
+		form.hidden = live && !draft.open;
+		fields.hidden = !live;
+		pick.disabled = change.disabled = cancel.disabled = sending;
+		draft.field.readOnly = sending || !live;
+		submit.disabled = sending || !kept;
+	}
+	pick.addEventListener('click', function () { choose(active); });
 	change.addEventListener('click', function () {
-		composing = true;
-		update(active);
-		draft.focus();
+		draft.open = true;
+		edited();
+		draft.field.focus();
 	});
 	cancel.addEventListener('click', function () {
-		composing = false;
-		update(active);
+		draft.open = false;
+		edited();
 		change.focus();
 	});
-	draft.addEventListener('input', function () { update(active); });
 	form.addEventListener('submit', function (event) {
 		event.preventDefault();
-		if (active && draft.value.trim()) choose(active, draft.value.trim());
+		if (draft.field.value.trim()) choose(active, draft.field.value.trim());
 	});
 	return { node: bar, update: update };
 }
 
 function check() {
-	if (expired || Date.now() < expiresAt) return;
+	if (expired) return;
+	if (Date.now() < expiresAt) return arm();
 	expired = true;
 	frames = [];
+	failures.clear();
 	state(labels.viewExpired);
-	bottom();
+	keepDrafts();
 }
 function arm() {
 	clearTimeout(timer);
-	timer = setTimeout(check, Math.max(0, expiresAt - Date.now()));
+	timer = setTimeout(check, Math.min(${LONGEST_TIMER}, Math.max(0, expiresAt - Date.now())));
+}
+// Every comment typed so far, under the name of its option, once the tabs are gone.
+function keepDrafts() {
+	var bar = element('footer');
+	bar.id = 'actions';
+	Object.keys(drafts).forEach(function (index) {
+		var draft = drafts[index];
+		if (done || !draft.field.value.trim()) return;
+		draft.field.readOnly = true;
+		bar.append(element('p', 'hint', named(labels.chooseChanged, nameOf(draft.option))), draft.field);
+	});
+	if (bar.firstChild) view.append(bar);
+}
+function comeBack() {
+	if (document.visibilityState === 'hidden') return;
+	check();
+	Array.from(failures.values()).forEach(function (run) { run(); });
 }
 
 function dark() {
@@ -838,7 +946,7 @@ function resolved() {
 	return resolveVars(VARS.concat(themed), function (name) { return style.getPropertyValue('--' + name); });
 }
 function sendPage(entry) {
-	entry.frame.contentWindow.postMessage({ type: 'view-page', html: pagePrefix(resolved(), dark(), entry.raw, tabs.length > 1, entry.script) + entry.page }, '*');
+	entry.frame.contentWindow.postMessage({ type: 'view-page', html: pagePrefix(resolved(), dark(), entry.raw, tabs.length > 1, entry.script) + resolveMedia(entry.page, entry.urls) }, '*');
 }
 function sendTheme(entry) {
 	if (!entry.raw) entry.frame.contentWindow.postMessage({ type: 'view-theme', css: themeCss(resolved(), dark()) }, '*');
@@ -852,21 +960,42 @@ function shownEntry() {
 }
 function showNotice() {
 	var entry = shownEntry();
-	var nodes = (entry && entry.notice) || [];
+	var nodes = notices[current] || (entry && entry.line) || [];
 	notice.replaceChildren.apply(notice, nodes);
 	notice.hidden = nodes.length === 0;
 }
-function note(entry, nodes) {
-	entry.notice = nodes;
+function note(index, nodes) {
+	notices[index] = nodes;
 	showNotice();
 }
-function noteBlocked(entry, href) {
-	note(entry, [placed(labels.viewLinkBlocked, '{address}', addressText(href))]);
+function noteBlocked(index, href) {
+	note(index, [placed(labels.viewLinkBlocked, '{address}', addressText(href))]);
 }
-function noteLink(entry, link) {
-	var shown = build({ t: 'a', href: link.href, telegram: link.telegram, contact: link.contact, c: [addressText(link.href)] });
-	shown.addEventListener('click', function () { note(entry, []); });
-	note(entry, [shown]);
+
+// What stands for an image or video that did not load. Its URL lives MEDIA_LIFE, and after that
+// only a new launch of the view loads it.
+function lostLine(place, load) {
+	return Date.now() < mediaUntil ? [labels.viewMediaError, reloadButton(place, load)] : [labels.viewMediaOld];
+}
+function showLost(entry) {
+	entry.line = entry.lost.size ? lostLine(entry, function () { findLost(entry); }) : null;
+	showNotice();
+}
+// Asks again for the media a page lacks and puts what came into the page, which stays as it is.
+function findLost(entry) {
+	var indexes = Array.from(entry.lost);
+	entry.lost.clear();
+	entry.line = [labels.viewLoading];
+	showNotice();
+	Promise.all(indexes.map(probeAgain)).then(function (urls) {
+		if (expired) return;
+		indexes.forEach(function (index, at) {
+			if (!urls[at]) return entry.lost.add(index);
+			entry.frame.contentWindow.postMessage({ type: 'view-media', from: pageSource(entry.urls[index], index), to: urls[at] }, '*');
+			entry.urls[index] = urls[at];
+		});
+		showLost(entry);
+	});
 }
 
 function frameSearch(entry) {
@@ -888,10 +1017,10 @@ function awaitPage(entry) {
 		var button = element('button', '', labels.viewRestore);
 		button.type = 'button';
 		button.addEventListener('click', function () {
-			note(entry, []);
+			note(entry.index, null);
 			restorePage(entry);
 		});
-		note(entry, [labels.viewLeft, button]);
+		note(entry.index, [labels.viewLeft, button]);
 	}, AWAY);
 }
 
@@ -908,33 +1037,37 @@ function pageMessage(event) {
 		entry.ready = true;
 		sendPage(entry);
 	}
-	if (event.data.type === 'view-form') note(entry, [labels.viewFormBlocked]);
-	if (event.data.type === 'view-unsaved') noteBlocked(entry, String(event.data.name));
+	if (event.data.type === 'view-form') note(entry.index, [labels.viewFormBlocked]);
+	if (event.data.type === 'view-unsaved') noteBlocked(entry.index, String(event.data.name));
 	if (event.data.type === 'view-link') followLink(entry, String(event.data.href));
+	if (event.data.type === 'view-media') {
+		var index = entry.urls.findIndex(function (url, i) { return url !== undefined && pageSource(url, i) === event.data.src; });
+		if (index < 0) return;
+		entry.lost.add(index);
+		showLost(entry);
+	}
 }
 function followLink(entry, href) {
 	var link = pageLink(href);
-	if (!link) return noteBlocked(entry, href);
-	if (entry.index !== current || (entry.script && !(navigator.userActivation && navigator.userActivation.isActive))) return noteLink(entry, link);
-	note(entry, []);
+	if (!link) return noteBlocked(entry.index, href);
+	if (entry.index !== current || (entry.script && !(navigator.userActivation && navigator.userActivation.isActive))) return note(entry.index, [build(linkNode(link, [addressText(link.href)]))]);
 	openLink(link);
 }
 function blockedNavigation(event) {
-	var entry = shownEntry();
-	if (entry && event.effectiveDirective === 'frame-src') noteBlocked(entry, event.blockedURI);
+	if (shownEntry() && event.effectiveDirective === 'frame-src') noteBlocked(current, event.blockedURI);
 }
 
-function copyContact(entry, href) {
+function copyContact(index, href) {
 	var address = href.replace(/^[^:]+:/, '').split('?')[0];
 	(navigator.clipboard ? navigator.clipboard.writeText(address) : Promise.reject()).then(
-		function () { note(entry, [placed(labels.viewCopied, '{address}', addressText(address))]); },
-		function () { noteBlocked(entry, href); }
+		function () { note(index, [placed(labels.viewCopied, '{address}', addressText(address))]); },
+		function () { noteBlocked(index, href); }
 	);
 }
 
 function openContact(href) {
-	var entry = shownEntry();
-	if (entry && app.platform === 'ios') return copyContact(entry, href);
+	var index = current;
+	if (app.platform === 'ios') return copyContact(index, href);
 	var left = false;
 	var leave = function () { left = true; };
 	window.addEventListener('blur', leave);
@@ -943,44 +1076,51 @@ function openContact(href) {
 	setTimeout(function () {
 		window.removeEventListener('blur', leave);
 		document.removeEventListener('visibilitychange', leave);
-		if (!left && entry) copyContact(entry, href);
+		if (!left) copyContact(index, href);
 	}, AWAY);
 }
 
 function openLink(node) {
-	if (!app) return;
+	note(current, null);
 	if (node.contact) openContact(node.href);
 	else if (node.telegram) app.openTelegramLink(node.href);
 	else app.openLink(node.href);
 }
-function htmlText(html) {
-	return new DOMParser().parseFromString(html, 'text/html').body.textContent || '';
+// HTML as its text and its links, and nothing else of it.
+function htmlNodes(html) {
+	var nodes = function (parent) {
+		return Array.from(parent.childNodes).flatMap(function (child) {
+			if (child.nodeType === 3) return [child.data];
+			var link = child.nodeName === 'A' && pageLink(child.getAttribute('href') || '');
+			return link ? [linkNode(link, nodes(child))] : nodes(child);
+		});
+	};
+	return nodes(new DOMParser().parseFromString(html, 'text/html').body);
 }
 // A node of the Markdown, diff and context functions as DOM: text nodes and a fixed set of
-// elements. A link is a span that opens through Telegram, so the shell never navigates. An image
-// shows a destination of the tab's media map as its probed URL or the placeholder, and one on another
-// host over https; any other shows its alt text. images is { urls, map } for a Markdown tab, and nothing for a context.
+// elements. A link carries its address for a long press, and a tap opens it through Telegram, so
+// the shell never navigates. An image shows a destination of the tab's media map as its probed URL,
+// and one on another host over https; any other shows its alt text. images is { urls, map } for a
+// Markdown tab, and nothing for a context.
 function build(node, images) {
 	if (typeof node === 'string') return document.createTextNode(node);
 	if (TAGS.indexOf(node.t) < 0) return document.createTextNode('');
 	if (node.t === 'img') {
 		var source = imageSource(node.src, images);
 		if (source === undefined) return element('span', 'muted', node.alt || '');
-		var image = document.createElement('img');
-		image.addEventListener('error', function () { if (image.src !== PLACEHOLDER) image.src = PLACEHOLDER; });
-		image.src = source;
-		image.alt = node.alt || '';
-		return image;
+		var index = imageIndex(node.src, images.map);
+		return picture('image', source, node.alt || '', function () { return index === undefined ? Promise.resolve(source) : probeAgain(index); });
 	}
-	var made = document.createElement(node.t === 'a' ? 'span' : node.t);
+	var made = document.createElement(node.t);
 	if (node.k && CLASSES.indexOf(node.k) > -1) made.className = node.k;
+	if (node.t === 'pre' || node.k === 'wide' || node.k === 'diff') made.tabIndex = 0;
 	if (node.t === 'a') {
 		made.className = 'link';
-		made.setAttribute('role', 'link');
-		made.tabIndex = 0;
-		var open = function (event) { event.preventDefault(); openLink(node); };
-		made.addEventListener('click', open);
-		made.addEventListener('keydown', function (event) { if (event.key === 'Enter') open(event); });
+		made.href = node.href;
+		made.addEventListener('click', function (event) {
+			event.preventDefault();
+			openLink(node);
+		});
 	}
 	if (node.t === 'ol' && node.start) made.start = node.start;
 	(node.c || []).forEach(function (child) { made.append(build(child, images)); });
@@ -988,7 +1128,11 @@ function build(node, images) {
 }
 
 var io = {
-	fetch: function (url, init) { return fetch(url, init); },
+	fetch: function (url, init) {
+		var controller = new AbortController();
+		setTimeout(function () { controller.abort(); }, REQUEST.deadline);
+		return fetch(url, Object.assign({ signal: controller.signal }, init));
+	},
 	sleep: function (ms) { return new Promise(function (resolve) { setTimeout(resolve, ms); }); },
 	now: function () { return Date.now(); },
 };
@@ -996,14 +1140,16 @@ var io = {
 // The host waits up to 10 s for a media object its view committed, on this request and on every
 // later load of it, so one ask covers a late key; an object that stays missing comes back as the
 // placeholder image, which counts as missing here.
-function probeAll(indexes, media) {
+function probeAgain(index) {
+	probes[index] = io.fetch(media[index], { headers: { Range: 'bytes=0-0' } }).then(
+		function (response) { return response.ok && response.headers.get('Content-Type') !== 'image/svg+xml' ? media[index] : ''; },
+		function () { return ''; }
+	);
+	return probes[index];
+}
+function probeAll(indexes) {
 	return Promise.all(indexes.map(function (index) {
-		if (typeof media[index] !== 'string') return undefined;
-		probes[index] = probes[index] || io.fetch(media[index], { headers: { Range: 'bytes=0-0' } }).then(
-			function (response) { return response.ok && response.headers.get('Content-Type') !== 'image/svg+xml' ? media[index] : ''; },
-			function () { return ''; }
-		);
-		return probes[index];
+		return typeof media[index] === 'string' ? probes[index] || probeAgain(index) : undefined;
 	})).then(function (found) {
 		var urls = [];
 		indexes.forEach(function (index, position) { if (found[position] !== undefined) urls[index] = found[position]; });
@@ -1011,44 +1157,42 @@ function probeAll(indexes, media) {
 	});
 }
 
-// The image of a gallery item at src, which falls back to the placeholder when its load fails.
-function galleryImage(src, caption) {
-	var image = document.createElement('img');
-	image.addEventListener('error', function () { if (image.src !== PLACEHOLDER) image.src = PLACEHOLDER; });
-	image.alt = caption;
-	image.src = src;
-	return image;
+// An image or video at src: a video plays inline with the native controls and loads its metadata
+// alone until played. One that does not load, or has no src, is the placeholder image with a line
+// below it whose button asks again() for a src.
+function picture(kind, src, alt, again) {
+	var shown = document.createElement(src && kind === 'video' ? 'video' : 'img');
+	if (shown.tagName === 'IMG') shown.alt = alt;
+	else ['controls', 'playsinline', 'preload'].forEach(function (name) { shown.setAttribute(name, name === 'preload' ? 'metadata' : ''); });
+	if (src) shown.addEventListener('error', function () { shown.replaceWith(picture(kind, '', alt, again)); });
+	shown.src = src || PLACEHOLDER;
+	if (src) return shown;
+	var line = element('div', 'notice');
+	line.append.apply(line, lostLine(shown, function () {
+		line.replaceChildren(labels.viewLoading);
+		again().then(function (found) {
+			line.remove();
+			shown.replaceWith(picture(kind, found, alt, again));
+		});
+	}));
+	var parts = document.createDocumentFragment();
+	parts.append(shown, line);
+	return parts;
 }
 
-// A gallery as one figure per item: a video plays inline with the native controls and loads its
-// metadata alone until played, an image falls back to the placeholder when its load fails, and a
-// caption is a text node. A video whose load fails, such as an object that went missing after
-// its probe, for which the host answers the placeholder image, becomes the placeholder image in
-// its figure, above its caption.
+// A gallery as one figure per item, its caption as a text node.
 function drawGallery(items) {
 	var list = element('div', 'gallery');
 	items.forEach(function (item) {
 		var figure = element('figure');
-		var shown;
-		if (item.kind === 'video') {
-			var video = document.createElement('video');
-			video.setAttribute('controls', '');
-			video.setAttribute('playsinline', '');
-			video.setAttribute('preload', 'metadata');
-			video.addEventListener('error', function () { if (video.isConnected) video.replaceWith(galleryImage(PLACEHOLDER, item.caption)); });
-			video.src = item.src;
-			shown = video;
-		} else {
-			shown = galleryImage(item.src, item.caption);
-		}
-		figure.append(shown);
+		figure.append(picture(item.kind, item.src, item.caption, function () { return probeAgain(item.index); }));
 		if (item.caption) figure.append(element('figcaption', '', item.caption));
 		list.append(figure);
 	});
 	return list;
 }
 
-function fill(panel, content, media, index) {
+function fill(panel, content, index) {
 	if (typeof content.diff === 'string') {
 		panel.append(build({ t: 'div', k: 'diff', c: diffLines(content.diff) }));
 		return;
@@ -1056,7 +1200,9 @@ function fill(panel, content, media, index) {
 	if (Array.isArray(content.gallery)) {
 		var indexes = [];
 		content.gallery.forEach(function (item) { if (item && typeof item.media === 'number' && indexes.indexOf(item.media) < 0) indexes.push(item.media); });
-		probeAll(indexes, media).then(function (urls) {
+		var drawn = loading(panel);
+		probeAll(indexes).then(function (urls) {
+			drawn();
 			if (!expired) panel.append(drawGallery(galleryItems(content.gallery, urls)));
 		});
 		return;
@@ -1070,19 +1216,23 @@ function fill(panel, content, media, index) {
 	// each image destination to its index.
 	var page = typeof content.page === 'string';
 	var map = !page && content.media && typeof content.media === 'object' ? content.media : {};
-	probeAll(page ? mediaIndexes(text) : mapIndexes(map), media).then(function (urls) {
+	var loaded = loading(panel);
+	probeAll(page ? mediaIndexes(text) : mapIndexes(map)).then(function (urls) {
+		loaded();
 		if (expired) return;
 		if (page) {
 			var frame = document.createElement('iframe');
 			frame.setAttribute('sandbox', SANDBOX);
 			frame.setAttribute('allow', 'fullscreen *; clipboard-write *; autoplay *; web-share *');
 			frame.setAttribute('allowfullscreen', '');
-			var entry = { frame: frame, page: resolveMedia(content.page, urls), raw: content.raw === true, script: content.script === true, index: index, ready: false, restored: false, timer: 0, notice: [] };
+			var entry = { frame: frame, page: content.page, urls: urls, lost: new Set(), line: null, raw: content.raw === true, script: content.script === true, index: index, ready: false, restored: false, timer: 0 };
+			urls.forEach(function (url, media) { if (!url) entry.lost.add(media); });
 			frame.addEventListener('load', function () {
 				if (entry.ready) place(entry);
 				else awaitPage(entry);
 			});
 			frames.push(entry);
+			showLost(entry);
 			frame.src = '/frame' + frameSearch(entry);
 			panel.classList.add('page');
 			panel.append(frame);
@@ -1104,8 +1254,7 @@ function chevron() {
 
 // The question above the pill row: its first two lines, the text flowing around a chevron button
 // at the top right. A tap on the button or the folded text slides the rest in, pushing the page
-// down; a second tap on the button or Escape, also from a page of a view of several tabs, slides
-// it out. A question of two lines shows whole and has no button.
+// down; a second tap on the button or Escape, also from a page, slides it out. A question of two lines shows whole and has no button.
 function unfold(row, stage, nodes) {
 	var button = element('button');
 	button.id = 'ask';
@@ -1129,8 +1278,7 @@ function unfold(row, stage, nodes) {
 	function reach(folded) {
 		text.querySelectorAll('.link').forEach(function (link) { link.tabIndex = folded ? -1 : 0; });
 		text.querySelectorAll('pre, .wide').forEach(function (block) {
-			if (folded) block.tabIndex = -1;
-			else block.removeAttribute('tabindex');
+			block.tabIndex = folded ? -1 : 0;
 		});
 		if (folded && text.contains(document.activeElement)) button.focus({ preventScroll: true });
 	}
@@ -1213,7 +1361,10 @@ function unfold(row, stage, nodes) {
 
 function draw(answer) {
 	if (expired) return;
-	if (answer.expiresAt < expiresAt) { expiresAt = answer.expiresAt; arm(); }
+	expiresAt = answer.expiresAt;
+	arm();
+	media = answer.media;
+	mediaUntil = Date.now() + MEDIA_LIFE;
 	tabs = answer.view.tabs;
 	binding = answer.choice || null;
 	var parts = [];
@@ -1288,7 +1439,7 @@ function draw(answer) {
 	tabs.forEach(function (tab, index) {
 		var panel = element('section', 'panel');
 		strip.append(panel);
-		fill(panel, tab.content, answer.media, index);
+		fill(panel, tab.content, index);
 	});
 	hint = element('p', 'hint');
 	notice = element('div', 'notice');
@@ -1301,20 +1452,26 @@ function draw(answer) {
 	say(binding && binding.closed ? labels.closed : '');
 	view.replaceChildren.apply(view, parts);
 	if (answer.context) {
-		unfold(row, stage, contextNodes(answer.context, htmlText));
+		unfold(row, stage, contextNodes(answer.context, htmlNodes));
 	} else if (legacyText) {
 		unfold(row, stage, legacyNodes(legacyText, query.getAll('l')));
 	} else if (ref) {
 		// The view of a question that shows no context yet: its button comes once the context shows,
 		// with the binding that comes with it. Until then its actions stay hidden.
-		fetchContext(viewUrl, viewInit, io).then(function (late) {
-			if (expired || !stage.isConnected) return;
-			if (!late) return say(labels.viewLate);
-			unfold(row, stage, contextNodes(late.context, htmlText));
-			binding = late.choice || null;
-			if (binding) say(binding.closed ? labels.closed : '');
-			bottom();
-		});
+		var askQuestion = function () {
+			fetchContext(viewUrl, viewInit, io).then(function (late) {
+				if (expired || !stage.isConnected) return;
+				if (!late) return say(labels.viewLate, reloadButton('question', function () {
+					say(labels.viewLoading);
+					askQuestion();
+				}));
+				unfold(row, stage, contextNodes(late.context, htmlNodes));
+				binding = late.choice || null;
+				say(binding && binding.closed ? labels.closed : '');
+				bottom();
+			});
+		};
+		askQuestion();
 	}
 	strip.scrollLeft = current * strip.clientWidth;
 	mark(current);
@@ -1336,7 +1493,7 @@ function draw(answer) {
 	window.addEventListener('resize', function () { strip.scrollLeft = current * strip.clientWidth; });
 	if (tabs.length < 2) return;
 	document.addEventListener('keydown', function (event) {
-		var key = navigationKey(event);
+		var key = navigationKey(event, strip);
 		if (!key) return;
 		event.preventDefault();
 		move(key);
@@ -1363,8 +1520,8 @@ function draw(answer) {
 }
 
 applyTheme();
-arm();
-document.addEventListener('visibilitychange', check);
+document.addEventListener('visibilitychange', comeBack);
+window.addEventListener('pageshow', function (event) { if (event.persisted) comeBack(); });
 window.addEventListener('message', pageMessage);
 document.addEventListener('securitypolicyviolation', blockedNavigation);
 if (app) {
@@ -1380,23 +1537,24 @@ if (app) {
 		tintHeader();
 		frames.forEach(sendTheme);
 	});
-	app.onEvent('activated', check);
+	app.onEvent('activated', comeBack);
 }
 var viewUrl = '/api/view?v=' + encodeURIComponent(viewId || '') + (ref ? '&q=' + encodeURIComponent(ref) : '');
 var viewInit = { headers: { Authorization: 'tma ' + initData } };
-if (!initData || !viewId) {
-	state(labels.viewError);
-} else {
+function load() {
+	view.replaceChildren();
+	var loaded = loading(view);
 	fetchRetry(viewUrl, viewInit, io).then(function (response) {
-		if (expired) return undefined;
-		if (response.status === 404) return state(labels.viewGone);
 		if (response.status === 401) return state(labels.viewExpired);
-		if (!response.ok) return state(labels.viewError);
+		if (!response.ok) return state(response.status === 404 ? labels.viewGone : labels.viewError, reloadButton('view', load));
 		return response.json().then(draw);
 	}).catch(function () {
-		if (!expired) state(labels.viewError);
-	});
+		state(labels.viewError, reloadButton('view', load));
+	}).then(loaded);
 }
+if (!app) state(labels.viewError, reloadButton('view', function () { location.reload(); }));
+else if (!initData || !viewId) state(labels.viewOutside);
+else load();
 `;
 
 export const SHELL_SCRIPT = `\n(function () {\n'use strict';\n${SHELL_LIB}${SHELL_MAIN}})();\n`;
@@ -1426,6 +1584,13 @@ export function shellPage(options: { labels: Labels; theme?: CssVars | undefined
 		viewCopied: labels.viewCopied,
 		viewLeft: labels.viewLeft,
 		viewRestore: labels.viewRestore,
+		viewLoading: labels.viewLoading,
+		viewSending: labels.viewSending,
+		viewRetry: labels.viewRetry,
+		viewUnsent: labels.viewUnsent,
+		viewOutside: labels.viewOutside,
+		viewMediaError: labels.viewMediaError,
+		viewMediaOld: labels.viewMediaOld,
 		choose: labels.choose,
 		chooseChanged: labels.chooseChanged,
 		confirmChanged: labels.confirmChanged,

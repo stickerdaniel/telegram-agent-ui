@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
-import { type Browser, type BrowserContext, type BrowserContextOptions, chromium, type Frame, type Page, webkit } from 'playwright-core';
+import { type Browser, type BrowserContext, type BrowserContextOptions, chromium, type Frame, type Page, type Route, webkit } from 'playwright-core';
 import type { ChoiceBinding, StoredContent, StoredView } from '../core/types.ts';
 import { BOT, ID, launchKey, MEDIA, MEDIA_KEY, memoryStorage, ORIGIN, UPLOAD_KEY, USER } from './fixtures.ts';
 import { createViewHandler } from './handler.ts';
@@ -15,7 +15,7 @@ const DEVICES = {
 } satisfies Record<string, BrowserContextOptions>;
 type Device = keyof typeof DEVICES;
 type Tab = StoredView['tabs'][number];
-type Options = { device?: Device; colorScheme?: 'light' | 'dark'; reducedMotion?: 'reduce'; wanted?: string; answer?: unknown; delayMedia?: number; holdImages?: Promise<void>; media?: { type: string; bytes: Uint8Array<ArrayBuffer> }[]; question?: string; choice?: ChoiceBinding; late?: boolean; query?: [string, string][]; permissions?: string[] };
+type Options = { device?: Device; colorScheme?: 'light' | 'dark'; reducedMotion?: 'reduce'; wanted?: string; answer?: unknown; delayMedia?: number; holdImages?: Promise<void>; media?: { type: string; bytes: Uint8Array<ArrayBuffer> }[]; question?: string; choice?: ChoiceBinding; late?: boolean; query?: [string, string][]; permissions?: string[]; clock?: 'runs' | 'stands'; start?: string; serve?: (url: URL, route: Route) => Promise<boolean> };
 
 const page = (html: string): StoredContent => ({ page: html });
 const scripted = (html: string): Tab[] => [{ label: 'A', content: { page: html, script: true } }];
@@ -85,6 +85,8 @@ for (const engine of [chromium, webkit])
 			if (opts.question !== undefined && !opts.late) expect((await ask()).status).toBe(200);
 			context = await browser.newContext({ ...DEVICES[opts.device ?? 'desktop'], ...(opts.reducedMotion ? { reducedMotion: opts.reducedMotion } : {}), ...(opts.permissions ? { permissions: opts.permissions } : {}) });
 			context.setDefaultTimeout(5000);
+			if (opts.clock) await context.clock.install();
+			if (opts.clock === 'stands') await context.clock.pauseAt(Date.now() + 1_000);
 			const initData = await launch();
 			const requests: string[] = [];
 			await context.route('**/*', async (route) => {
@@ -97,6 +99,7 @@ for (const engine of [chromium, webkit])
 				if (remote) return route.fulfill({ ...remote, headers: { 'access-control-allow-origin': '*' } });
 				if (url.protocol === 'blob:') return route.continue();
 				if (url.origin !== ORIGIN) return route.abort();
+				if (await opts.serve?.(url, route)) return;
 				if (opts.answer !== undefined && url.pathname === '/api/view') return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(opts.answer) });
 				if (opts.delayMedia && url.pathname.startsWith('/m/')) await new Promise((resolve) => setTimeout(resolve, opts.delayMedia));
 				if (opts.holdImages && url.pathname.startsWith('/m/') && !(await request.headerValue('range'))) await opts.holdImages;
@@ -110,9 +113,9 @@ for (const engine of [chromium, webkit])
 			const search = new URLSearchParams({ v: ID, ...(opts.wanted ? { t: opts.wanted } : {}), ...(opts.question !== undefined ? { q: 'ask1' } : {}) });
 			for (const [name, value] of opts.query ?? []) search.append(name, value);
 			await tab.goto(`${ORIGIN}/?${search}#tgWebAppData=${encodeURIComponent(initData)}`, { waitUntil: 'domcontentloaded' });
-			await tab.locator('#panels').waitFor();
+			await tab.locator(opts.start ?? '#panels').first().waitFor();
 			if (opts.question !== undefined && opts.late) expect((await ask()).status).toBe(200);
-			return { page: tab, requests };
+			return { page: tab, requests, answers: () => [...memory.entries.keys()].filter((key) => key.startsWith('a:')) };
 		}
 
 		const opened = (tab: Page): Promise<string[]> => tab.evaluate(() => Reflect.get(window, 'opened'));
@@ -1406,6 +1409,200 @@ document.getElementById('late').addEventListener('click', function (event) { eve
 			await tab.waitForFunction(() => Reflect.get(window, 'opened').length === 3);
 			expect(await opened(tab)).toEqual(['https://example.com/go', 'https://example.com/card', 'https://example.com/late']);
 			expect(await frame.locator('#late').getAttribute('target')).toBe('own');
+		});
+
+		const PNG = { type: 'image/png', bytes: new Uint8Array(DOT) };
+		const again = (tab: Page) => tab.getByRole('button', { name: 'Try again', exact: true });
+
+		test('a view that gets no answer shows Loading after 300 ms, gives up after 20 s with a button, and the button loads it', async () => {
+			let held = true;
+			const { page: tab } = await open(stacked([100]), { clock: 'stands', start: 'body', serve: async (url) => held && url.pathname === '/api/view' });
+			await tab.clock.runFor(299);
+			expect(await tab.locator('#view').textContent()).toBe('');
+			await tab.clock.runFor(1);
+			expect(await tab.locator('#view').textContent()).toBe('Loading');
+			expect(await again(tab).count()).toBe(0);
+			await tab.clock.runFor(20_000);
+			await tab.getByText('This view could not load.').waitFor();
+			expect(await tab.getByText('Loading', { exact: true }).count()).toBe(0);
+			held = false;
+			await again(tab).click();
+			await tab.locator('#panels').waitFor();
+			expect(await again(tab).count()).toBe(0);
+		});
+
+		test.each(['visibilitychange', 'pageshow'])('a view that failed to load loads by itself on %s', async (name) => {
+			let down = true;
+			const { page: tab } = await open(stacked([100]), { start: '.state button', serve: async (url, route) => down && url.pathname === '/api/view' && route.abort().then(() => true) });
+			down = false;
+			await tab.evaluate((name) => (name === 'pageshow' ? window.dispatchEvent(new PageTransitionEvent(name, { persisted: true })) : document.dispatchEvent(new Event(name))), name);
+			await tab.locator('#panels').waitFor();
+		});
+
+		test('an answer without a reply shows Sending on its button for 20 s, then a line with Try again, and coming back sends nothing', async () => {
+			let held = true;
+			const posted: string[] = [];
+			const { page: tab, answers } = await open(stacked([100, 100]), {
+				clock: 'runs',
+				question: 'Which one?',
+				choice: { once: false, options: [{ index: 0, label: 'A', tab: 'A' }, { index: 1, label: 'B', tab: 'B' }] },
+				serve: async (url) => {
+					if (url.pathname === '/api/answer') posted.push(url.search);
+					return held && url.pathname === '/api/answer';
+				},
+			});
+			await tab.getByRole('button', { name: 'A with changes', exact: true }).click();
+			await tab.getByRole('textbox').fill('Darker header');
+			await tab.getByRole('button', { name: 'Choose A with changes', exact: true }).click();
+			await tab.getByRole('button', { name: 'Sending', exact: true }).waitFor();
+			await tab.clock.runFor(20_000);
+			await tab.getByText('Your answer may not have arrived.').waitFor();
+			expect(await tab.getByRole('textbox').inputValue()).toBe('Darker header');
+			held = false;
+			await tab.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+			await drain(tab);
+			expect(posted).toHaveLength(1);
+			await again(tab).click();
+			await tab.getByText('Sent. It shows on the message once applied.').waitFor();
+			expect(posted).toEqual([posted[0] ?? '', posted[0] ?? '']);
+			expect(answers()).toHaveLength(1);
+		});
+
+		test('an image that does not load shows a line whose button loads it, in a gallery, a Markdown tab and a page that keeps its typed text', async () => {
+			let down = true;
+			const tabs: Tab[] = [
+				{ label: 'Shots', content: { gallery: [{ media: 0, type: 'image/png', caption: 'Before' }] } },
+				{ label: 'Notes', content: { markdown: '![dot](dot.png)', media: { 'dot.png': 1 } } },
+				{ label: 'Page', content: page('<h1>A</h1><input id="field"><img id="probed" src="media:2"><img id="loaded" src="media:3"><video id="clip" muted playsinline><source src="media:4" type="video/mp4"></video>') },
+			];
+			const { page: tab } = await open(tabs, {
+				media: [PNG, PNG, PNG, PNG, { type: 'video/mp4', bytes: new Uint8Array(Buffer.from(CLIP.split(',')[1] ?? '', 'base64')) }],
+				serve: async (url, route) => down && url.pathname.startsWith('/m/') && !(url.pathname.endsWith('/3') && (await route.request().headerValue('range'))) && route.abort().then(() => true),
+			});
+			const frame = await preview(tab, 2);
+			await frame.locator('#field').fill('half a sentence');
+			const drawn = (index: number) => tab.waitForFunction((index) => document.querySelector<HTMLImageElement>(`#panels > section:nth-child(${index}) img`)?.naturalWidth === 1, index);
+			for (const index of [1, 2]) expect(await tab.locator(`#panels > section:nth-child(${index}) .notice`).textContent()).toBe('This image or video could not load.Try again');
+			await tab.getByRole('tab', { name: 'Page' }).click();
+			await retry(async () => expect(await tab.locator('#stage > .notice').textContent()).toBe('This image or video could not load.Try again'));
+			await frame.waitForFunction(() => document.querySelector<HTMLImageElement>('#loaded')?.complete);
+			await drain(tab);
+			down = false;
+			await tab.locator('#stage > .notice button').click();
+			await frame.waitForFunction(() => [...document.images].every((image) => image.naturalWidth === 1) && (document.querySelector('video')?.readyState ?? 0) > 0);
+			await retry(async () => expect(await tab.locator('#stage > .notice').isHidden()).toBe(true));
+			expect(await frame.locator('#field').inputValue()).toBe('half a sentence');
+			for (const index of [1, 2]) {
+				await tab.locator(`#panels > section:nth-child(${index}) .notice button`).evaluate((button: HTMLElement) => button.click());
+				await drawn(index);
+			}
+			expect(await tab.locator('#panels .notice').count()).toBe(0);
+		});
+
+		test('an image that fails 24 hours after the view opened says to open the view again, without a button', async () => {
+			let down = false;
+			const { page: tab } = await open([{ label: 'Shots', content: { gallery: [{ media: 0, type: 'image/png' }] } }], { clock: 'runs', media: [PNG], serve: async (url, route) => down && url.pathname.startsWith('/m/') && route.abort().then(() => true) });
+			await tab.waitForFunction(() => document.querySelector<HTMLImageElement>('.gallery img')?.naturalWidth === 1);
+			await tab.clock.setSystemTime(Date.now() + 86_400_000);
+			down = true;
+			await tab.locator('.gallery img').evaluate((image: HTMLImageElement) => void (image.src += '&t=1'));
+			await tab.getByText('Open the view again from the chat to see this image or video.').waitFor();
+			expect(await again(tab).count()).toBe(0);
+		});
+
+		test('the 101st image of a page loads', async () => {
+			const { page: tab } = await open([{ label: 'A', content: page('<h1>A</h1><img src="media:100">') }], { media: Array.from({ length: 101 }, () => PNG) });
+			await (await preview(tab, 0)).waitForFunction(() => document.images[0]?.naturalWidth === 1);
+		});
+
+		test('a link of a Markdown tab, a question and the line below a page is a link with its address, and a tap and Enter open it through Telegram', async () => {
+			const { page: tab } = await open(
+				[
+					{ label: 'Notes', content: { markdown: '[docs](https://example.com/docs)' } },
+					{ label: 'Page', content: { page: '<h1>A</h1><button id="late" onclick="parent.postMessage({ type: \'view-link\', href: \'https://example.com/late\' }, \'*\')">Late</button>', script: true } },
+				],
+				{ question: 'See [the chat](t.me/acme)' },
+			);
+			const address = tab.url();
+			const links = () => tab.locator('.link').evaluateAll((nodes) => nodes.map((node) => [node.tagName, node.getAttribute('href')]));
+			await (await preview(tab, 1)).locator('#late').evaluate((button: HTMLElement) => button.click());
+			await tab.getByRole('tab', { name: 'Page' }).click();
+			await tab.getByRole('link', { name: 'https://example.com/late' }).waitFor();
+			expect(await links()).toEqual([['A', 'https://t.me/acme'], ['A', 'https://example.com/docs'], ['A', 'https://example.com/late']]);
+			await tab.getByRole('link', { name: 'https://example.com/late' }).click();
+			await tab.getByRole('tab', { name: 'Notes' }).click();
+			await tab.getByRole('link', { name: 'docs' }).click();
+			await tab.getByRole('link', { name: 'the chat' }).press('Enter');
+			expect(await opened(tab)).toEqual(['https://example.com/late', 'https://example.com/docs', 'https://t.me/acme']);
+			expect(tab.url()).toBe(address);
+		});
+
+		test.each(['ios', 'android'])('a mail link of a Markdown tab on %s, where nothing opens it, copies its address or shows it', async (platform) => {
+			const { page: tab } = await open([{ label: 'A', content: { markdown: '[Mail](mailto:dana@example.com?subject=Hi)' } }], engine === chromium ? { permissions: ['clipboard-read', 'clipboard-write'] } : {});
+			await tab.evaluate((platform) => Reflect.set(Reflect.get(window, 'Telegram').WebApp, 'platform', platform), platform);
+			await tab.getByRole('link', { name: 'Mail' }).click();
+			await tab.locator('#stage > .notice', { hasText: 'dana@example.com' }).waitFor();
+			if (engine === chromium) expect(await noticeOf(tab)).toBe('Copied: dana@example.com');
+			expect(await opened(tab)).toEqual([]);
+		});
+
+		test('in landscape the page keeps 40 % of the height while a comment is typed, and Cancel brings the tabs and the question back', async () => {
+			const { page: tab } = await open(stacked([2000, 2000]), { device: 'phone', question: LONG, choice: { once: false, options: [{ index: 0, label: 'A', tab: 'A' }, { index: 1, label: 'B', tab: 'B' }] } });
+			await tab.setViewportSize({ width: 844, height: 390 });
+			await tab.evaluate(() => [['safe-area-inset-top', 46], ['safe-area-inset-bottom', 21]].forEach(([name, px]) => document.documentElement.style.setProperty(`--tg-${name}`, `${px}px`)));
+			await tab.locator('#ask').click();
+			await settle(tab);
+			await tab.getByRole('button', { name: 'A with changes', exact: true }).click();
+			await tab.getByRole('textbox').fill('Darker header, no logo');
+			for (const height of [390, 240]) {
+				await tab.setViewportSize({ width: 844, height });
+				await retry(async () => expect(await frameHeight(tab)).toBeGreaterThanOrEqual(height * 0.4));
+				const bottom = await tab.locator('#actions').evaluate((bar) => bar.getBoundingClientRect().bottom);
+				expect(bottom).toBeLessThanOrEqual(height - 21);
+			}
+			await tab.getByRole('button', { name: 'Cancel' }).click();
+			expect([await tab.locator('#tabs').isVisible(), await tab.locator('#question').isVisible()]).toEqual([true, true]);
+		});
+
+		const WIDE = `| ${'wide | '.repeat(30)}\n| ${'--- | '.repeat(30)}\n| ${'cell | '.repeat(30)}`;
+		const scrolled = (scroller: ReturnType<Page['locator']>) => async () => expect(await scroller.evaluate((node) => node.scrollLeft)).toBeGreaterThan(0);
+
+		test.each([
+			['table', WIDE, '.wide'],
+			['code block', `\`\`\`\n${'x'.repeat(300)}\n\`\`\``, 'pre'],
+		])('an arrow scrolls a focused wide %s of a Markdown tab to its end, and then changes the tab', async (_, markdown, selector) => {
+			const { page: tab } = await open([{ label: 'A', content: { markdown } }, { label: 'B', content: { markdown: 'B' } }], { device: 'phone' });
+			const block = tab.locator(`#panels ${selector}`);
+			await block.focus();
+			await tab.keyboard.press('ArrowRight');
+			await retry(scrolled(block));
+			await selected(tab, 'A');
+			await block.evaluate((node) => void node.scrollTo({ left: node.scrollWidth, behavior: 'instant' }));
+			await tab.keyboard.press('ArrowRight');
+			await selected(tab, 'B');
+		});
+
+		test('an arrow scrolls a focused wide block of a page to its end, and then changes the tab', async () => {
+			const { page: tab } = await open([{ label: 'A', content: page('<h1>A</h1><div id="wide" tabindex="0" style="overflow-x: auto"><div style="width: 3000px">Wide</div></div>') }, { label: 'B', content: page('<h1>B</h1>') }], { device: 'phone' });
+			const block = (await preview(tab, 0)).locator('#wide');
+			await block.focus();
+			await tab.keyboard.press('ArrowRight');
+			await retry(scrolled(block));
+			await drain(tab);
+			await selected(tab, 'A');
+			await block.evaluate((node) => void node.scrollTo({ left: node.scrollWidth, behavior: 'instant' }));
+			await tab.keyboard.press('ArrowRight');
+			await selected(tab, 'B');
+		});
+
+		test('Escape pressed in the page of a view with one tab closes the question', async () => {
+			const { page: tab } = await open(stacked([2000]), { question: LONG });
+			const frame = await preview(tab, 0);
+			await tab.locator('#ask').click();
+			await settle(tab);
+			await frame.locator('#button').click();
+			await tab.keyboard.press('Escape');
+			await tab.waitForFunction(() => document.getElementById('ask')?.getAttribute('aria-expanded') === 'false');
 		});
 
 		test('a page runs the bridge alone: inline scripts, handlers, script links, nested content and an allowed host stay blocked, and the page reaches no launch data', async () => {
