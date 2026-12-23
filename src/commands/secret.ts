@@ -14,6 +14,7 @@ import { type Context, openSession } from './session.ts';
 
 const here = fileURLToPath(import.meta.url);
 const HOLDER = fileURLToPath(new URL(`../secret/holder${extname(here)}`, import.meta.url));
+const WITHOUT_MEMORY_DUMP = 'ulimit -c 0 && exec "$0" "$@"';
 
 function rootOf(context: Context): string {
 	if (context.env.TELEGRAM_AGENT_UI_FAKE) throw new Failed({ error: 'usage', message: 'fake mode holds no secret' });
@@ -35,7 +36,7 @@ async function requireRelay(context: Context): Promise<void> {
 
 function startHolder(job: HoldJob, context: Context): Promise<Result> {
 	return new Promise((resolve) => {
-		const child = spawn(process.execPath, [HOLDER], { env: context.env, ...(context.cwd !== undefined ? { cwd: context.cwd } : {}), detached: true, stdio: ['pipe', 'pipe', 'ignore'] });
+		const child = spawn('/bin/sh', ['-c', WITHOUT_MEMORY_DUMP, process.execPath, HOLDER], { env: context.env, ...(context.cwd !== undefined ? { cwd: context.cwd } : {}), detached: true, stdio: ['pipe', 'pipe', 'ignore'] });
 		const cancel = () => void child.stdin.end();
 		const settle = (result: Result) => {
 			context.signal.removeEventListener('abort', cancel);

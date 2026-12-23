@@ -96,14 +96,17 @@ export async function machine(origin: string, options: { env?: Record<string, st
 	await writeConfig(env, { ...CONFIG, apiUrl: server.url }, TOKEN);
 	await writeSecrets(env, { [KEY_NAMES.upload]: UPLOAD_KEY });
 	const place = holdRoot(env);
+	const listed = () => (place.ok && existsSync(place.root) ? readdirSync(place.root) : []);
+	const earlier = new Set(listed());
 	const outputs: string[] = [];
 	const lists: string[] = [];
 	const read = (name: string) => (existsSync(join(probe, name)) ? readFileSync(join(probe, name), 'utf8') : '');
 	const holder = () => Number(read('pid'));
 
-	function start(args: string[], given: { env?: Record<string, string>; reader?: string; shown?: (out: string) => string } = {}) {
+	function start(args: string[], given: { env?: Record<string, string>; setup?: string; reader?: string; shown?: (out: string) => string } = {}) {
 		const own = [RUNTIME, BIN, ...args];
-		const child = Bun.spawn(given.reader ? ['bash', '-o', 'pipefail', '-c', `"$@" | ${given.reader}`, 'cli', ...own] : own, { cwd: work, env: { ...env, ...given.env }, stdin: 'ignore', stdout: 'pipe', stderr: 'pipe' });
+		const script = given.reader !== undefined ? `"$@" | ${given.reader}` : given.setup !== undefined ? `${given.setup}; exec "$@"` : undefined;
+		const child = Bun.spawn(script !== undefined ? ['bash', '-o', 'pipefail', '-c', script, 'cli', ...own] : own, { cwd: work, env: { ...env, ...given.env }, stdin: 'ignore', stdout: 'pipe', stderr: 'pipe' });
 		const result = (async (): Promise<Ran> => {
 			const [code, out, err] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
 			outputs.push(given.shown ? given.shown(out) : out, err);
@@ -126,12 +129,12 @@ export async function machine(origin: string, options: { env?: Record<string, st
 		store: paths(env).store(222),
 		privateKey: () => read('key'),
 		list: () => void lists.push(process.platform === 'linux' ? readFileSync(`/proc/${holder()}/cmdline`, 'utf8') : spawnSync('ps', ['-ww', '-o', 'args=', '-p', String(holder())], { encoding: 'utf8' }).stdout),
-		sockets: () => (place.ok && existsSync(place.root) ? readdirSync(place.root) : []),
+		sockets: () => listed().filter((name) => !earlier.has(name)),
 		ahead: (ms: number) => writeFileSync(join(probe, 'ahead'), String(ms)),
 		files: () => [home, work, temp, runtime].flatMap(filesIn),
-		ask(spec: unknown = SPEC, args: string[] = []) {
+		ask(spec: unknown = SPEC, args: string[] = [], setup?: string) {
 			writeFileSync(join(work, 'spec.json'), JSON.stringify(spec));
-			return start(['secret', 'ask', ...args, 'spec.json'], { shown: (out) => out.replace(/"id":"[\w-]+"/, '') });
+			return start(['secret', 'ask', ...args, 'spec.json'], { ...(setup !== undefined ? { setup } : {}), shown: (out) => out.replace(/"id":"[\w-]+"/, '') });
 		},
 		async form() {
 			const sent = await server.waitFor('sendRichMessage', () => true, 30_000);

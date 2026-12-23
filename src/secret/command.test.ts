@@ -94,6 +94,16 @@ if (NODE_MAJOR !== undefined && NODE_MAJOR < 22) {
 			expect(JSON.parse(readFileSync(got, 'utf8'))).toEqual({ sent: asked.sent, fields: ['password'] });
 		});
 
+		test('the holder may write no memory dump, also where the shell that asks allows one', async () => {
+			const at = await prepared();
+			const allowed = 'ulimit -S -c "$(ulimit -H -c)"';
+			parsed(await at.ask(SPEC, ['--on-received', 'ulimit -H -c > dump'], allowed).result);
+			at.relay.submit(newSid(), await (await at.form()).sealed({ password: VALUE }));
+			const dump = join(at.work, 'dump');
+			await until(() => existsSync(dump) && readFileSync(dump, 'utf8').endsWith('\n'), 15_000, 'the command');
+			expect(readFileSync(dump, 'utf8')).toBe('0\n');
+		});
+
 		test('answers a submission it cannot open with failed and still takes a good one', async () => {
 			const [at, other] = [await waiting(), await waiting()];
 			const { form } = at;
