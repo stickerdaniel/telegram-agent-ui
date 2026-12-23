@@ -104,7 +104,7 @@ Every command prints one JSON object on stdout and exits 0, or prints `{ error, 
 
 ## Views
 
-A view is content a message cannot show, opened from the message as a Telegram Mini App: Markdown, a diff, a gallery of images and videos, or a page of your own HTML. It lives on a view host in your own Cloudflare account, which holds no bot token and calls nobody. `view deploy` deploys it with your `wrangler login`:
+A view opens from a button in the chat for content a message cannot show: a Markdown document, a diff, a gallery of images and videos, or a page of your own HTML. It lives on a view host in your own Cloudflare account, which holds no bot token and calls nobody. `view deploy` deploys it with your `wrangler login`:
 
 ```sh
 telegram-agent-ui view deploy
