@@ -76,6 +76,7 @@ const NOT_MENTIONED: Body[] = [
 	{ markdown: '- ```\n  npm ci\n  ```\n  Bump `@effect/ui`.' },
 	{ markdown: '<pre>\nnpm ci\n</pre>\n\nBump `@effect/ui`.' },
 	{ markdown: '<https://example.com/@Fadi> has `@effect/ui`.' },
+	{ markdown: 'The app runs at <http://localhost:5173>, <mailto:a@example.com> knows.\nBump `@effect/ui`.' },
 	{ markdown: 'See <https://example.com> and <a@example.com>, then `@effect/ui`.' },
 	{ markdown: '````md\n```sh\nnpm i @effect/ui\n```\n````' },
 	{ markdown: '`Map` was Map<string, User>.\n- `@effect/ui` bumped' },
@@ -141,6 +142,7 @@ const HIDDEN: Body[] = [
 	{ markdown: '\\_@Dana_ now' },
 	{ markdown: 'x_@Dana_ now' },
 	{ markdown: '<b>\n_@dana_k_ now' },
+	{ markdown: `\`x\n_@${'a'.repeat(32)}_` },
 	{ markdown: '````md\n```\n@Fadi\n```\n```\n`@Fadi`' },
 	{ markdown: '<-@Fadi.example>' },
 	{ markdown: '.<pre\n\nm</pre> <b\nx="`"> @Fadi ` z' },
@@ -232,7 +234,7 @@ test('a result that lets a name out of the code of the question is refused, and 
 	const body = { markdown: 'Run this?\n\n```\nnpm i @effect/ui\n```' };
 	expect(await g.chat.send(choice(body, [{ label: 'Yes' }, { label: 'No' }]), { ref: 'run' })).toMatchObject({ kind: 'ok' });
 	const before = g.changes().length;
-	expect(await g.chat.close('run', { markdown: 'Done:\n\n```\nnpm ci\n``` ok' })).toMatchObject({ kind: 'refused', code: 'shape', reason: expect.stringContaining('@effect') });
+	expect(await g.chat.close('run', { markdown: 'Done:\n\n```\nnpm ci\n``` ok' })).toMatchObject({ kind: 'refused', code: 'shape', reason: expect.stringMatching(/@effect.*A close without a result works/) });
 	expect(g.changes()).toHaveLength(before);
 	expect(await g.chat.get('run')).toMatchObject({ status: 'open' });
 	expect(await g.chat.close('run', { markdown: 'Done:\n\n```\nnpm ci\n```' })).toMatchObject({ kind: 'ok' });

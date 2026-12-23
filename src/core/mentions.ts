@@ -15,6 +15,7 @@ const CUT_TAG = String.raw`<(?=[!?]|[a-z][a-z\d+.-]*:|\/?[a-z][\w-]*(?:${ATTRIBU
 const elements = (inside: string) => String.raw`<(?<element>code|pre)(?:${GAP}+class="[\w -]*")?${GAP}*>${inside}*<\/\k<element>${GAP}*>|<a${GAP}+href=(?<quote>["'])${HTTP}\k<quote>${GAP}*>${inside}*<\/a${GAP}*>`;
 const SPAN = String.raw`(?<ticks>\x60+)(?!\x60)[\s\S]*?[^\x60]\k<ticks>(?!\x60)`;
 const AUTOLINK = String.raw`<${HTTP}>|<(?:[\w.+-]*[a-z\d])@(?:[a-z\d-]+\.)+[a-z]{2,}>`;
+const SEEN = String.raw`(?<seen><[a-z][a-z\d+.-]*:[^\s<>\x60]*>)`;
 const TORN = String.raw`(?<torn>\\<(?=[a-z\/!?])|${CUT_TAG})`;
 const LINK = String.raw`(?<!!)\[(?:[^[\]\x60\\<]|\\[^<]|\x60[^\x60]+\x60(?!\x60))*\]\(${HTTP}\)`;
 const MATH = String.raw`(?<![\w$])\$[^\s$\x60\\<]+\$(?![\w$])`;
@@ -22,9 +23,9 @@ const ESCAPE = String.raw`\\[!-%'-\/:;=-?[-\x60{-~]`;
 
 const reader = (...parts: string[]) => new RegExp(parts.join('|'), 'gi');
 const IN_HTML = reader(`(?<safe>${elements('[^<]')})`, TAG);
-const IN_MARKDOWN = reader(ESCAPE, `(?<safe>${elements(String.raw`[^<\x60\\]`)}|${SPAN}|${AUTOLINK}|${LINK}|${MATH})`, TAG, TORN, String.raw`(?<open>\x60+)`, String.raw`[*~[\]]`);
-const IN_DOUBT = reader(ESCAPE, `(?<safe>${elements(String.raw`[^<\x60\\]`)})`, TAG, TORN, String.raw`[*~[\]]`);
-const IN_RAW = reader(ESCAPE, TAG, `(?<torn>${CUT_TAG})`, String.raw`[*~[\]]`);
+const IN_MARKDOWN = reader(ESCAPE, `(?<safe>${elements(String.raw`[^<\x60\\]`)}|${SPAN}|${AUTOLINK}|${LINK}|${MATH})`, TAG, SEEN, TORN, String.raw`(?<open>\x60+)`, String.raw`[*~[\]]`);
+const IN_DOUBT = reader(ESCAPE, `(?<safe>${elements(String.raw`[^<\x60\\]`)})`, TAG, SEEN, TORN, String.raw`[*~[\]]`);
+const IN_RAW = reader(ESCAPE, TAG, SEEN, `(?<torn>${CUT_TAG})`, String.raw`[*~[\]]`);
 
 const BLOCK_TAG = /^<\/?(?:aside|blockquote|br|caption|cite|details|figcaption|figure|footer|h[1-6]|hr|li|ol|p|pre|summary|table|td|th|tr|ul)(?![\w-])/i;
 const HTML_LINE = /^(?:[\s>*+\-\d.)]|\[[ x]\])*<(?!https?:)[a-z\/!?]/i;
@@ -61,6 +62,7 @@ function inline(text: string, pattern: RegExp): { text: string; open: boolean; t
 	const read = text.replace(pattern, (found: string, ...rest: unknown[]) => {
 		const groups = rest.at(-1);
 		if (isRecord(groups) && groups.safe !== undefined) return safe(found);
+		if (isRecord(groups) && groups.seen !== undefined) return found;
 		if (isRecord(groups) && groups.torn !== undefined) {
 			torn = true;
 			return found;
@@ -160,7 +162,7 @@ export function namesIn(text: string): string[] {
 	return [...text.matchAll(/(?<![\p{L}\p{N}])@((?:\x01*\w)*)(\x01*[\0<])?/gu)].flatMap(([, spelled = '', cut]) => {
 		const whole = spelled.replaceAll(JOIN, '');
 		if (cut !== undefined) return [`${whole}…`];
-		return [whole, spelled.split(JOIN)[0] ?? ''].filter((name) => name.length >= 3 && name.length <= 32);
+		return [whole, whole.replace(/_+$/, ''), spelled.split(JOIN)[0] ?? ''].filter((name) => name.length >= 3 && name.length <= 32);
 	});
 }
 
