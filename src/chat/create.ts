@@ -7,7 +7,7 @@ import { parseQuestion } from '../core/parse.ts';
 import { choicesOf, identity, isGroup, isNamed, isShared, picksOf, votesOf } from '../core/people.ts';
 import { isFrom, locate, RECHECK_DELAY, reduce, userOf } from '../core/reduce.ts';
 import { bindingOf, inView, kindOf, questionBody, render, renderEdit } from '../core/render.ts';
-import { isOrigin, LIMITS as SHAPE, REF, VIEW_ID } from '../core/shape.ts';
+import { isHookRef, isOrigin, LIMITS as SHAPE, REF, VIEW_ID } from '../core/shape.ts';
 import {
 	type Answer,
 	type Attachment,
@@ -716,6 +716,7 @@ export function createChat(io: ChatIO): Chat {
 			const { question } = await load(ref);
 			if (!question) return refused('unknown-ref', `no question ${ref} is stored`);
 			const { allow } = question;
+			if (isHookRef(ref)) return refused('shape', `the ref ${ref} belongs to a permission hook, which takes only the tap of the user`);
 			if (question.spec.answer.type === 'text') return refused('shape', `question ${ref} takes a text answer, which has no option to pick`);
 			if (question.status === 'closed' || expired(question)) return refused('closed', `question ${ref} is closed`);
 			if (!sentOf(question)) return refused('unconfirmed-message', `no message of question ${ref} is known yet`);
@@ -741,7 +742,7 @@ export function createChat(io: ChatIO): Chat {
 			const index = offered.indexOf(label);
 			if (index < 0) return refused('shape', `question ${ref} has no option "${label}", its options are ${offered.map((option) => `"${option}"`).join(', ')}`);
 			const held = choicesOf(question).find(({ by }) => by.id === id)?.answer;
-			if (held?.index === index && held.comment === comment) return stated(question);
+			if (held?.index === index && (!held.entered || held.comment === comment)) return stated(question);
 			const user = await personOf(question, id);
 			const result = reduce(question, { type: 'choice', id: randomId(22), user, index, at: now(), ...(comment !== undefined ? { comment } : {}), entered: true }, { now: now(), labels });
 			const { handled } = result;

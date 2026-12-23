@@ -456,8 +456,17 @@ test('a choice entered for a person counts like their pick, and the table and ev
 	const waited = await g.chat.wait('agreed', { seconds: 0 });
 	expect(JSON.stringify([waited.answer, waited.votes])).not.toContain('entered');
 	expect(g.body(asked)).toEqual(seats(row(b('Compact'), `${b('Dana')}, ${b('Eli')}`), row(b('Wide'))));
-	await g.chat.pick('agreed', { label: 'Compact', user: ELI });
-	expect(JSON.stringify((await g.chat.wait('agreed', { seconds: 0 })).votes)).not.toContain('entered');
+	await g.chat.pick('agreed', { label: 'Compact', user: ELI, comment: 'Cleaner' });
+	expect(JSON.stringify((await g.chat.wait('agreed', { seconds: 0 })).votes)).not.toMatch(/entered|Cleaner/);
+	expect(await g.chat.unpick('agreed', { user: ELI })).toMatchObject({ kind: 'refused', code: 'shape' });
+});
+
+test('a person whose name holds the mark looks like a person who tapped', async () => {
+	const g = await group();
+	const asked = sentOf(await g.chat.send(choice(QUESTION, PLAIN)));
+	await g.tap(asked, 0, { user: ELI, name: 'Eli 💬' });
+	await g.tap(asked, 1, { name: '💬' });
+	expect(g.body(asked)).toEqual(seats(row(b('Compact'), b('Eli')), row(b('Wide'), b(String(DANA)))));
 });
 
 test('an entered choice shows in the view with its mark and its comment until the person picks there, and a closed table keeps the mark', async () => {

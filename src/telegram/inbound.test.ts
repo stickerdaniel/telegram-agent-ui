@@ -670,7 +670,7 @@ test('a message, two reactions on it and one of a later epoch under the same upd
 		},
 	});
 	transport.push({ ...message(600), update_id: 7 }, { ...reaction(600), update_id: 8 }, { ...reaction(600, { new_reaction: [] }), update_id: 9 }, { ...message(601), update_id: 10 }, { ...reaction(600, { new_reaction: [{ type: 'emoji', emoji: '🔥' }] }), update_id: 11 });
-	await until(() => tries === 25, 'five attempts each');
+	await until(() => tries === 15, 'five attempts for both messages and the first reaction');
 	await failing.stop();
 	const cursor = parseCursor(await store.get(CURSOR_KEY));
 	expect(cursor?.offset).toBe(12);
@@ -684,6 +684,25 @@ test('a message, two reactions on it and one of a later epoch under the same upd
 	const received = run(telegram(), store, { withoutUpdates: true });
 	await until(async () => (await store.list('in:')).length === 0, 'the emptied store');
 	expect(received.messages.map((item) => [item.message, item.kind === 'reaction' ? item.emoji.join() : item.kind])).toEqual([[600, 'message'], [600, '👍'], [600, ''], [601, 'message'], [600, '🔥'], [600, '🎉']]);
+});
+
+test('a removal waits for the reaction before it that the command did not take, so the last item is the last state', async () => {
+	const store = memoryStore();
+	const transport = telegram();
+	const taken: string[] = [];
+	let failures = 2;
+	const listener = run(transport, store, {
+		withoutUpdates: true,
+		onMessage: async (item) => {
+			if (item.kind !== 'reaction') return void taken.push('words');
+			if (item.emoji.length > 0 && failures-- > 0) throw new Error('consumer unavailable');
+			taken.push(item.emoji.join() || 'none');
+		},
+	});
+	transport.push({ ...reaction(600), update_id: 8 }, { ...reaction(600, { new_reaction: [] }), update_id: 9 }, { ...message(601), update_id: 10 });
+	await until(() => taken.length === 3, 'all three items');
+	expect(taken.filter((item) => item !== 'words')).toEqual(['👍', 'none']);
+	await listener.stop();
 });
 
 test('a reaction whose record fails once is fetched again before the offset moves past it', async () => {

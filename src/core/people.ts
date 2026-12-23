@@ -13,11 +13,14 @@ export const placed = (label: string, slot: string, value: string) => (label.inc
 
 const BLANK = /[\p{Default_Ignorable_Code_Point}\u2800\s]/gu;
 
-export const isNamed = (user: User) => plainText(user.name ?? '').replace(BLANK, '') !== '';
+const ENTERED = '💬';
+const ownName = (user: User) => (user.name ?? '').replaceAll(ENTERED, '');
 
-export const nameOf = (user: User) => (isNamed(user) ? plainText(user.name ?? '', PICK_LIMITS.name) : String(user.id));
+export const isNamed = (user: User) => plainText(ownName(user)).replace(BLANK, '') !== '';
 
-export const chooserOf = ({ by, answer }: Vote) => `${nameOf(by)}${answer.entered ? ' 💬' : ''}`;
+export const nameOf = (user: User) => (isNamed(user) ? plainText(ownName(user), PICK_LIMITS.name) : String(user.id));
+
+export const chooserOf = ({ by, answer }: Vote) => `${nameOf(by)}${answer.entered ? ` ${ENTERED}` : ''}`;
 
 export const isGroup = (chat: number) => chat < 0;
 

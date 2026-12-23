@@ -104,12 +104,20 @@ export function courier(store: Store, onMessage: (message: Inbound) => Promise<v
 		}
 		messages.sort(byArrival);
 		const baseline = (restart ? await renew(store, 'messages', messages.map(({ key, stored }) => ({ key, attempts: stored.attempts }))) : await readRenewed(store)).messages;
+		const held = new Set<string>();
 		for (const { key, stored, raw } of messages) {
-			if (spent(stored.attempts, baseline[key])) continue;
+			const { message } = stored;
+			const seat = message.kind === 'reaction' ? `${stored.chat}:${message.message}:${message.by.id}` : undefined;
+			if (seat !== undefined && held.has(seat)) continue;
+			if (spent(stored.attempts, baseline[key])) {
+				if (seat !== undefined) held.add(seat);
+				continue;
+			}
 			try {
-				await onMessage(stored.message);
+				await onMessage(message);
 			} catch (error) {
 				await store.set(key, { ...raw, attempts: stored.attempts + 1, error: describe(error) });
+				if (seat !== undefined) held.add(seat);
 				continue;
 			}
 			await store.delete(key);

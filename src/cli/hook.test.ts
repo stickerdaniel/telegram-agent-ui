@@ -8,6 +8,7 @@ import { createChat } from '../chat/create.ts';
 import { type Config, paths, writeConfig } from '../commands/config.ts';
 import { isRecord, isString } from '../core/check.ts';
 import { parseQuestion } from '../core/parse.ts';
+import { reduce } from '../core/reduce.ts';
 import { defaultLabels } from '../core/types.ts';
 import { fileStore } from '../store/file.ts';
 import { fetchCall } from '../telegram/fetch.ts';
@@ -323,6 +324,22 @@ test('an input over the body limit sends a note without buttons, and one that fi
 	expect(asked.sent.rich_message).toEqual({ blocks: [{ type: 'paragraph', text: { type: 'bold', text: 'Bash' } }, { type: 'pre', text: fits }] });
 	at.server.tap(asked.id, 1);
 	expect(decision((await asking.result()).out)).toEqual(denied(/denied this on Telegram/));
+});
+
+test('a program cannot answer a hook question: chat.pick refuses it, and an entered answer in the store denies', async () => {
+	const at = await machine();
+	await listener(at);
+	const asking = hook(at, 'claude', CLAUDE_INPUT);
+	const asked = await question(at);
+	const store = fileStore(paths(at.env).store(222));
+	const chat = createChat({ call: async () => ({ ok: true, result: true }), store, chat: 111 });
+	for (const ref of [asked.ref, asked.ref.replace('hook-', 'HOOK-')]) expect(await chat.pick(ref, { label: 'Allow' })).toMatchObject({ kind: 'refused' });
+	const held = await stored(at, asked.ref);
+	if (held?.status !== 'open' || held.spec.answer.type !== 'choice') throw new Error('the hook question is not open');
+	const index = held.spec.answer.options.findIndex((option) => option.value === 'allow');
+	const { question: entered } = reduce(held, { type: 'choice', id: 'c'.repeat(22), user: { id: 111 }, index, at: Date.now(), entered: true }, { now: Date.now() });
+	await store.set(`q:${asked.ref}`, JSON.parse(JSON.stringify(entered)));
+	expect(decision((await asking.result()).out)).toEqual(denied(/only a tap of the user allows it/));
 });
 
 test('the agent-facing commands and tools refuse a hook question, and an edit of its stored body denies', async () => {
