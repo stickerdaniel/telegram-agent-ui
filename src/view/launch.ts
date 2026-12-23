@@ -39,7 +39,7 @@ function userOf(text: string | undefined): User | undefined {
 	return { id: value.id, ...(name !== '' ? { name } : {}) };
 }
 
-export async function verifyLaunchData(initData: string, options: { botId: string; publicKey?: string; allowedUsers: number[]; now: number; maxAge?: number }): Promise<LaunchVerdict> {
+export async function verifyLaunchData(initData: string, options: { botId: string; publicKey?: string; allowedUsers: number[]; now: number }): Promise<LaunchVerdict> {
 	const fail = (reason: string): LaunchVerdict => ({ ok: false, reason });
 	const hex = options.publicKey ?? TELEGRAM_PUBLIC_KEY;
 	if (!isPublicKey(hex)) return fail('the public key is not 64 hex digits');
@@ -62,7 +62,7 @@ export async function verifyLaunchData(initData: string, options: { botId: strin
 	const authDate = fields.get('auth_date');
 	if (authDate === undefined || !/^\d{1,12}$/.test(authDate)) return fail('auth_date is not a time in seconds');
 	const age = Math.floor(options.now / 1000) - Number(authDate);
-	if (age > (options.maxAge ?? LAUNCH_AGE.max)) return fail(`auth_date is ${age} s old`);
+	if (age > LAUNCH_AGE.max) return fail(`auth_date is ${age} s old`);
 	if (age < -LAUNCH_AGE.ahead) return fail(`auth_date is ${-age} s ahead`);
 
 	const user = userOf(fields.get('user'));

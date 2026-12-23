@@ -76,12 +76,6 @@ test('another user, a forged signature, launch data older than 24 h and none at 
 	expect(asked).toHaveLength(2);
 });
 
-test('launch data that opens a form after hours opens no view', async () => {
-	const { handle } = host();
-	const old = await launch({ authDate: Math.floor(Date.now() / 1000) - 80_000 });
-	expect((await handle(new Request(`${ORIGIN}/api/view?v=${'v'.repeat(22)}`, { headers: { Authorization: `tma ${old}` } }))).status).toBe(401);
-});
-
 test('a submission over 64 KB is too large, and one with a broken id reaches no relay', async () => {
 	const { handle, asked } = host();
 	const initData = await launch();
