@@ -57,16 +57,13 @@ async function repeated(attempt: () => Promise<boolean>, over: Promise<unknown>)
 	}
 }
 
-function handOver(sent: Sent, body: Body): Promise<void> {
+function startCloser(): (sent: Sent, body: Body) => Promise<void> {
 	const here = fileURLToPath(import.meta.url);
-	const closer = spawn(process.execPath, [fileURLToPath(new URL(`closer${extname(here)}`, import.meta.url))], { detached: true, stdio: ['pipe', 'ignore', 'ignore'] });
+	const closer = spawn(process.execPath, [fileURLToPath(new URL(`closer${extname(here)}`, import.meta.url))], { cwd: '/', detached: true, stdio: ['pipe', 'ignore', 'ignore'] });
+	closer.on('error', () => {});
+	closer.stdin.on('error', () => {});
 	closer.unref();
-	const written = new Promise<void>((resolve) => {
-		closer.on('error', () => resolve());
-		closer.stdin.on('error', () => resolve());
-		closer.stdin.end(JSON.stringify({ sent, body }), () => resolve());
-	});
-	return Promise.race([written, sleep(HANDOVER)]);
+	return (sent, body) => Promise.race([new Promise<void>((resolve) => closer.stdin.end(JSON.stringify({ sent, body }), () => resolve())), sleep(HANDOVER)]);
 }
 
 async function hosted({ config }: Session): Promise<{ origin: string; uploadKey: string }> {
@@ -112,6 +109,7 @@ async function serve({ spec, topic, replyTo, onReceived }: HoldJob, { session, h
 	const early = await Promise.race([link.connected, link.ending]);
 	if (early) return tell(failed(early.status === 'failed' ? { error: 'no-view-host', message: `${early.reason}. Nothing was sent` } : CANCELLED));
 
+	const handOver = startCloser();
 	const url = `${host.origin}/secret?r=${form.r}`;
 	const outcome = await sendForm(session.chat, openBody(spec, labels), { text: labels.secretButton, url }, { ...(topic !== undefined ? { topic } : {}), ...(replyTo !== undefined ? { replyTo } : {}) });
 	const sent: Sent | undefined = outcome.kind === 'ok' ? outcome.sent : undefined;

@@ -201,6 +201,13 @@ if (NODE_MAJOR !== undefined && NODE_MAJOR < 22) {
 			expect(at.relay.frames.map(({ type }) => type)).not.toContain('received');
 		});
 
+		test('the message gets its last text also when the directory of ask is gone', async () => {
+			const at = await waiting();
+			rmSync(at.work, { recursive: true });
+			at.relay.submit(newSid(), await at.form.sealed({ password: VALUE }));
+			expect(textOf(await at.edited())).toContain('Received. It is forgotten after 2 h.');
+		});
+
 		test('a killed holder ends ask as uncertain', async () => {
 			const at = await prepared();
 			at.server.stall('sendRichMessage');
@@ -394,14 +401,13 @@ if (NODE_MAJOR !== undefined && NODE_MAJOR < 22) {
 			expect(await run('--env', 'V=password', '--', 'echo', 'ran')).toEqual(UNKNOWN);
 		});
 
-		test('a signal takes the values away while Telegram still keeps the holder waiting', async () => {
+		test('a signal takes the values away while Telegram holds the edit back', async () => {
 			const at = await waiting();
 			const release = at.server.stall('editMessageText');
 			at.relay.submit(newSid(), await at.form.sealed({ password: VALUE }));
 			await at.server.waitFor('editMessageText');
 			process.kill(at.holder(), 'SIGTERM');
 			await until(() => !at.holding(), 15_000, 'the end of the socket');
-			expect(alive(at.holder())).toBe(true);
 			expect(await at.secret('run', at.id, '--env', 'V=password', '--', 'echo', 'ran')).toEqual(UNKNOWN);
 			release();
 			await at.gone();
