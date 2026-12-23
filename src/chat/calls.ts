@@ -4,6 +4,7 @@ import type { Call, CallResponse } from '../core/types.ts';
 export const DEADLINES = { call: 30_000, photo: 30_000, video: 600_000 };
 export const START_WINDOW = 30_000;
 export const RETRY_WINDOW = 5_000;
+export const NAME_WAIT = 3_000;
 
 export const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 

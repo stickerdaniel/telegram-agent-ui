@@ -6,6 +6,8 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { Client } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
+import { writeConfig } from '../commands/config.ts';
+import { fakeBotApi, GROUP, TOKEN } from '../telegram/fake-server.ts';
 
 setDefaultTimeout(240_000);
 
@@ -68,7 +70,7 @@ test('the packed tarball, installed into an empty directory, serves the tools, a
 	expect(tools.map((tool) => tool.name)).toEqual(['get_status', 'send_message', 'edit_message', 'ask_question', 'get_answer', 'close_question', 'publish_view', 'fetch_file']);
 	const ask = tools.find((tool) => tool.name === 'ask_question');
 	expect(tools.find((tool) => tool.name === 'publish_view')?.inputSchema.properties).toHaveProperty('tabs.items.required', ['label', 'file']);
-	expect(Object.keys(ask?.inputSchema.properties ?? {})).toEqual(['answer', 'options', 'once', 'files', 'view', 'answerIn', 'topic', 'replyTo', 'meta', 'ref', 'strict', 'dryRun', 'body', 'bodyFile']);
+	expect(Object.keys(ask?.inputSchema.properties ?? {})).toEqual(['answer', 'options', 'once', 'decider', 'files', 'view', 'answerIn', 'topic', 'replyTo', 'meta', 'ref', 'strict', 'dryRun', 'body', 'bodyFile']);
 
 	const asked = json(await client.callTool({ name: 'ask_question', arguments: { answer: 'choice', options: ['Merge', 'Wait'], body: 'Merge `fix/lock` now?', strict: true } }));
 	expect(asked).toMatchObject({ status: 'pending', next: 'wait' });
@@ -261,4 +263,20 @@ test('ask_question binds options to tabs of other labels, refuses a tab the view
 	expect(json(await client.callTool({ name: 'ask_question', arguments: question([{ label: 'Use compact', tab: 'Compact' }, { label: 'Use grid', tab: 'Grid' }]) }))).toMatchObject({ error: 'no-view-host', message: expect.stringContaining('"Grid"') });
 	expect(json(await client.callTool({ name: 'ask_question', arguments: question([{ label: 'Use compact', tab: 'Compact' }, { label: 'Also compact', tab: 'Compact' }]) }))).toMatchObject({ error: 'refused', code: 'shape' });
 	expect(json(await client.callTool({ name: 'ask_question', arguments: question([{ label: 'Use compact', tab: 'Compact', style: 'primary' }, 'Wide']) }))).toMatchObject({ error: 'usage' });
+});
+
+test('in a group send_message, ask_question and edit_message refuse the name of a stranger, and nothing is sent', async () => {
+	const root = temp('tau-mcp-');
+	const server = fakeBotApi();
+	cleanups.push(() => server.stop());
+	server.setMember(111, 'Dana', 'dana_k');
+	const env = { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: root, XDG_CONFIG_HOME: join(root, 'config'), XDG_DATA_HOME: join(root, 'data') };
+	await writeConfig(env, { v: 1, bot: { id: 222, username: 'probe_bot' }, chat: GROUP, users: [111], labels: {}, publishRoots: [], views: {}, apiUrl: server.url }, TOKEN);
+	const client = await connect({ command: process.execPath, args: [BIN, 'mcp'], cwd: root, env });
+	const refusal = { error: 'refused', code: 'shape', message: expect.stringContaining('The usernames that work here are @dana_k, @probe_bot') };
+	expect(json(await client.callTool({ name: 'send_message', arguments: { body: 'Ask @Dana.' } }))).toMatchObject(refusal);
+	expect(json(await client.callTool({ name: 'ask_question', arguments: { answer: 'yesNo', body: 'Does @Dana agree?', dryRun: true } }))).toMatchObject(refusal);
+	expect(json(await client.callTool({ name: 'edit_message', arguments: { sent: { chat: GROUP, message: 7, files: [] }, body: 'Ask @Dana.' } }))).toMatchObject(refusal);
+	expect(new Set(server.received.map((call) => call.method))).toEqual(new Set(['getChatMember']));
+	expect(json(await client.callTool({ name: 'send_message', arguments: { body: 'Ask @dana_k.' } }))).toMatchObject({ chat: GROUP });
 });

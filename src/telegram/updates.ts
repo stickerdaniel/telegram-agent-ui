@@ -1,6 +1,6 @@
 import type { Update } from '@grammyjs/types';
-import { isNat, isRecord, isString, oneOf, optional } from '../core/check.ts';
-import { isAnswer, isUser } from '../core/guards.ts';
+import { arrayOf, isNat, isRecord, isString, oneOf, optional } from '../core/check.ts';
+import { isAnswer, isUser, isVote } from '../core/guards.ts';
 import type { Handled, Store } from '../core/types.ts';
 import { within } from '../chat/calls.ts';
 
@@ -34,7 +34,8 @@ function isUpdateHandled(value: unknown): value is UpdateHandled {
 	if (value.kind === undefined) return isString(value.error);
 	if (value.kind === 'ignored') return true;
 	if (value.kind === 'stale') return isStale(value.reason);
-	return value.kind === 'answered' && isString(value.ref) && isNat(value.seq) && isAnswer(value.answer) && isUser(value.by) && isNat(value.at) && optional(isAnswer)(value.previous);
+	if (value.kind === 'vote') return isString(value.ref) && isVote(value);
+	return value.kind === 'answered' && isString(value.ref) && isNat(value.seq) && isAnswer(value.answer) && isUser(value.by) && isNat(value.at) && optional(isAnswer)(value.previous) && optional(arrayOf(isVote))(value.votes);
 }
 
 export function parseStoredUpdate(value: unknown): StoredUpdate | undefined {

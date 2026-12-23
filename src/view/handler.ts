@@ -23,6 +23,7 @@ import {
 	isBinding,
 	isChoiceComment,
 	isMediaType,
+	isPicks,
 	isRef,
 	isViewId,
 	keys,
@@ -212,7 +213,7 @@ export function createViewHandler(config: ViewHandlerConfig): (request: Request)
 		const context = ref !== null ? await contextOf(id, ref, now) : undefined;
 		const expires = Math.min(now + MEDIA_URL_LIFE, record.expiresAt);
 		const media = await Promise.all(record.media.map(async (_entry, index) => `${url.origin}${await mediaPath(mediaKey, { id, generation: record.generation, index, expires })}`));
-		const shown = context ? { context: context.body, ...(context.choice ? { choice: context.choice } : {}) } : {};
+		const shown = context ? { context: context.body, ...(context.choice ? { choice: context.choice } : {}), ...(context.picks ? { picks: context.picks } : {}) } : {};
 		return json({ view: record.view, ...shown, media, expiresAt: record.expiresAt, generation: record.generation });
 	}
 
@@ -288,9 +289,11 @@ export function createViewHandler(config: ViewHandlerConfig): (request: Request)
 		if (!bytes) return refuse(413, `a context has at most ${CONTEXT_LIMIT} bytes`);
 		const value = decode(bytes);
 		const wrapped = isRecord(value) && 'body' in value;
-		if (wrapped && Object.keys(value).some((key) => key !== 'body' && key !== 'choice')) return refuse(400, 'a context is a body, or { body, choice }');
+		if (wrapped && Object.keys(value).some((key) => key !== 'body' && key !== 'choice' && key !== 'picks')) return refuse(400, 'a context is a body, or { body, choice?, picks? }');
 		const body = wrapped ? value.body : value;
 		const choice = wrapped ? value.choice : undefined;
+		const picks = wrapped ? value.picks : undefined;
+		if (picks !== undefined && !isPicks(picks)) return refuse(400, 'picks is a list of { by, label, comment? }');
 		const problem = contextIssue(body);
 		if (problem !== undefined) return refuse(400, problem);
 		const record = await viewOf(id);
@@ -301,7 +304,7 @@ export function createViewHandler(config: ViewHandlerConfig): (request: Request)
 		if (choice !== undefined && choice.closed !== true && options && !sameTabs(boundTabs(choice), options)) {
 			return refuse(400, options.length === 0 ? 'every tab of the view is a comparison, so no question can be answered in it' : `a question answered in this view has its options in the order of the view: ${options.map((tab) => `"${tab}"`).join(', ')}`);
 		}
-		await storage.put(keys.context(id, ref), encode({ v: 1, expiresAt: record.expiresAt, body, ...(choice !== undefined ? { choice } : {}) }), { expiresAt: record.expiresAt });
+		await storage.put(keys.context(id, ref), encode({ v: 1, expiresAt: record.expiresAt, body, ...(choice !== undefined ? { choice } : {}), ...(picks !== undefined ? { picks } : {}) }), { expiresAt: record.expiresAt });
 		return json({ id, ref });
 	}
 

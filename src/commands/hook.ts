@@ -1,8 +1,9 @@
 import { choice, message } from '../core/builders.ts';
 import { isJson, isRecord, isString, sameJson } from '../core/check.ts';
 import { mergeLabels } from '../core/labels.ts';
-import { bodyLike } from '../core/render.ts';
-import { questionBodyIssue } from '../core/shape.ts';
+import { isGroup } from '../core/people.ts';
+import { bodyLike, unlinked } from '../core/render.ts';
+import { HOOK_REF_PREFIX, questionBodyIssue } from '../core/shape.ts';
 import type { Body, Json, Labels, Question } from '../core/types.ts';
 import type { Chat } from '../chat/create.ts';
 import { done, failed, fromOutcome, type Result } from './result.ts';
@@ -18,9 +19,6 @@ export const NOTIFIED = ['agent_needs_input', 'permission_prompt'] as const;
 type Fields = { [key: string]: Json };
 
 export type ToolCall = { tool: string } & ({ kind: 'shell'; command: string; rest: Fields } | { kind: 'file'; paths: string[]; change: string; diff: boolean; rest: Fields } | { kind: 'other'; input: Json });
-
-export const HOOK_REF_PREFIX = 'hook-';
-export const isHookRef = (ref: string) => ref.toLowerCase().startsWith(HOOK_REF_PREFIX);
 
 export type Decision = { hookSpecificOutput: { hookEventName: 'PermissionRequest'; decision: { behavior: 'allow' } | { behavior: 'deny'; message: string } } };
 
@@ -98,6 +96,7 @@ async function decide(chat: Chat, ref: string, spec: Question['spec'], expiresAt
 		if ('answer' in question && question.answer) {
 			await quietly(() => chat.close(ref));
 			const { answer, by } = question;
+			if (answer.kind === 'choice' && answer.entered) return denial('a program entered this answer, and only a tap of the user allows it');
 			if (answer.kind === 'choice' && answer.value === 'allow') return ALLOW;
 			return denial(`${by?.name ?? 'the user'} denied this on Telegram`);
 		}
@@ -121,6 +120,7 @@ export async function permissionRequest(input: { client: HookClient; seconds?: n
 	const call = readToolCall(input.client, await stdinOf(context));
 	if (!call) return done(denial(`stdin holds no PermissionRequest hook input of ${input.client === 'claude' ? 'Claude Code' : 'Codex'}`));
 	const session = await openSession(context);
+	if (isGroup(session.config.chat)) return done(denial('a permission is asked for in a private chat only, and the configured chat is a group'));
 	const { chat } = session;
 	const labels: Labels = mergeLabels(session.config.labels);
 	const body = approvalBody(call);
@@ -168,7 +168,8 @@ export async function notification(context: Context): Promise<Result> {
 	const { notification_type: type, message: text, title } = value;
 	if (!NOTIFIED.some((kind) => kind === type)) return done({});
 	const session = await openSession(context);
-	const head = isString(title) && title !== '' ? [{ type: 'paragraph' as const, text: { type: 'bold' as const, text: title } }] : [];
-	const outcome = await session.chat.send(message({ blocks: [...head, { type: 'paragraph', text: text }] }));
+	const plain = isGroup(session.config.chat) ? unlinked : (words: string) => words;
+	const head = isString(title) && title !== '' ? [{ type: 'paragraph' as const, text: { type: 'bold' as const, text: plain(title) } }] : [];
+	const outcome = await session.chat.send(message({ blocks: [...head, { type: 'paragraph', text: plain(text) }] }));
 	return fromOutcome(outcome, () => ({}));
 }

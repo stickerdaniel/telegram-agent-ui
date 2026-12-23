@@ -483,9 +483,9 @@ test('an ignored message from an allowed user reaches onMessage with the ref of 
 	server.say('plain words');
 	await until(() => messages.length === 3, 'three forwarded messages');
 	expect(messages).toEqual([
-		{ kind: 'message', message: 1002, text: 'Merge after the release', replyTo: 1001, ref: 'q1', files: [] },
-		{ kind: 'forward', message: 4000, forwarded: { origin: { type: 'hidden_user', sender_user_name: 'A', date: 1 }, text: 'forwarded words', links: [], files: [] } },
-		{ kind: 'message', message: 1004, text: 'plain words', files: [] },
+		{ kind: 'message', message: 1002, by: { id: 111, name: 'Dana' }, text: 'Merge after the release', replyTo: 1001, ref: 'q1', files: [] },
+		{ kind: 'forward', message: 4000, by: { id: 111, name: 'Dana' }, forwarded: { origin: { type: 'hidden_user', sender_user_name: 'A', date: 1 }, text: 'forwarded words', links: [], files: [] } },
+		{ kind: 'message', message: 1004, by: { id: 111, name: 'Dana' }, text: 'plain words', files: [] },
 	]);
 	expect(parseQuestion(await store.get('q:q1'))).toMatchObject({ status: 'open' });
 });
@@ -512,7 +512,7 @@ test('a message whose onMessage fails stays stored after the cursor moved, gets 
 	const received: Inbound[] = [];
 	start({ store, server: first.server, messages: received });
 	await until(() => received.length === 1, 'the delivery after the restart');
-	expect(received[0]).toEqual({ kind: 'message', message: 1001, text: 'deploy notes', files: [] });
+	expect(received[0]).toEqual({ kind: 'message', message: 1001, by: { id: 111, name: 'Dana' }, text: 'deploy notes', files: [] });
 	await until(async () => (await store.get('in:111:1001')) === undefined, 'the delivered message to leave the store');
 	expect(received).toHaveLength(1);
 });
@@ -580,7 +580,7 @@ test('one message fetched again under another update id keeps its entry and its 
 	await Bun.sleep(LISTEN.beat * 5);
 	expect(callbacks).toBe(1);
 	expect(await store.list('in:')).toEqual([key]);
-	expect(parseStoredMessage(await store.get(key))).toEqual({ v: 1, chat: 111, update: 900, message: { kind: 'message', message: 4001, text: 'same note', files: [] }, attempts: 5, error: 'still unavailable' });
+	expect(parseStoredMessage(await store.get(key))).toEqual({ v: 1, chat: 111, update: 900, message: { kind: 'message', message: 4001, by: { id: 111 }, text: 'same note', files: [] }, attempts: 5, error: 'still unavailable' });
 });
 
 test('a hanging onMessage holds up no tap', async () => {
@@ -700,4 +700,18 @@ test('a cursor older than 6 days is not sent and starts a new epoch, a younger o
 	const young = start({ store: fresh, server: youngServer });
 	expect((await young.server.waitFor('getUpdates')).payload).toMatchObject({ offset: 900 });
 	expect(await fresh.get('cursor')).toMatchObject({ epoch: 3, offset: 900 });
+});
+
+test('info lists a reaction whose attempts are spent and not one of the same message that a restart renewed', async () => {
+	const dir = mkdtempSync(join(tmpdir(), 'tau-reaction-'));
+	cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+	const env = { TELEGRAM_AGENT_UI_FAKE: dir, HOME: dir };
+	const store = fileStore(join(dir, 'store'));
+	const item = (update: number) => ({ v: 1, chat: 111, epoch: 2, update, message: { kind: 'reaction', message: 600, by: { id: 111 }, emoji: ['👍'] }, attempts: 5, error: 'consumer unavailable' });
+	await store.set('in:111:600:2:43', item(43));
+	await store.set('listener', { v: 1, heartbeat: 1, renewed: { answers: {}, messages: { 'in:111:600:2:43': 5 } } });
+	await store.set('in:111:600:2:44', item(44));
+	const info = commands.find((command) => command.name === 'info');
+	const result = await info?.invoke({}, { env, roots: [dir], log: () => {}, signal: new AbortController().signal });
+	expect(result).toMatchObject({ ok: true, output: { messages: { pending: 2, undelivered: [{ chat: 111, message: 600, update: 44, attempts: 5 }] } } });
 });

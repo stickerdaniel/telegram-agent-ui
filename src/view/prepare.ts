@@ -4,7 +4,8 @@ import { dirname, extname, resolve } from 'node:path';
 import { isBool, isRecord, isString, optional } from '../core/check.ts';
 import type { PreparedView, Publishable, StoredContent, StoredView, TabRole } from '../core/types.ts';
 import { FileRefused, type FileRefusal, openPublishable, typeOf } from '../files/roots.ts';
-import { htmlAttributes, type ImageRef, markdownImages } from './images.ts';
+import { downloadAll, type Fetch } from './download.ts';
+import { type Attribute, htmlAttributes, type ImageRef, markdownImages } from './images.ts';
 import { isMediaType, type MediaEntry, type MediaType, mediaIssue, rolesIssue, sniff, VIEW_LIMITS, viewIssue } from './stored.ts';
 
 export type ViewInput = { title?: string; tabs: TabInput[] };
@@ -23,11 +24,14 @@ const refused = (reason: string): FileRefusal => ({ kind: 'refused', code: 'shap
 const KINDS: Record<string, 'markdown' | 'diff' | 'page'> = { '.md': 'markdown', '.diff': 'diff', '.patch': 'diff', '.html': 'page' };
 
 const SOURCES = new Set(['src', 'poster']);
+const isShown = ({ element, container }: Attribute) => element === 'img' || element === 'video' || (element === 'source' && (container === 'video' || container === 'picture'));
 const SOURCE_SET = 'srcset';
 const ADDRESSES = new Set(['href', 'xlink:href', 'src', 'action', 'formaction', 'data']);
 const HANDLER = /^on[a-z]+$/;
 
 const isLocal = (ref: string) => ref !== '' && !/^[a-z][a-z0-9+.-]*:/i.test(ref) && !ref.startsWith('//') && !ref.startsWith('#');
+const isRemote = (ref: string) => /^https:\/\//i.test(ref);
+const addressOf = (ref: string) => ref.split('#')[0] ?? ref;
 const isCode = (ref: string) => /^[\0-\x20]*javascript:/i.test(ref.replace(/[\t\n\r]/g, ''));
 
 function pathOf(ref: string): string {
@@ -73,7 +77,7 @@ function contentIssue(content: unknown): string | undefined {
 	return content.gallery.every(item) ? undefined : 'a gallery is a list of { path, caption? }';
 }
 
-export async function prepareView(input: ViewInput, options: { roots: string[]; raw?: boolean; script?: boolean }): Promise<Prepared> {
+export async function prepareView(input: ViewInput, options: { roots: string[]; raw?: boolean; script?: boolean; fetch?: Fetch }): Promise<Prepared> {
 	const issue = inputIssue(input);
 	if (issue !== undefined) return refused(issue);
 	const cwd = process.cwd();
@@ -82,6 +86,7 @@ export async function prepareView(input: ViewInput, options: { roots: string[]; 
 	const files: { path: string; bytes: number }[] = [];
 	const media: { type: MediaType; bytes: Uint8Array }[] = [];
 	const indexes = new Map<string, number>();
+	const downloaded = new Set<string>();
 
 	async function read(path: string, limit: number): Promise<{ file: Publishable; bytes: Uint8Array } | FileRefusal> {
 		const got = await openPublishable([path], at);
@@ -109,6 +114,14 @@ export async function prepareView(input: ViewInput, options: { roots: string[]; 
 		}
 	}
 
+	function keep(type: MediaType, bytes: Uint8Array, path: string): number | FileRefusal {
+		if (media.length >= VIEW_LIMITS.media) return refused(`a view has at most ${VIEW_LIMITS.media} media`);
+		media.push({ type, bytes });
+		files.push({ path, bytes: bytes.length });
+		indexes.set(path, media.length - 1);
+		return media.length - 1;
+	}
+
 	async function mediaOf(path: string): Promise<number | FileRefusal> {
 		const known = indexes.get(path);
 		if (known !== undefined) return known;
@@ -121,22 +134,34 @@ export async function prepareView(input: ViewInput, options: { roots: string[]; 
 			indexes.set(path, real);
 			return real;
 		}
-		if (media.length >= VIEW_LIMITS.media) return refused(`a view has at most ${VIEW_LIMITS.media} media`);
 		if (sniff(got.bytes) !== type) return refused(`${path} holds no ${type}`);
-		media.push({ type, bytes: got.bytes });
-		files.push({ path: got.file.path, bytes: got.bytes.length });
-		const index = media.length - 1;
-		indexes.set(path, index);
-		indexes.set(got.file.path, index);
+		const index = keep(type, got.bytes, got.file.path);
+		if (typeof index === 'number') indexes.set(path, index);
 		return index;
 	}
 
-	async function resolveImages(text: string, base: string, refs: readonly ImageRef[]): Promise<{ text: string } | FileRefusal> {
+	async function copyRemote(refs: readonly string[], label: string): Promise<FileRefusal | undefined> {
+		const addresses = [...new Set(refs.filter(isRemote).map(addressOf))].filter((address) => !downloaded.has(address));
+		for (const download of await downloadAll(addresses, options.fetch)) {
+			downloaded.add(download.address);
+			if (download.kind === 'failed') return refused(`tab "${label}": ${download.address} does not load: ${download.reason}. Fix the address, or save the file next to the page and name that file`);
+			const kept = download.kind === 'media' ? keep(download.type, download.bytes, download.address) : undefined;
+			if (typeof kept === 'object') return kept;
+		}
+		return undefined;
+	}
+
+	const indexOf = async (ref: string, base: string) => (isLocal(ref) ? mediaOf(resolve(base, pathOf(ref))) : isRemote(ref) ? indexes.get(addressOf(ref)) : undefined);
+
+	async function resolveImages(text: string, base: string, label: string, refs: readonly ImageRef[]): Promise<{ text: string } | FileRefusal> {
+		const lost = await copyRemote(refs.map(({ ref }) => ref), label);
+		if (lost) return lost;
 		let out = '';
 		let last = 0;
 		for (const { start, end, ref, scripted } of refs) {
-			if (!isLocal(ref) || (scripted && !existsSync(resolve(base, pathOf(ref))))) continue;
-			const index = await mediaOf(resolve(base, pathOf(ref)));
+			if (scripted && !existsSync(resolve(base, pathOf(ref)))) continue;
+			const index = await indexOf(ref, base);
+			if (index === undefined) continue;
 			if (typeof index !== 'number') return index;
 			const quote = /["']/.exec(text.charAt(start))?.[0] ?? '';
 			const before = text.slice(last, start);
@@ -146,11 +171,14 @@ export async function prepareView(input: ViewInput, options: { roots: string[]; 
 		return { text: out + text.slice(last) };
 	}
 
-	async function markdownOf(text: string, base: string): Promise<StoredContent | FileRefusal> {
+	async function markdownOf(text: string, base: string, label: string): Promise<StoredContent | FileRefusal> {
 		const map = new Map<string, number>();
-		for (const ref of markdownImages(text)) {
-			if (!isLocal(ref)) continue;
-			const index = await mediaOf(resolve(base, pathOf(ref)));
+		const refs = markdownImages(text);
+		const lost = await copyRemote(refs, label);
+		if (lost) return lost;
+		for (const ref of refs) {
+			const index = await indexOf(ref, base);
+			if (index === undefined) continue;
 			if (typeof index !== 'number') return index;
 			if (!media[index]?.type.startsWith('image/')) return refused(`the Markdown image ${ref} is a video: a Markdown tab shows png, jpg, jpeg, webp and gif images`);
 			map.set(ref, index);
@@ -168,8 +196,10 @@ export async function prepareView(input: ViewInput, options: { roots: string[]; 
 			const candidates = value.split(',').map((candidate) => candidate.trim().split(/\s+/)[0] ?? '');
 			if (candidates.some(isLocal)) return refused(`tab "${label}": a page names its images in src or poster, and srcset="${value}" names local files`);
 		}
-		const refs = attributes.filter((attribute) => SOURCES.has(attribute.name)).map(({ start, end, value, scripted }) => ({ start, end, ref: value.trim(), scripted }));
-		return resolveImages(text, base, refs);
+		const refs = attributes
+			.filter((attribute) => SOURCES.has(attribute.name) && (!isRemote(attribute.value.trim()) || (isShown(attribute) && !attribute.scripted)))
+			.map(({ start, end, value, scripted }) => ({ start, end, ref: value.trim(), scripted }));
+		return resolveImages(text, base, label, refs);
 	}
 
 	const pageContent = (page: string): StoredContent => ({ page, ...(options.raw ? { raw: true } : {}), ...(options.script ? { script: true } : {}) });
@@ -183,11 +213,11 @@ export async function prepareView(input: ViewInput, options: { roots: string[]; 
 			if (kind === undefined) return refused(`tab "${label}": ${content.file} ends in none of .md, .diff, .patch and .html`);
 			const base = dirname(resolve(cwd, content.file));
 			if (kind === 'diff') return { diff: got.text };
-			if (kind === 'markdown') return markdownOf(got.text, base);
+			if (kind === 'markdown') return markdownOf(got.text, base, label);
 			const resolved = await pageOf(got.text, base, label);
 			return 'kind' in resolved ? resolved : pageContent(resolved.text);
 		}
-		if ('markdown' in content) return markdownOf(content.markdown, resolve(cwd, content.base ?? '.'));
+		if ('markdown' in content) return markdownOf(content.markdown, resolve(cwd, content.base ?? '.'), label);
 		if ('page' in content) {
 			const resolved = await pageOf(content.page, resolve(cwd, content.base ?? '.'), label);
 			return 'kind' in resolved ? resolved : pageContent(resolved.text);

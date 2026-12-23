@@ -1,7 +1,8 @@
-import type { InlineKeyboardButton } from '@grammyjs/types';
+import type { InlineKeyboardButton, InputRichBlock } from '@grammyjs/types';
 import { checkLabels } from './labels.ts';
+import { chooserOf, choicesOf, deciderOf, isGroup, isShared, nameOf, PICK_LIMITS, plainText, waitingOf } from './people.ts';
 import { checkSpec, messageBodyIssue, specWarnings } from './shape.ts';
-import { type AnswerSpec, type Attachment, type Body, type Call, type ChoiceBinding, defaultLabels, type Labels, type Question, type Sent, ShapeError, type Spec, type Step, type Warning } from './types.ts';
+import { type AnswerSpec, type Attachment, type Body, type Call, type ChoiceBinding, defaultLabels, type Labels, type Question, type Sent, ShapeError, type Spec, type Step, type Vote, type Warning } from './types.ts';
 
 export const callbackData = (ref: string, index: number) => `q:${ref}:${index}`;
 
@@ -11,6 +12,19 @@ export function viewUrl(view: { id: string; origin: string }, ref?: string, tab?
 	if (ref !== undefined) url.searchParams.set('q', ref);
 	if (tab !== undefined) url.searchParams.set('t', tab);
 	return url.href;
+}
+
+const TAB_KEY = 7;
+export function tabKey(tab: string): string {
+	let key = 0;
+	for (let index = 0; index < tab.length; index++) key = (Math.imul(key, 31) + tab.charCodeAt(index)) >>> 0;
+	return key.toString(36).padStart(TAB_KEY, '0');
+}
+
+export function groupViewUrl(botUsername: string | undefined, view: string, ref?: string, tab?: string): string {
+	if (!/^\w{1,32}$/.test(botUsername ?? '')) throw new ShapeError('a view opens from a group through the link of its bot, and no botUsername is given');
+	const question = ref === undefined ? '' : `${tab === undefined ? '-'.repeat(TAB_KEY) : tabKey(tab)}${ref}`;
+	return `https://t.me/${botUsername}?startapp=${view}${question}`;
 }
 
 export const inView = (answer: AnswerSpec | undefined) => answer?.type === 'choice' && answer.in === 'view';
@@ -39,7 +53,12 @@ function answerRows(ref: string, answer: AnswerSpec, picked: number | undefined,
 	return answer.layout === 'row' ? [buttons] : buttons.map((button) => [button]);
 }
 
-const viewRow = (view: { id: string; origin: string }, labels: Labels, ref?: string, tab?: string, text = labels.view, picked = false): InlineKeyboardButton[] => [{ text, web_app: { url: viewUrl(view, ref, tab) }, ...(picked ? { style: 'success' as const } : {}) }];
+type Place = { chat: number; botUsername?: string | undefined };
+
+function viewRow(place: Place, view: { id: string; origin: string }, labels: Labels, ref?: string, tab?: string, text = labels.view, picked = false): InlineKeyboardButton[] {
+	const opens = isGroup(place.chat) ? { url: groupViewUrl(place.botUsername, view.id, ref, tab) } : { web_app: { url: viewUrl(view, ref, tab) } };
+	return [{ text, ...opens, ...(picked ? { style: 'success' as const } : {}) }];
+}
 
 const markup = (rows: InlineKeyboardButton[][]) => (rows.length > 0 ? { reply_markup: { inline_keyboard: rows } } : {});
 
@@ -69,13 +88,13 @@ function filesCall(group: { file: Attachment; kind: Kind }[], base: Record<strin
 	return { method: 'sendMediaGroup', payload: { ...base, media }, files: group.map(({ file }, index) => ({ field: `file${index}`, path: file.path })) };
 }
 
-export function render(spec: Spec, at: { chat: number; topic?: number; replyTo?: number; ref?: string; viewOrigin?: string; labels?: Labels }): { steps: Step[]; warnings: Warning[] } {
+export function render(spec: Spec, at: { chat: number; topic?: number; replyTo?: number; ref?: string; viewOrigin?: string; botUsername?: string; labels?: Labels }): { steps: Step[]; warnings: Warning[] } {
 	checkSpec(spec, at);
 	const labels = at.labels ? checkLabels(at.labels) : defaultLabels;
 	const base = { chat_id: at.chat, ...(at.topic !== undefined ? { message_thread_id: at.topic } : {}), ...(spec.silent ? { disable_notification: true } : {}) };
 	const rows = [
 		...(spec.answer && at.ref !== undefined ? answerRows(at.ref, spec.answer, undefined, false) : []),
-		...(spec.view !== undefined && at.viewOrigin !== undefined ? [viewRow({ id: spec.view, origin: at.viewOrigin }, labels, at.ref)] : []),
+		...(spec.view !== undefined && at.viewOrigin !== undefined ? [viewRow(at, { id: spec.view, origin: at.viewOrigin }, labels, at.ref)] : []),
 	];
 	const steps: Step[] = [{ role: 'body', call: { method: 'sendRichMessage', payload: { ...base, ...(at.replyTo !== undefined ? { reply_parameters: { message_id: at.replyTo } } : {}), rich_message: spec.body, ...markup(rows) } } }];
 	const files = (spec.attach ?? []).map((file) => ({ file, kind: kindOf(file) }));
@@ -100,6 +119,81 @@ export function bodyLike(like: Body, text: string): Body {
 	return { markdown: escapeMarkdown(text) };
 }
 
+const UNLINKED = '\u2060';
+export const unlinked = (text: string) => text.replace(/[@#$/.:+](?=\S)/g, (char) => `${char}${UNLINKED}`);
+const LONG_WORD = /\S{16}(?=[\p{L}\p{N}])/gu;
+const breakable = (text: string) => text.replace(LONG_WORD, '$&\u200b');
+const cellText = (text: string) => unlinked(breakable(text)) || UNLINKED;
+
+type Run = { text: string; bold?: true };
+type Row = Run[][];
+
+const bold = (text: string): Run => ({ text, bold: true });
+const namesOf = (choices: Vote[]): Run[] => choices.flatMap((choice, index) => [...(index > 0 ? [{ text: ', ' }] : []), bold(chooserOf(choice))]);
+
+function settledOption(question: Question, choices: Vote[]): number | undefined {
+	const decider = deciderOf(question.spec);
+	const [first] = decider === undefined ? choices : choices.filter(({ by }) => by.id === decider);
+	return first && (decider !== undefined || choices.every(({ answer }) => answer.index === first.answer.index)) ? first.answer.index : undefined;
+}
+
+function tableRows(question: Question, labels: Labels): Row[] {
+	const { answer } = question.spec;
+	if (answer.type !== 'choice' || !isShared(question)) return [];
+	const choices = choicesOf(question);
+	const options = answer.options.map((option, index) => ({ index, label: plainText(option.label), picked: choices.filter((choice) => choice.answer.index === index) }));
+	if (question.status === 'closed') {
+		const settled = settledOption(question, choices);
+		return options
+			.filter(({ picked }) => picked.length > 0)
+			.sort((one, other) => Number(other.index === settled) - Number(one.index === settled))
+			.map(({ index, label, picked }) => [[bold(index === settled ? `✓ ${label}` : label)], namesOf(picked)]);
+	}
+	const waiting = waitingOf(question).map(nameOf).join(', ');
+	return [
+		...options.flatMap(({ index, label, picked }): Row[] => [
+			[[bold(label), ...(index === question.recommended ? [{ text: ' ⭐' }] : [])], namesOf(picked)],
+			...picked.flatMap((choice): Row[] => {
+				const said = plainText(choice.answer.comment ?? '', PICK_LIMITS.comment);
+				return said === '' ? [] : [[[...(picked.length > 1 ? [bold(chooserOf(choice)), { text: ': ' }] : []), { text: `“${said}”` }]]];
+			}),
+		]),
+		...(waiting === '' ? [] : [[[{ text: labels.waiting }], [{ text: waiting }]]]),
+	];
+}
+
+function tableBlock(rows: Row[]): InputRichBlock<never> {
+	const cells = rows.map((row) =>
+		row.map((runs) => ({
+			text: runs.length === 0 ? cellText('') : runs.map((run) => (run.bold ? { type: 'bold' as const, text: cellText(run.text) } : cellText(run.text))),
+			...(row.length === 1 ? { colspan: 2 } : {}),
+			align: 'left' as const,
+			valign: 'middle' as const,
+		})),
+	);
+	return { type: 'table', cells, is_bordered: true };
+}
+
+function tableHtml(rows: Row[]): string {
+	const cell = (runs: Run[]) => (runs.length === 0 ? cellText('') : runs.map((run) => (run.bold ? `<b>${escapeHtml(cellText(run.text))}</b>` : escapeHtml(cellText(run.text)))).join(''));
+	const lines = rows.map((row) => `<tr>${row.map((runs) => `<td${row.length === 1 ? ' colspan="2"' : ''}>${cell(runs)}</td>`).join('')}</tr>`);
+	return `<table bordered>${lines.join('')}</table>`;
+}
+
+function withTable(body: Body, rows: Row[]): Body {
+	if (rows.length === 0) return body;
+	if ('blocks' in body) return { blocks: [...body.blocks, tableBlock(rows)] };
+	if ('html' in body) return { html: `${body.html}\n${tableHtml(rows)}` };
+	return { markdown: `${body.markdown}\n\n${tableHtml(rows)}` };
+}
+
+export function questionBody(question: Question, labels: Labels, table = true): { body: Body; table: boolean } {
+	const base = (question.status === 'closed' ? question.resolved : undefined) ?? question.spec.body;
+	const tabled = table ? withTable(base, tableRows(question, labels)) : base;
+	const shown = messageBodyIssue(tabled) ? base : tabled;
+	return { body: base === question.spec.body ? shown : resolvedBody(question.spec.body, shown, labels), table: shown !== base };
+}
+
 function resolvedBody(original: Body, resolved: Body, labels: Labels): Body {
 	const summary = escapeHtml(labels.question);
 	const composed = (): Body => {
@@ -112,13 +206,13 @@ function resolvedBody(original: Body, resolved: Body, labels: Labels): Body {
 	return messageBodyIssue(whole) ? resolved : whole;
 }
 
-export function renderEdit(target: { sent: Sent; body: Body } | Question, labels: Labels = defaultLabels): Call {
+export function renderEdit(target: { sent: Sent; body: Body } | Question, labels: Labels = defaultLabels, botUsername?: string, table = true): Call {
 	if (labels !== defaultLabels) checkLabels(labels);
 	if (!('v' in target)) {
 		const { sent, body } = target;
 		const issue = messageBodyIssue(body);
 		if (issue) throw new ShapeError(issue);
-		const rows = sent.view ? [viewRow(sent.view, labels, sent.ref)] : [];
+		const rows = sent.view ? [viewRow({ chat: sent.chat, botUsername }, sent.view, labels, sent.ref)] : [];
 		return { method: 'editMessageText', payload: { chat_id: sent.chat, message_id: sent.message, rich_message: body, ...markup(rows) } };
 	}
 	const question = target;
@@ -126,17 +220,17 @@ export function renderEdit(target: { sent: Sent; body: Body } | Question, labels
 	if (!sent) throw new Error(`question ${question.ref} has no known message yet`);
 	const { spec } = question;
 	const answer = 'answer' in question ? question.answer : undefined;
-	const picked = answer?.kind === 'choice' ? answer.index : undefined;
+	const picked = question.status === 'closed' && isShared(question) ? settledOption(question, choicesOf(question)) : answer?.kind === 'choice' ? answer.index : undefined;
 	const option = picked !== undefined && spec.answer.type === 'choice' ? spec.answer.options[picked] : undefined;
 	const closed = question.status === 'closed';
 	const resolved = question.status === 'closed' ? question.resolved : undefined;
-	const pickedInView = option !== undefined && inView(spec.answer);
+	const shown = questionBody(question, labels, table);
+	const pickedInView = option !== undefined && inView(spec.answer) && !shown.table;
 	const rows = [
 		...(resolved || (closed && picked === undefined) ? [] : answerRows(question.ref, spec.answer, picked, closed)),
-		...(sent.view ? [viewRow(sent.view, labels, question.ref, option?.tab, pickedInView ? `✓ ${option.label}` : labels.view, pickedInView)] : []),
+		...(sent.view ? [viewRow({ chat: sent.chat, botUsername }, sent.view, labels, question.ref, option?.tab, pickedInView ? `✓ ${option.label}` : labels.view, pickedInView)] : []),
 	];
-	const body = resolved ? resolvedBody(spec.body, resolved, labels) : spec.body;
-	const issue = messageBodyIssue(body);
+	const issue = messageBodyIssue(shown.body);
 	if (issue) throw new ShapeError(issue);
-	return { method: 'editMessageText', payload: { chat_id: sent.chat, message_id: sent.message, rich_message: body, ...markup(rows) } };
+	return { method: 'editMessageText', payload: { chat_id: sent.chat, message_id: sent.message, rich_message: shown.body, ...markup(rows) } };
 }

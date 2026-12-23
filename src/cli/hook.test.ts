@@ -8,10 +8,11 @@ import { createChat } from '../chat/create.ts';
 import { type Config, paths, writeConfig } from '../commands/config.ts';
 import { isRecord, isString } from '../core/check.ts';
 import { parseQuestion } from '../core/parse.ts';
+import { reduce } from '../core/reduce.ts';
 import { defaultLabels } from '../core/types.ts';
 import { fileStore } from '../store/file.ts';
 import { fetchCall } from '../telegram/fetch.ts';
-import { type FakeBotApi, fakeBotApi, TOKEN } from '../telegram/fake-server.ts';
+import { type FakeBotApi, fakeBotApi, GROUP, TOKEN } from '../telegram/fake-server.ts';
 
 setDefaultTimeout(240_000);
 
@@ -325,6 +326,22 @@ test('an input over the body limit sends a note without buttons, and one that fi
 	expect(decision((await asking.result()).out)).toEqual(denied(/denied this on Telegram/));
 });
 
+test('a program cannot answer a hook question: chat.pick refuses it, and an entered answer in the store denies', async () => {
+	const at = await machine();
+	await listener(at);
+	const asking = hook(at, 'claude', CLAUDE_INPUT);
+	const asked = await question(at);
+	const store = fileStore(paths(at.env).store(222));
+	const chat = createChat({ call: async () => ({ ok: true, result: true }), store, chat: 111 });
+	for (const ref of [asked.ref, asked.ref.replace('hook-', 'HOOK-')]) expect(await chat.pick(ref, { label: 'Allow' })).toMatchObject({ kind: 'refused' });
+	const held = await stored(at, asked.ref);
+	if (held?.status !== 'open' || held.spec.answer.type !== 'choice') throw new Error('the hook question is not open');
+	const index = held.spec.answer.options.findIndex((option) => option.value === 'allow');
+	const { question: entered } = reduce(held, { type: 'choice', id: 'c'.repeat(22), user: { id: 111 }, index, at: Date.now(), entered: true }, { now: Date.now() });
+	await store.set(`q:${asked.ref}`, JSON.parse(JSON.stringify(entered)));
+	expect(decision((await asking.result()).out)).toEqual(denied(/only a tap of the user allows it/));
+});
+
 test('the agent-facing commands and tools refuse a hook question, and an edit of its stored body denies', async () => {
 	const at = await machine();
 	await listener(at);
@@ -345,6 +362,9 @@ test('the agent-facing commands and tools refuse a hook question, and an edit of
 		['close', title],
 		['wait', upper, '--seconds', '0'],
 		['ask', '--yes-no', '--ref', title, '-'],
+		['pick', asked.ref, '-o', 'Allow'],
+		['pick', upper, '-o', 'Allow', '--user', '111'],
+		['pick', title, '--clear'],
 	]) {
 		expect(await spawn(at, args, 'Allow `rm -rf /`?').result()).toMatchObject(refused);
 	}
@@ -387,4 +407,29 @@ test('hook notification sends one message for agent_needs_input and for permissi
 	const sent = at.server.calls('sendRichMessage');
 	expect(sent).toHaveLength(2);
 	for (const call of sent) expect(call.payload).toMatchObject({ rich_message: { blocks: [{ type: 'paragraph', text: 'Claude needs your permission' }] } });
+});
+
+test('in a group a permission is denied for both clients and nothing is sent', async () => {
+	const at = await machine();
+	await writeConfig(at.env, { ...CONFIG, chat: GROUP, users: [111, 112], apiUrl: at.server.url }, TOKEN);
+	await listener(at);
+	for (const [client, input] of [['claude', CLAUDE_INPUT], ['codex', CODEX_INPUT]] as const) {
+		const refused = await hook(at, client, input, 5).result();
+		expect(refused.code).toBe(0);
+		expect(decision(refused.out)).toEqual(denied(/private chat only/));
+	}
+	const long = await hook(at, 'claude', { ...(isRecord(CLAUDE_INPUT) ? CLAUDE_INPUT : {}), tool_input: { command: 'x'.repeat(5_000) } }, 5).result();
+	expect(decision(long.out)).toEqual(denied(/private chat only/));
+	expect(at.server.calls('sendRichMessage')).toEqual([]);
+});
+
+test('in a group the text of a notification mentions nobody', async () => {
+	const at = await machine();
+	await writeConfig(at.env, { ...CONFIG, chat: GROUP, users: [111, 112], apiUrl: at.server.url }, TOKEN);
+	const base = isRecord(CLAUDE_NOTIFICATION) ? CLAUDE_NOTIFICATION : {};
+	const result = await spawn(at, ['hook', 'notification', '--client', 'claude'], JSON.stringify({ ...base, notification_type: 'permission_prompt', message: 'Install @effect/ui?' })).result();
+	expect(result.code).toBe(0);
+	const body = JSON.stringify(at.server.calls('sendRichMessage')[0]?.payload.rich_message);
+	expect(body).toContain('effect');
+	expect(body).not.toContain('@effect');
 });

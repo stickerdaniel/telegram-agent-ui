@@ -92,16 +92,16 @@ function sentOf(outcome: Outcome): Sent {
 
 test('prepareView reads the tabs, uploads each local image once, maps Markdown images, and rewrites a page', async () => {
 	const at = project();
-	const markdown = '# Notes\n\n![a](shots/a.png) ![again](./shots/a.png) ![remote](https://example.com/x.png)';
+	const markdown = '# Notes\n\n![a](shots/a.png) ![again](./shots/a.png) ![remote](http://example.com/x.png)';
 	const notes = at.file('notes.md', markdown);
-	const page = at.file('mock.html', '<h1>Mock</h1><img src="shots/b.jpg"><img src=\'shots/a.png\'><img src="https://example.com/x.png"><a href="https://example.com">site</a>');
+	const page = at.file('mock.html', '<h1>Mock</h1><img src="shots/b.jpg"><img src=\'shots/a.png\'><img src="http://example.com/x.png"><a href="https://example.com">site</a>');
 	const ready = await prepared({ title: 'Release', tabs: [{ label: 'Notes', content: { file: notes } }, { label: 'Mock', content: { file: page } }, { label: 'Diff', content: { diff: '+a\n-b' } }] }, at.roots);
 	expect(ready.prepared.view).toEqual({
 		v: 1,
 		title: 'Release',
 		tabs: [
 			{ label: 'Notes', content: { markdown, media: { 'shots/a.png': 0, './shots/a.png': 0 } } },
-			{ label: 'Mock', content: { page: '<h1>Mock</h1><img src="media:1"><img src=\'media:0\'><img src="https://example.com/x.png"><a href="https://example.com">site</a>' } },
+			{ label: 'Mock', content: { page: '<h1>Mock</h1><img src="media:1"><img src=\'media:0\'><img src="http://example.com/x.png"><a href="https://example.com">site</a>' } },
 			{ label: 'Diff', content: { diff: '+a\n-b' } },
 		],
 	});
