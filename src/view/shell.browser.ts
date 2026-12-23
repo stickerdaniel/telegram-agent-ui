@@ -78,11 +78,11 @@ for (const engine of [chromium, webkit])
 			for (const [index, { type, bytes }] of media.entries()) expect((await upload(`/api/media/${ID}/g1/${index}?e=${expiresAt}`, bytes, type)).status).toBe(200);
 			const stored = { generation: 'g1', expiresAt, media: media.map(({ type, bytes }) => ({ type, size: bytes.byteLength })), view: { v: 1, tabs } };
 			expect((await upload(`/api/view/${ID}`, JSON.stringify(stored))).status).toBe(200);
-			const ask = () => {
+			const ask = async () => {
 				const body = { markdown: opts.question };
-				return upload(`/api/view/${ID}/context/ask1`, JSON.stringify(opts.choice ? { body, choice: opts.choice } : body));
+				expect((await upload(`/api/view/${ID}/context/ask1`, JSON.stringify(opts.choice ? { body, choice: opts.choice } : body))).status).toBe(200);
 			};
-			if (opts.question !== undefined && !opts.late) expect((await ask()).status).toBe(200);
+			if (opts.question !== undefined && !opts.late) await ask();
 			context = await browser.newContext({ ...DEVICES[opts.device ?? 'desktop'], ...(opts.reducedMotion ? { reducedMotion: opts.reducedMotion } : {}), ...(opts.permissions ? { permissions: opts.permissions } : {}) });
 			context.setDefaultTimeout(5000);
 			if (opts.clock) await context.clock.install();
@@ -114,8 +114,7 @@ for (const engine of [chromium, webkit])
 			for (const [name, value] of opts.query ?? []) search.append(name, value);
 			await tab.goto(`${ORIGIN}/?${search}#tgWebAppData=${encodeURIComponent(initData)}`, { waitUntil: 'domcontentloaded' });
 			await tab.locator(opts.start ?? '#panels').first().waitFor();
-			if (opts.question !== undefined && opts.late) expect((await ask()).status).toBe(200);
-			return { page: tab, requests, answers: () => [...memory.entries.keys()].filter((key) => key.startsWith('a:')) };
+			return { page: tab, requests, ask, answers: () => [...memory.entries.keys()].filter((key) => key.startsWith('a:')) };
 		}
 
 		const opened = (tab: Page): Promise<string[]> => tab.evaluate(() => Reflect.get(window, 'opened'));
@@ -782,9 +781,10 @@ for (const engine of [chromium, webkit])
 		});
 
 		test('a question that shows late appears above the pill row, takes its height from the page once, and opens and closes', async () => {
-			const { page: tab } = await open(stacked([2000, 2000]), { question: LONG, late: true });
+			const { page: tab, ask } = await open(stacked([2000, 2000]), { question: LONG, late: true });
 			await preview(tab, 0);
 			const height = await frameHeight(tab);
+			await ask();
 			await tab.locator('#ask').waitFor({ timeout: 15_000 });
 			expect(await folded(tab)).toEqual(CLOSED);
 			const box = await tab.locator('#question').evaluate((node: HTMLElement) => node.getBoundingClientRect().height + parseFloat(getComputedStyle(node).marginTop));
