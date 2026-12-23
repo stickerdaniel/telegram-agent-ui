@@ -104,6 +104,8 @@
 		"!src/cli/roots-race.ts",
 		"!src/commands/wrangler-standin.ts",
 		"!src/secret/fixtures.ts",
+		"!src/secret/machine.ts",
+		"!src/secret/probe.ts",
 		"!src/store/lock-child.ts",
 		"!src/telegram/fake-server.ts",
 		"!src/telegram/fetch-child.ts",
@@ -117,7 +119,7 @@
 		"build": "tsc -p tsconfig.build.json",
 		"test": "bun test",
 		"test:browser": "bun test ./src/view/shell.browser.ts ./src/secret/form.browser.ts",
-		"test:node": "rm -rf dist && tsc -p tsconfig.build.json && ${NODE:-node} scripts/node-entries.mjs",
+		"test:node": "rm -rf dist && tsc -p tsconfig.build.json && ${NODE:-node} scripts/node-entries.mjs && SECRET_NODE=${NODE:-node} bun test src/secret/command.test.ts",
 		"check": "tsc --noEmit && tsc --noEmit -p tsconfig.browser.json"
 	},
 	"dependencies": {

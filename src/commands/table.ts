@@ -27,6 +27,8 @@ import { init } from './init.ts';
 import { MCP_CLIENTS, mcpInit } from './mcp-init.ts';
 import { type InputOf, inputIssue, isInput, type Param, usage } from './params.ts';
 import { done, Failed, type Failure, failed, failureOf, fromOutcome, type Result } from './result.ts';
+import { MINUTES } from '../secret/form.ts';
+import { secretAsk, secretForget, secretWait } from './secret.ts';
 import { type Context, openSession, type Session } from './session.ts';
 import { runShell } from './shell.ts';
 
@@ -105,6 +107,7 @@ const TOPIC = {
 	description: 'The id of a topic of the private chat, as topic create printed it: the message goes into that topic. Needs topic mode, which info shows.',
 	cli: { label: 'id' },
 } as const;
+const REPLY_TO = { name: 'replyTo', type: 'integer', description: 'The id of a message of the chat: the new message goes out as a reply to it.', cli: { label: 'message id' } } as const;
 const FILES = {
 	name: 'files',
 	type: 'string',
@@ -115,6 +118,8 @@ const FILES = {
 } as const;
 const STRICT = { name: 'strict', type: 'boolean', description: 'Turns every warning into a refusal before anything is sent.' } as const;
 const DRY_RUN = { name: 'dryRun', type: 'boolean', description: 'Prints what would be sent and the roots files would come from, and sends nothing.' } as const;
+
+const placeOf = (input: { topic?: number; replyTo?: number }) => ({ ...(input.topic !== undefined ? { topic: input.topic } : {}), ...(input.replyTo !== undefined ? { replyTo: input.replyTo } : {}) });
 
 const DAY = 86_400_000;
 const TOPIC_MODE_WAIT = 5_000;
@@ -304,12 +309,12 @@ const send = command({
 	name: 'send',
 	description: 'Sends a message that asks nothing, from Markdown, with its files as replies. Prints its Sent, which edit takes.',
 	tool: 'send_message',
-	params: [FILES, VIEW, TOPIC, { name: 'silent', type: 'boolean', description: 'Sends without a notification sound.' }, STRICT, DRY_RUN, BODY],
+	params: [FILES, VIEW, TOPIC, REPLY_TO, { name: 'silent', type: 'boolean', description: 'Sends without a notification sound.' }, STRICT, DRY_RUN, BODY],
 	async run(input, context) {
 		const attach = attachOf(input.files, context);
 		const session = await openSession(context);
 		const spec = message({ markdown: input.body }, { ...attach, ...viewHost(session, input.view), ...(input.silent ? { silent: true } : {}) });
-		const outcome = await session.chat.send(spec, { ...(input.topic !== undefined ? { topic: input.topic } : {}), ...(input.strict ? { strict: true } : {}), ...(input.dryRun ? { dryRun: true } : {}) });
+		const outcome = await session.chat.send(spec, { ...placeOf(input), ...(input.strict ? { strict: true } : {}), ...(input.dryRun ? { dryRun: true } : {}) });
 		if (outcome.kind === 'ok' || outcome.kind === 'dry') report(context, outcome.warnings);
 		return fromOutcome(outcome, (result) => (result.kind === 'dry' ? dry(result, session) : { ...result.sent }));
 	},
@@ -362,6 +367,7 @@ const ask = command({
 		VIEW,
 		ANSWER_IN,
 		TOPIC,
+		REPLY_TO,
 		{ name: 'meta', type: 'json', description: 'JSON that comes back with the answer, such as the session that asked.' },
 		{ name: 'ref', type: 'string', description: 'The question id: 1 to 32 characters of [A-Za-z0-9_-]. Asking again with it sends nothing.' },
 		STRICT,
@@ -405,7 +411,7 @@ const ask = command({
 				: choice(body, options, { ...extras, ...(labels ? { layout: 'row' as const } : {}), ...(inView ? { in: 'view' as const } : {}) });
 		const outcome = await session.chat.send(spec, {
 			needsListener: true,
-			...(input.topic !== undefined ? { topic: input.topic } : {}),
+			...placeOf(input),
 			...(input.ref !== undefined ? { ref: input.ref } : {}),
 			...(input.meta !== undefined ? { meta: input.meta } : {}),
 			...(input.strict ? { strict: true } : {}),
@@ -736,6 +742,41 @@ const hookInitCommand = command({
 	run: (input, context) => hookInit(input.client, context),
 });
 
+const SECRET_ID = { name: 'id', type: 'string', required: true, description: 'The id that secret ask printed.', cli: { positional: true } } as const;
+
+const secretAskCommand = command({
+	name: 'secret ask',
+	description:
+		'Asks the user for a password, token or code in a form that opens from the chat, works once and waits 24 h. Prints { status: waiting, id, sent, expiresAt }. A process of its own keeps the values in memory for secret run, and no command prints them. Needs the view host and Node 22 or newer.',
+	params: [
+		TOPIC,
+		REPLY_TO,
+		{ name: 'onReceived', type: 'string', description: 'A shell command that gets { sent, fields } as JSON on stdin once the values arrived, without the id and the values, and exits 0 within 30 s.', cli: { label: 'cmd' } },
+		{
+			name: 'spec',
+			type: 'string',
+			required: true,
+			description: `The form as JSON: { title, reason, asker?, fields: [{ name, label, secret?, optional?, numeric? }], minutes? } with 1 to 4 fields. minutes is how long the values can be used after they arrived: ${MINUTES.default} by default, at most ${MINUTES.most}.`,
+			cli: { positional: true, file: true, label: 'spec.json or -' },
+		},
+	],
+	run: (input, context) => secretAsk({ ...placeOf(input), ...(input.onReceived !== undefined ? { onReceived: input.onReceived } : {}), spec: input.spec }, context),
+});
+
+const secretWaitCommand = command({
+	name: 'secret wait',
+	description: 'Waits for the values of a form: 10 s by default, at most 50. Prints received with the names of the filled fields and the time they are forgotten, or waiting at the deadline.',
+	params: [SECRET_ID, { name: 'seconds', type: 'integer', description: 'How long to wait: 10 by default, at most 50.', cli: { label: 'n' } }],
+	run: (input, context) => secretWait(input.id, input.seconds, context),
+});
+
+const secretForgetCommand = command({
+	name: 'secret forget',
+	description: 'Forgets the values of a form at once. Before they arrived it cancels the form.',
+	params: [SECRET_ID],
+	run: (input, context) => secretForget(input.id, context),
+});
+
 export const commands: readonly Command[] = [
 	command({ name: 'init', description: 'Pairs a bot with your private chat and writes the config.', params: [], run: (_input, context) => init(context) }),
 	info,
@@ -754,6 +795,9 @@ export const commands: readonly Command[] = [
 	topicCreate,
 	topicIconsCommand,
 	topicIcon,
+	secretAskCommand,
+	secretWaitCommand,
+	secretForgetCommand,
 	hookPermissionRequest,
 	hookNotification,
 	hookInitCommand,

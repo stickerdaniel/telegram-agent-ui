@@ -140,10 +140,13 @@ hostServer.close();
 const kv = { getWithMetadata: async () => ({ value: null, metadata: null }), put: async () => {}, delete: async () => {}, list: async () => ({ keys: [], list_complete: true }) };
 const version = await worker.fetch(new Request('https://views.example.com/api/version'), { VIEWS: kv, BOT_ID: '222', ALLOWED_USERS: '[111]', UPLOAD_KEY: 'upload-key-0123456789', MEDIA_KEY: 'media-key-0123456789' });
 assert.deepEqual((await version.json()).formats, [1, 'answers', 'roles']);
+const relaying = createViewHandler({ storage, botId: '222', allowedUsers: [111], uploadKey: 'upload-key-0123456789', mediaKey: 'media-key-0123456789', secretRelay: async () => Response.json({ state: 'open' }) });
+assert.deepEqual((await (await relaying(new Request('https://views.example.com/api/version'))).json()).formats, [1, 'answers', 'roles', 'secret']);
+assert.equal((await relaying(new Request('https://views.example.com/secret/state', { method: 'POST', headers: { Origin: 'null' }, body: '{}' }))).status, 403);
 
 assert.deepEqual(
 	commands.map((command) => command.name),
-	['init', 'info', 'send', 'edit', 'ask', 'wait', 'close', 'view put', 'view delete', 'view context', 'view status', 'view deploy', 'listen', 'fetch', 'topic create', 'topic icons', 'topic icon', 'hook permission-request', 'hook notification', 'hook init', 'mcp init'],
+	['init', 'info', 'send', 'edit', 'ask', 'wait', 'close', 'view put', 'view delete', 'view context', 'view status', 'view deploy', 'listen', 'fetch', 'topic create', 'topic icons', 'topic icon', 'secret ask', 'secret wait', 'secret forget', 'hook permission-request', 'hook notification', 'hook init', 'mcp init'],
 );
 assert.deepEqual(Object.values(EXIT), [1, 2, 3, 4, 5, 6, 7]);
 const bin = join(dirname(fileURLToPath(import.meta.url)), '..', 'dist', 'cli', 'bin.js');

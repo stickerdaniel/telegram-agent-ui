@@ -16,7 +16,7 @@ export type AnswerSpec = { type: 'choice'; options: Option[]; layout?: 'rows' | 
 export type Option = { label: string; value?: string; style?: 'primary' | 'danger'; tab?: string };
 export type Attachment = { path: string; as?: 'photo' | 'video' | 'document'; caption?: string };
 
-export type Sent = { chat: number; topic?: number; message: number; files: number[]; ref?: string; view?: { id: string; origin: string } };
+export type Sent = { chat: number; topic?: number; message: number; date?: number; files: number[]; ref?: string; view?: { id: string; origin: string } };
 
 export type Answer = { kind: 'choice'; index: number; label: string; value?: string; comment?: string } | { kind: 'text'; text: string };
 export type User = { id: number; name?: string };
@@ -166,6 +166,14 @@ export type Labels = {
 	viewMediaError: string;
 	viewMediaOld: string;
 	viewMediaGone: string;
+	secretButton: string;
+	secretAsker: string;
+	secretOnce: string;
+	secretHours: string;
+	secretMinutes: string;
+	secretReceived: string;
+	secretUnused: string;
+	secretCancelled: string;
 	hintWords: readonly string[];
 };
 
@@ -211,5 +219,13 @@ export const defaultLabels: Readonly<Labels> = Object.freeze({
 	viewMediaError: 'This image or video could not load.',
 	viewMediaOld: 'Open the view again from the chat to see this image or video.',
 	viewMediaGone: 'This image or video is not available. Ask for it in the chat.',
+	secretButton: 'Open form',
+	secretAsker: 'Asked by {asker}',
+	secretOnce: 'Works once, within 24 h.',
+	secretHours: '{count} h',
+	secretMinutes: '{count} min',
+	secretReceived: 'Received. It is forgotten after {time}.',
+	secretUnused: 'Expired. Nothing was received.',
+	secretCancelled: 'Cancelled. Nothing was received.',
 	hintWords: Object.freeze(['tap', 'press', 'click', 'button', 'buttons', 'reply with']),
 });

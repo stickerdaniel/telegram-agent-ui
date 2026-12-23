@@ -1,4 +1,4 @@
-import { isInt, isRecord } from '../core/check.ts';
+import { isInt, isNat, isRecord } from '../core/check.ts';
 import type { Call, CallResponse } from '../core/types.ts';
 
 export const DEADLINES = { call: 30_000, photo: 30_000, video: 600_000 };
@@ -73,5 +73,7 @@ export function messageIds(result: unknown): number[] | undefined {
 	const messages = Array.isArray(result) ? result : [result];
 	return messages.length > 0 && messages.every(isMessage) ? messages.map((message) => message.message_id) : undefined;
 }
+
+export const dateOf = (result: unknown): { date?: number } => (isRecord(result) && isNat(result.date) ? { date: result.date } : {});
 
 export const NO_ANSWER: CallResponse = { noAnswer: true };

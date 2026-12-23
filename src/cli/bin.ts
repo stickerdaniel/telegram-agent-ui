@@ -3,9 +3,12 @@ import { createInterface } from 'node:readline';
 import { type Command, commands, exitCode, findCommand, printed, usage } from '../commands/index.ts';
 import { done, failed, failureOf, type Result } from '../commands/result.ts';
 import { type Context, readBodyFile, rootsOf } from '../commands/session.ts';
+import { RUN_USAGE, secretRun } from '../secret/run.ts';
 import { parseArgs } from './args.ts';
 
 const SERVE = { name: 'mcp', usage: 'mcp', description: 'Serves the tools over stdio for an MCP client. mcp init writes the client entry that starts it.' };
+
+const RUN = { name: 'secret run', usage: RUN_USAGE, description: 'Runs one command with the values of a form in its environment or on its stdin, and masks them in its output. Prints the output of the command and exits with its code.' };
 
 async function readStdin(): Promise<string> {
 	const chunks: Buffer[] = [];
@@ -59,7 +62,7 @@ async function main(command: Command, rest: string[]): Promise<Result> {
 async function resultOf(args: string[]): Promise<Result> {
 	const found = findCommand(args);
 	if (!found) {
-		const list = [...commands.map((command) => ({ name: command.name, usage: usage(command.name, command.params), description: command.description })), SERVE];
+		const list = [...commands.map((command) => ({ name: command.name, usage: usage(command.name, command.params), description: command.description })), RUN, SERVE];
 		if (args[0] === 'help' || args[0] === '--help') return done({ commands: list });
 		return failed({ error: 'usage', message: `${args[0] === undefined ? 'no command' : `unknown command ${args.slice(0, 2).join(' ')}`}. Commands: ${list.map((command) => command.name).join(', ')}` });
 	}
@@ -72,6 +75,8 @@ const args = process.argv.slice(2);
 if (args.length === 1 && args[0] === SERVE.name) {
 	const { serve } = await import('../mcp/index.ts');
 	serve({ env: process.env });
+} else if (args[0] === 'secret' && args[1] === 'run') {
+	process.exit(await secretRun(args.slice(2), process.env));
 } else {
 	const result = await resultOf(args);
 	process.stdout.write(`${JSON.stringify(printed(result))}\n`, () => process.exit(exitCode(result)));

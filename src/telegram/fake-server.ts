@@ -80,7 +80,7 @@ export function fakeBotApi() {
 	let webhook = '';
 	let revoked = false;
 	let topics = false;
-	const served = new Map<string, { unique: string; path: string; bytes: Uint8Array; size?: number; end?: 'redirect' | 'cut' | 'unsized' }>();
+	const served = new Map<string, { unique: string; path: string; bytes: Uint8Array<ArrayBuffer>; size?: number; end?: 'redirect' | 'cut' | 'unsized' }>();
 	const ICONS = [
 		{ custom_emoji_id: '5312536423851630001', emoji: '💡' },
 		{ custom_emoji_id: '5312241539987020022', emoji: '✅' },
@@ -95,14 +95,18 @@ export function fakeBotApi() {
 		return stored;
 	}
 
+	function replied(payload: Record<string, unknown>): Record<string, unknown> {
+		const message = isRecord(payload.reply_parameters) ? messages.get(Number(payload.reply_parameters.message_id)) : undefined;
+		return message ? { reply_to_message: structuredClone(message) } : {};
+	}
+
 	function sendFiles(method: string, payload: Record<string, unknown>, files: Upload[]): Response {
 		const items = itemsOf(method, payload, files);
 		if (items.some((item) => typeof item.caption === 'string' && item.caption.length > CAPTION_LIMIT)) return refusal(captionRefused.status, captionRefused.body.description);
-		const replyTo = isRecord(payload.reply_parameters) ? messages.get(Number(payload.reply_parameters.message_id)) : undefined;
 		const group = method === 'sendMediaGroup' ? { media_group_id: String(++nextGroup) } : {};
 		const sent = items.map((item) =>
 			newMessage(payload, {
-				...(replyTo ? { reply_to_message: structuredClone(replyTo) } : {}),
+				...replied(payload),
 				...group,
 				...contentOf(item, `${item.kind}-${nextMessage + 1}`),
 				...(typeof item.caption === 'string' ? { caption: item.caption } : {}),
@@ -167,7 +171,7 @@ export function fakeBotApi() {
 				return ok({ ...stored, edit_date: DATE + 1 });
 			}
 			case 'sendRichMessage':
-				return ok(newMessage(payload, { rich_message: payload.rich_message, ...(payload.reply_markup !== undefined ? { reply_markup: payload.reply_markup } : {}) }));
+				return ok(newMessage(payload, { ...replied(payload), rich_message: payload.rich_message, ...(payload.reply_markup !== undefined ? { reply_markup: payload.reply_markup } : {}) }));
 			default:
 				if (method === 'sendMediaGroup' || method in FILE_SENDS) return sendFiles(method, payload, files);
 				return ok(true);
@@ -234,7 +238,7 @@ export function fakeBotApi() {
 	const url = `http://127.0.0.1:${server.port}`;
 	return {
 		url,
-		file(id: string, options: { unique: string; path: string; bytes: Uint8Array; size?: number; end?: 'redirect' | 'cut' | 'unsized' }) {
+		file(id: string, options: { unique: string; path: string; bytes: Uint8Array<ArrayBuffer>; size?: number; end?: 'redirect' | 'cut' | 'unsized' }) {
 			served.set(id, options);
 		},
 		setTopics(on: boolean) {
