@@ -98,13 +98,10 @@ function readMarkdown(markdown: string): string {
 	let open = false;
 	const take = (text: string): string => {
 		const pattern = raw || pre || torn ? IN_RAW : html || open ? IN_DOUBT : IN_MARKDOWN;
-		const plain = pattern === IN_MARKDOWN;
-		const first = inline(plain ? text.replace(UNDERLINED, '*$2*') : text, pattern);
+		const first = inline(pattern === IN_MARKDOWN ? text.replace(UNDERLINED, '*$2*') : text, pattern);
 		open ||= first.open || (pattern === IN_RAW && text.includes('`'));
 		torn ||= first.torn;
-		if (plain && !first.open && !first.torn) return first.text;
-		const last = first.torn ? inline(text, IN_RAW) : first.open ? inline(text, IN_DOUBT) : first;
-		return [last.text, ...[...text.matchAll(UNDERLINED)].map(([, , name]) => name)].join(' ');
+		return (first.torn ? inline(text, IN_RAW) : first.open ? inline(text, IN_DOUBT) : first).text;
 	};
 	for (let index = 0; index < lines.length; index++) {
 		const line = lines[index] ?? '';
