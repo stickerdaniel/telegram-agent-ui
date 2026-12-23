@@ -93,6 +93,8 @@ export function reacted(reaction: unknown, by: User | null, ref: string | undefi
 
 const byArrival = (a: { stored: StoredMessage }, b: { stored: StoredMessage }) => (a.stored.epoch ?? 0) - (b.stored.epoch ?? 0) || a.stored.update - b.stored.update;
 
+const seatOf = (key: string, { chat, message }: StoredMessage) => (message.kind === 'reaction' ? `${chat}:${message.message}:${message.by.id}` : key);
+
 export function courier(store: Store, onMessage: (message: Inbound) => Promise<void>, log: (line: string) => void) {
 	async function pass(restart: boolean): Promise<void> {
 		const messages: { key: string; stored: StoredMessage; raw: Record<string, unknown> }[] = [];
@@ -104,20 +106,19 @@ export function courier(store: Store, onMessage: (message: Inbound) => Promise<v
 		}
 		messages.sort(byArrival);
 		const baseline = (restart ? await renew(store, 'messages', messages.map(({ key, stored }) => ({ key, attempts: stored.attempts }))) : await readRenewed(store)).messages;
-		const held = new Set<string>();
+		const latest = new Map(messages.map(({ key, stored }) => [seatOf(key, stored), key]));
 		for (const { key, stored, raw } of messages) {
-			const { message } = stored;
-			const seat = message.kind === 'reaction' ? `${stored.chat}:${message.message}:${message.by.id}` : undefined;
-			if (seat !== undefined && held.has(seat)) continue;
-			if (spent(stored.attempts, baseline[key])) {
-				if (seat !== undefined) held.add(seat);
+			const outdated = latest.get(seatOf(key, stored)) !== key;
+			if (outdated && stored.attempts > 0) {
+				await store.delete(key);
 				continue;
 			}
+			if (spent(stored.attempts, baseline[key])) continue;
 			try {
-				await onMessage(message);
+				await onMessage(stored.message);
 			} catch (error) {
-				await store.set(key, { ...raw, attempts: stored.attempts + 1, error: describe(error) });
-				if (seat !== undefined) held.add(seat);
+				if (outdated) await store.delete(key);
+				else await store.set(key, { ...raw, attempts: stored.attempts + 1, error: describe(error) });
 				continue;
 			}
 			await store.delete(key);
