@@ -106,6 +106,7 @@ const TOPIC = {
 	description: 'The id of a topic of the private chat, as topic create printed it: the message goes into that topic. Needs topic mode, which info shows.',
 	cli: { label: 'id' },
 } as const;
+const REPLY_TO = { name: 'replyTo', type: 'integer', description: 'The id of a message of the chat: the new message goes out as a reply to it.', cli: { label: 'message id' } } as const;
 const FILES = {
 	name: 'files',
 	type: 'string',
@@ -118,6 +119,7 @@ const STRICT = { name: 'strict', type: 'boolean', description: 'Turns every warn
 const DRY_RUN = { name: 'dryRun', type: 'boolean', description: 'Prints what would be sent and the roots files would come from, and sends nothing.' } as const;
 
 const DAY = 86_400_000;
+const placeOf = (input: { topic?: number; replyTo?: number }) => ({ ...(input.topic !== undefined ? { topic: input.topic } : {}), ...(input.replyTo !== undefined ? { replyTo: input.replyTo } : {}) });
 const TOPIC_MODE_WAIT = 5_000;
 
 const report = (context: Context, warnings: Warning[]) => {
@@ -305,12 +307,12 @@ const send = command({
 	name: 'send',
 	description: 'Sends a message that asks nothing, from Markdown, with its files as replies. Prints its Sent, which edit takes.',
 	tool: 'send_message',
-	params: [FILES, VIEW, TOPIC, { name: 'silent', type: 'boolean', description: 'Sends without a notification sound.' }, STRICT, DRY_RUN, BODY],
+	params: [FILES, VIEW, TOPIC, REPLY_TO, { name: 'silent', type: 'boolean', description: 'Sends without a notification sound.' }, STRICT, DRY_RUN, BODY],
 	async run(input, context) {
 		const attach = attachOf(input.files, context);
 		const session = await openSession(context);
 		const spec = message({ markdown: input.body }, { ...attach, ...viewHost(session, input.view), ...(input.silent ? { silent: true } : {}) });
-		const outcome = await session.chat.send(spec, { ...(input.topic !== undefined ? { topic: input.topic } : {}), ...(input.strict ? { strict: true } : {}), ...(input.dryRun ? { dryRun: true } : {}) });
+		const outcome = await session.chat.send(spec, { ...placeOf(input), ...(input.strict ? { strict: true } : {}), ...(input.dryRun ? { dryRun: true } : {}) });
 		if (outcome.kind === 'ok' || outcome.kind === 'dry') report(context, outcome.warnings);
 		return fromOutcome(outcome, (result) => (result.kind === 'dry' ? dry(result, session) : { ...result.sent }));
 	},
@@ -363,6 +365,7 @@ const ask = command({
 		VIEW,
 		ANSWER_IN,
 		TOPIC,
+		REPLY_TO,
 		{ name: 'meta', type: 'json', description: 'JSON that comes back with the answer, such as the session that asked.' },
 		{ name: 'ref', type: 'string', description: 'The question id: 1 to 32 characters of [A-Za-z0-9_-]. Asking again with it sends nothing.' },
 		STRICT,
@@ -406,7 +409,7 @@ const ask = command({
 				: choice(body, options, { ...extras, ...(labels ? { layout: 'row' as const } : {}), ...(inView ? { in: 'view' as const } : {}) });
 		const outcome = await session.chat.send(spec, {
 			needsListener: true,
-			...(input.topic !== undefined ? { topic: input.topic } : {}),
+			...placeOf(input),
 			...(input.ref !== undefined ? { ref: input.ref } : {}),
 			...(input.meta !== undefined ? { meta: input.meta } : {}),
 			...(input.strict ? { strict: true } : {}),

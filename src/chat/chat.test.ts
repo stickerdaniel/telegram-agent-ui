@@ -278,6 +278,15 @@ describe('send', () => {
 		expect(big.closed).toBe(1);
 	});
 
+	test('replyTo makes the message a reply and leaves its files as replies to the message itself', async () => {
+		const { server, chat } = setup({ files: fakeFiles().files });
+		await chat.send(message({ markdown: 'Report.' }, { attach: [{ path: '/p/report.pdf' }] }), { replyTo: 900 });
+		await chat.send(deploy, { ref: REF, replyTo: 901 });
+		expect(server.calls.map(({ call }) => call.payload.reply_parameters)).toEqual([{ message_id: 900 }, { message_id: BODY }, { message_id: 901 }]);
+		for (const replyTo of [0, -1, 1.5]) expect(await chat.send(message({ markdown: 'x' }), { replyTo })).toMatchObject({ kind: 'refused', code: 'shape' });
+		expect(server.calls).toHaveLength(3);
+	});
+
 	test('a files step that fails after the body returns partial with the files that arrived', async () => {
 		const reader = fakeFiles();
 		const { server, chat } = setup({ files: reader.files });
