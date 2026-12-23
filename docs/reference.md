@@ -153,7 +153,7 @@ telegram-agent-ui info
 
 The view host must list the `start` and `picks` formats. `send` and `ask` refuse `--view` in a group and exit 7 with an older view host. The view host uses `users` from its last `view deploy`.
 
-`ask --decider <user id>` names one of `users` whose choice answers the question. Each choice answers without a decider. Library `choice` and `yesNo` and MCP `ask_question` take `decider`. Text questions take none. `ask --decider` exits 3 while an older `listen` runs, since that version takes anyone's choice. Restart `listen` to fix it.
+`ask --decider <user id>` names one of `users` whose choice answers the question. Each choice answers without a decider. Library `choice` and `yesNo` and MCP `ask_question` take `decider`. Text questions take none.
 
 Group view buttons link to `https://t.me/<bot>?startapp=<start parameter>`, since Telegram opens `web_app` buttons in private chats only. The start parameter holds at most 61 characters: view id, picked tab key and question ref. Telegram asks each person to accept its Mini App terms before their first linked view opens.
 
@@ -168,9 +168,11 @@ A question with options shows a table below its body when `users` has 2 or more 
 
 Each person's last choice stays in the table. Choices can change until `close`. `--once` ends the question on the first answer. Votes on a decider's question answer nothing.
 
+`ask` exits 3 for any question with options in a group of 2 or more `users`, with or without a decider, while an older `listen` runs. That version keeps one choice for everyone. Restart `listen` to fix it.
+
 `close` puts the result text first, then the picked options with their people, then the folded question. `✓` marks the decider's option. It marks the option every picker chose when no decider is set. No option gets `✓` when picks differ. The result text names the outcome.
 
-Names are plain text of at most 14 characters. Two people with the same Telegram name look the same in the message. Names come from `getChatMember` before the first choice, one request per person when the question is asked, with a 3 s deadline. Telegram guarantees that answer only to a group admin bot. The `Not yet` row is omitted if any person lacks a name.
+Names are plain text of at most 32 characters. Two people with the same Telegram name look the same in the message. Names come from `getChatMember` before the first choice, one request per person when the question is asked, with a 3 s deadline. Telegram guarantees that answer only to a group admin bot. The `Not yet` row is omitted if any person lacks a name.
 
 The question goes out without the table if the table does not fit the message or Telegram refuses it. `labels.waiting` replaces `Not yet`. `createChat` sends the table with the question. Core `render` returns the body alone. `renderEdit` adds the table.
 
