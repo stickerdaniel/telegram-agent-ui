@@ -88,7 +88,7 @@ async function openShell(
 		const scripted = url.startsWith('/api/answer') ? answers.shift() : undefined;
 		if (scripted !== undefined) return Response.json({ error: 'scripted' }, { status: scripted });
 		const response = await handle(new Request(new URL(url, ORIGIN).href, init));
-		if (!lost) return response;
+		if (!lost || !url.startsWith('/api/answer')) return response;
 		lost = false;
 		throw new TypeError('Load failed');
 	};
