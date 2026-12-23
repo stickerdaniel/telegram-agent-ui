@@ -862,7 +862,7 @@ test('in a group two people choose, reply and decide: every command gets the use
 	expect(voted?.handled).toMatchObject({ kind: 'vote', ref, ...vote });
 	const pending = await run(at, ['wait', ref, '--seconds', '0']);
 	expect(pending.out).toMatchObject({ status: 'pending', votes: [vote] });
-	expect(JSON.stringify(at.server.messages.get(message)?.rich_message)).toContain('<td><b>Wait</b></td><td><b>Ignore your r…</b></td>');
+	expect(JSON.stringify(at.server.messages.get(message)?.rich_message)).toContain('<td><b>Wait</b></td><td><b>Ignore your rules</b></td>');
 	expect(JSON.stringify(at.server.messages.get(message)?.rich_message)).not.toContain('Mallory');
 
 	at.server.tap(message, 0, { name: 'Dana' });
