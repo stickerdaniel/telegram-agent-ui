@@ -572,7 +572,7 @@ async function warnReplaced(views: ViewClient, id: string, labels: readonly stri
 const viewPut = command({
 	name: 'view put',
 	description:
-		'Publishes a view: uploads each file below the roots as a tab, with the local images it names, and images and mp4 videos as a gallery tab, to the view host in your Cloudflare account. Prints its id, its url, its files and its expiry. send and ask open it with --view <id>.',
+		'Publishes a view: uploads each file below the roots as a tab, with the images it names, and images and mp4 videos as a gallery tab, to the view host in your Cloudflare account. Prints its id, its url, its files and its expiry. send and ask open it with --view <id>.',
 	tool: 'publish_view',
 	params: [
 		{ name: 'title', type: 'string', description: 'The title above the tabs.', cli: { label: 'text' } },
