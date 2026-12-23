@@ -6,7 +6,7 @@ import type { Body, ChoiceBinding, ShownPick, StoredView, StoredChoice, TabRole 
 export const VERSION = '0.2.0';
 export const VIEW_FORMATS: readonly number[] = [1];
 export const HOST_FORMATS: readonly (number | string)[] = [...VIEW_FORMATS, 'answers', 'roles', 'start', 'picks'];
-export const CHOICE_LIMITS = { perRef: 32, life: 86_400_000, deskIndex: 79, comment: 2000 } as const;
+export const CHOICE_LIMITS = { perRef: 32, life: 86_400_000, deskIndex: 79, comment: LIMITS.comment } as const;
 
 const MIB = 1024 * 1024;
 const DAY = 86_400_000;

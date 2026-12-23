@@ -345,6 +345,9 @@ test('the agent-facing commands and tools refuse a hook question, and an edit of
 		['close', title],
 		['wait', upper, '--seconds', '0'],
 		['ask', '--yes-no', '--ref', title, '-'],
+		['pick', asked.ref, '-o', 'Allow'],
+		['pick', upper, '-o', 'Allow', '--user', '111'],
+		['pick', title, '--clear'],
 	]) {
 		expect(await spawn(at, args, 'Allow `rm -rf /`?').result()).toMatchObject(refused);
 	}

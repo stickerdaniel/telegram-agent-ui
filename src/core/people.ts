@@ -17,6 +17,8 @@ export const isNamed = (user: User) => plainText(user.name ?? '').replace(BLANK,
 
 export const nameOf = (user: User) => (isNamed(user) ? plainText(user.name ?? '', PICK_LIMITS.name) : String(user.id));
 
+export const chooserOf = ({ by, answer }: Vote) => `${nameOf(by)}${answer.entered ? ' 💬' : ''}`;
+
 export const isGroup = (chat: number) => chat < 0;
 
 export const isShared = (at: { chat: number; allow: readonly number[] }) => isGroup(at.chat) && at.allow.length > 1;
@@ -25,7 +27,7 @@ export const identity = (at: { chat: number; allow: readonly number[] }, user: U
 
 export const deciderOf = (spec: Pick<Question['spec'], 'answer'>) => (spec.answer.type === 'choice' ? spec.answer.decider : undefined);
 
-export const votesOf = (question: Question): { votes?: Vote[] } => (question.votes ? { votes: question.votes.map((vote) => ({ ...vote, by: identity(question, vote.by) })) } : {});
+export const votesOf = (question: Question): { votes?: Vote[] } => (question.votes ? { votes: question.votes.map(({ by, answer, at }) => ({ by: identity(question, by), answer, at })) } : {});
 
 export function choicesOf(question: Question): Vote[] {
 	const { answer, by, answeredAt: at } = 'answer' in question ? question : {};
@@ -41,9 +43,9 @@ export function waitingOf(question: Question): User[] {
 
 export function picksOf(question: Question, labels: Pick<Labels, 'waiting'>): ShownPick[] {
 	if (!isShared(question)) return [];
-	const picks = choicesOf(question).map(({ by, answer }): ShownPick => {
-		const comment = plainText(answer.comment ?? '');
-		return { by: nameOf(by), label: answer.label, ...(comment !== '' ? { comment } : {}) };
+	const picks = choicesOf(question).map((choice): ShownPick => {
+		const comment = plainText(choice.answer.comment ?? '');
+		return { by: chooserOf(choice), label: choice.answer.label, ...(comment !== '' ? { comment } : {}) };
 	});
 	return [...picks, ...waitingOf(question).map((person) => ({ by: nameOf(person), label: labels.waiting }))];
 }

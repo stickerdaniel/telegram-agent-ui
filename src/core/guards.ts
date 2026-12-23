@@ -1,4 +1,4 @@
-import { arrayOf, isBool, isInt, isNat, isRecord, isString, oneOf, optional, storable } from './check.ts';
+import { arrayOf, type Check, isBool, isInt, isNat, isRecord, isString, oneOf, optional, storable } from './check.ts';
 import { isBlocks } from './rich.ts';
 import type { Answer, AnswerSpec, Attachment, Body, CallClass, Option, Question, Sent, Spec, User, Vote } from './types.ts';
 
@@ -41,10 +41,12 @@ export const isSent = (value: unknown): value is Sent =>
 	optional(isString)(value.ref) &&
 	optional(isView)(value.view);
 
+const isTrue: Check<true> = (value) => value === true;
+
 export function isAnswer(value: unknown): value is Answer {
 	if (!isRecord(value)) return false;
 	if (value.kind === 'text') return isString(value.text);
-	return value.kind === 'choice' && isNat(value.index) && isString(value.label) && optional(isString)(value.value) && optional(isString)(value.comment);
+	return value.kind === 'choice' && isNat(value.index) && isString(value.label) && optional(isString)(value.value) && optional(isString)(value.comment) && optional(isTrue)(value.entered);
 }
 
 export const isUser = (value: unknown): value is User => isRecord(value) && isInt(value.id) && optional(isString)(value.name);

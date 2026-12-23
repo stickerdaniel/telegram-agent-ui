@@ -8,7 +8,7 @@ import { isSent } from '../core/guards.ts';
 import { mergeLabels } from '../core/labels.ts';
 import { parseQuestion } from '../core/parse.ts';
 import { bindingOf } from '../core/render.ts';
-import { REF, VIEW_ID } from '../core/shape.ts';
+import { LIMITS, REF, VIEW_ID } from '../core/shape.ts';
 import type { Attachment, Option, Outcome, Question, TabRole, ViewClient, Warning } from '../core/types.ts';
 import { typeOf } from '../files/roots.ts';
 import { fetchFile, type FileSource } from '../telegram/fetch-file.ts';
@@ -463,6 +463,29 @@ const close = command({
 	},
 });
 
+const pick = command({
+	name: 'pick',
+	description:
+		'Enters a choice for a person who agreed in the chat, as if that person had picked it, or takes an entered choice out again with --clear. Every output marks an entered choice with entered: true. Prints the state of the question.',
+	params: [
+		{ name: 'ref', type: 'string', required: true, description: 'The ref of the question.', cli: { positional: true } },
+		{ name: 'option', type: 'string', description: 'The label of the option, exactly as ask got it.', cli: { short: 'o', label: 'label' } },
+		{ name: 'user', type: 'integer', description: 'The id of the person, one of the users who may answer the question. A question with one such user needs none.', cli: { label: 'user id' } },
+		{ name: 'comment', type: 'string', description: `What the person said about the option: 1 to ${LIMITS.comment} characters.`, cli: { label: 'text' } },
+		{ name: 'clear', type: 'boolean', description: 'Takes the entered choice of the person out. A choice the person made stays.' },
+	],
+	async run(input, context) {
+		const { ref, option: label, comment } = input;
+		if ((label === undefined) !== (input.clear === true)) return failed({ error: 'usage', message: 'pick takes -o <label> or --clear, exactly one of them' });
+		if (input.clear && comment !== undefined) return failed({ error: 'usage', message: 'a comment belongs to -o <label>, and --clear takes none' });
+		if (isHookRef(ref)) return hookRefused(ref);
+		const { chat } = await openSession(context);
+		const person = input.user !== undefined ? { user: input.user } : {};
+		const outcome = label === undefined ? await chat.unpick(ref, person) : await chat.pick(ref, { label, ...person, ...(comment !== undefined ? { comment } : {}) });
+		return fromOutcome(outcome, ({ kind: _kind, ...result }) => result);
+	},
+});
+
 const listenCommand = command({
 	name: 'listen',
 	description: 'The one process that polls getUpdates: it takes taps and replies, repairs messages and hands every answer to the answer command.',
@@ -770,6 +793,7 @@ export const commands: readonly Command[] = [
 	ask,
 	wait,
 	close,
+	pick,
 	viewPut,
 	viewDelete,
 	viewContext,

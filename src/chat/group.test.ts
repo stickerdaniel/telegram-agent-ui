@@ -430,3 +430,213 @@ test('a decider who may not answer and a decider of a text question are refused 
 	expect(await chat.send(choice(QUESTION, OPTIONS, { view: g.view }))).toMatchObject({ kind: 'refused', code: 'view-host' });
 	expect(g.server.calls('sendRichMessage')).toEqual([]);
 });
+
+test('a choice entered for a person counts like their pick, and the table and every output say that it was entered', async () => {
+	const g = await group();
+	named(g);
+	const asked = sentOf(await g.chat.send(choice(QUESTION, PLAIN, { decider: DANA }), { ref: 'agreed' }));
+	expect(await g.chat.pick('agreed', { label: 'Compact', user: ELI, comment: ' More air ' })).toEqual({ kind: 'ok', sent: asked, ref: 'agreed', status: 'pending', warnings: [] });
+	expect(g.body(asked)).toEqual(seats(row(b('Compact'), b('Eli 💬')), said('“More air”'), row(b('Wide')), row('Not yet', 'Dana')));
+	const vote = { by: { id: ELI }, answer: { kind: 'choice' as const, index: 0, label: 'Compact', comment: 'More air', entered: true as const }, at: expect.any(Number) };
+	expect((await g.chat.wait('agreed', { seconds: 0 })).votes).toEqual([vote]);
+
+	expect(await g.chat.pick('agreed', { label: 'Compact', user: DANA, comment: 'Same' })).toMatchObject({ kind: 'ok', status: 'answered' });
+	expect(g.body(asked)).toEqual(seats(row(b('Compact'), `${b('Dana 💬')}, ${b('Eli 💬')}`), said(`${b('Dana 💬')}: “Same”`), said(`${b('Eli 💬')}: “More air”`), row(b('Wide'))));
+	expect(g.buttons(asked).map((button) => button.text)).toEqual(['✓ Compact', 'Wide']);
+	await g.chat.flush();
+	expect(g.delivered).toEqual([{ kind: 'answered', ref: 'agreed', seq: 1, answer: { kind: 'choice', index: 0, label: 'Compact', comment: 'Same', entered: true }, by: { id: DANA }, at: expect.any(Number), votes: [vote], delivery: 'agreed:1' }]);
+
+	const edits = g.server.calls('editMessageText').length;
+	expect(await g.chat.pick('agreed', { label: 'Compact', user: DANA, comment: 'Same' })).toMatchObject({ kind: 'ok', status: 'answered' });
+	await g.chat.flush();
+	expect([g.server.calls('editMessageText').length, g.delivered.length]).toEqual([edits, 1]);
+
+	expect(await g.tap(asked, 0, { user: ELI, name: 'Eli' })).toEqual({ kind: 'vote', ref: 'agreed', by: { id: ELI }, answer: { kind: 'choice', index: 0, label: 'Compact' }, at: expect.any(Number) });
+	expect(await g.tap(asked, 0, { name: 'Dana' })).toMatchObject({ kind: 'answered', seq: 2, answer: { kind: 'choice', index: 0, label: 'Compact' } });
+	const waited = await g.chat.wait('agreed', { seconds: 0 });
+	expect(JSON.stringify([waited.answer, waited.votes])).not.toContain('entered');
+	expect(g.body(asked)).toEqual(seats(row(b('Compact'), `${b('Dana')}, ${b('Eli')}`), row(b('Wide'))));
+	await g.chat.pick('agreed', { label: 'Compact', user: ELI });
+	expect(JSON.stringify((await g.chat.wait('agreed', { seconds: 0 })).votes)).not.toContain('entered');
+});
+
+test('an entered choice shows in the view with its mark and its comment until the person picks there, and a closed table keeps the mark', async () => {
+	const g = await group();
+	named(g);
+	const asked = sentOf(await g.chat.send(choice(QUESTION, OPTIONS, { view: g.view, in: 'view' }), { ref: 'seen' }));
+	expect(await g.chat.pick('seen', { label: 'Wide', user: ELI, comment: 'Cleaner' })).toMatchObject({ kind: 'ok', status: 'answered' });
+	expect((await g.opened('seen')).picks).toEqual([
+		{ by: 'Eli 💬', label: 'Wide', comment: 'Cleaner' },
+		{ by: 'Dana', label: 'Not yet' },
+	]);
+	await g.pick('seen', 1, 1, { userId: ELI, name: 'Eli', comment: 'Cleaner' });
+	expect((await g.opened('seen')).picks).toEqual([
+		{ by: 'Eli S', label: 'Wide', comment: 'Cleaner' },
+		{ by: 'Dana', label: 'Not yet' },
+	]);
+	await g.chat.pick('seen', { label: 'Wide', user: DANA });
+	await g.chat.close('seen', { markdown: 'Wide ships.' });
+	expect(g.body(asked)).toEqual(settled('Wide ships.', row(b('✓ Wide'), `${b('Dana 💬')}, ${b('Eli S')}`)));
+});
+
+test('the name of an entered choice comes from the question, else from Telegram within its limit, else it is the id', async () => {
+	const g = await group();
+	const shownFor = async (ref: string, user: number) => {
+		await g.chat.pick(ref, { label: 'Wide', user });
+		const question = await g.chat.get(ref);
+		return question?.status === 'answered' ? question.by : undefined;
+	};
+	const tapped = sentOf(await g.chat.send(choice(QUESTION, PLAIN), { ref: 'tapped' }));
+	await g.tap(tapped, 0, { user: ELI, name: 'Eli from the tap' });
+	const requests = () => g.server.calls('getChatMember').length;
+	const before = requests();
+	expect(await shownFor('tapped', ELI)).toEqual({ id: ELI, name: 'Eli from the tap' });
+	expect(requests()).toBe(before);
+
+	await g.chat.send(choice(QUESTION, PLAIN), { ref: 'fetched' });
+	g.server.setMember(ELI, 'Eli');
+	expect(await shownFor('fetched', ELI)).toEqual({ id: ELI, name: 'Eli' });
+	expect(await shownFor('fetched', DANA)).toEqual({ id: DANA });
+
+	const asked = sentOf(await g.chat.send(choice(QUESTION, PLAIN), { ref: 'stalled' }));
+	const release = g.server.stall('getChatMember');
+	const started = performance.now();
+	expect(await shownFor('stalled', ELI)).toEqual({ id: ELI });
+	expect(performance.now() - started).toBeLessThan(10_000);
+	expect(g.body(asked)).toEqual(seats(row(b('Compact')), row(b('Wide'), b(`${ELI} 💬`))));
+	release();
+});
+
+test('a choice that cannot be entered or taken out is refused with its reason, and nothing changes', async () => {
+	const clock = { now: Date.now() };
+	const g = await group({ now: () => clock.now });
+	const send = async (ref: string, spec: Spec, options = {}) => sentOf(await g.chat.send(spec, { ref, ...options }));
+	await send('open', choice(QUESTION, PLAIN));
+	await send('typed', text(QUESTION));
+	await send('closed', choice(QUESTION, PLAIN));
+	await g.chat.pick('closed', { label: 'Wide', user: ELI });
+	await g.chat.close('closed');
+	await send('expired', choice(QUESTION, PLAIN), { expiresAt: clock.now + 1_000 });
+	await g.chat.pick('expired', { label: 'Wide', user: ELI });
+	const once = await send('once', choice(QUESTION, PLAIN, { once: true }));
+	await g.tap(once, 0, { name: 'Dana' });
+	g.server.fail('sendRichMessage', { status: 502 });
+	await g.chat.send(choice(QUESTION, PLAIN), { ref: 'lost' });
+	clock.now += 1_000;
+
+	const refs = ['open', 'typed', 'closed', 'expired', 'once', 'lost'];
+	const state = async () => JSON.stringify([await Promise.all(refs.map((ref) => g.chat.get(ref))), g.server.calls('editMessageText').length]);
+	const before = await state();
+	const cases: [string, string, number | undefined, string, string][] = [
+		['nosuch', 'Wide', ELI, 'unknown-ref', 'nosuch'],
+		['typed', 'Wide', ELI, 'shape', 'text answer'],
+		['closed', 'Compact', ELI, 'closed', 'is closed'],
+		['expired', 'Compact', ELI, 'closed', 'is closed'],
+		['lost', 'Wide', ELI, 'unconfirmed-message', 'no message'],
+		['open', 'Wide', 113, 'forbidden', '111, 112'],
+		['open', 'Wide', undefined, 'shape', '111, 112'],
+		['open', 'wide', ELI, 'shape', '"Compact", "Wide"'],
+		['once', 'Wide', ELI, 'closed', 'one answer'],
+	];
+	for (const [ref, label, user, code, reason] of cases) {
+		const at = user !== undefined ? { user } : {};
+		expect(await g.chat.pick(ref, { label, ...at }), `pick ${ref}`).toMatchObject({ kind: 'refused', code, reason: expect.stringContaining(reason) });
+		if (label === 'wide' || ref === 'once') continue;
+		expect(await g.chat.unpick(ref, at), `unpick ${ref}`).toMatchObject({ kind: 'refused', code });
+	}
+	for (const comment of [' ', 'x'.repeat(2_001)]) expect(await g.chat.pick('open', { label: 'Wide', user: ELI, comment })).toMatchObject({ kind: 'refused', code: 'shape' });
+	expect(await g.chat.unpick('once', { user: DANA })).toMatchObject({ kind: 'refused', code: 'shape', reason: expect.stringContaining('stays') });
+	expect(await g.chat.unpick('open', { user: ELI })).toMatchObject({ kind: 'refused', code: 'shape' });
+	expect(await state()).toBe(before);
+});
+
+test('an entered choice of a once question ends it, and taking it out opens it again', async () => {
+	const g = await group();
+	named(g);
+	const asked = sentOf(await g.chat.send(choice(QUESTION, PLAIN, { once: true }), { ref: 'single' }));
+	await g.chat.pick('single', { label: 'Wide', user: ELI });
+	expect(g.body(asked)).toEqual(seats(row(b('Compact')), row(b('Wide'), b('Eli 💬'))));
+	expect(await g.tap(asked, 0, { name: 'Dana' })).toEqual({ kind: 'stale', reason: 'repeat' });
+	expect(await g.chat.unpick('single', { user: ELI })).toMatchObject({ kind: 'ok', status: 'pending' });
+	expect(g.body(asked)).toEqual(seats(row(b('Compact')), row(b('Wide')), row('Not yet', 'Dana, Eli')));
+	expect(g.buttons(asked)).toEqual(PLAIN.map(({ label }) => ({ text: label, callback_data: expect.any(String) })));
+	expect(await g.tap(asked, 0, { name: 'Dana' })).toMatchObject({ kind: 'answered', seq: 2 });
+});
+
+test('an entered choice that is taken out leaves the choices of the others, runs no command for one that was delivered, and the next one has a new key', async () => {
+	const g = await group();
+	const keys = () => g.delivered.map(({ delivery, by }) => [delivery, by.id]);
+	const asked = sentOf(await g.chat.send(choice(QUESTION, PLAIN), { ref: 'back' }));
+	await g.tap(asked, 0, { user: ELI, name: 'Eli' });
+	await g.chat.flush();
+	await g.chat.pick('back', { label: 'Wide', user: DANA });
+	await g.chat.flush();
+	expect(keys()).toEqual([['back:1', ELI], ['back:2', DANA]]);
+	expect(await g.chat.unpick('back', { user: DANA })).toMatchObject({ kind: 'ok', status: 'answered' });
+	const left = await g.chat.wait('back', { seconds: 0 });
+	expect(left).toMatchObject({ status: 'answered', answer: { label: 'Compact' }, by: { id: ELI } });
+	expect(left).not.toHaveProperty('votes');
+	expect(g.body(asked)).toEqual(seats(row(b('Compact'), b('Eli')), row(b('Wide'))));
+	expect(g.buttons(asked).map((button) => button.text)).toEqual(['✓ Compact', 'Wide']);
+	await g.chat.flush();
+	expect(keys()).toHaveLength(2);
+	expect(await g.chat.unpick('back', { user: ELI })).toMatchObject({ kind: 'refused', code: 'shape' });
+	await g.tap(asked, 1, { name: 'Dana' });
+	await g.chat.flush();
+	expect(keys().slice(2)).toEqual([['back:3', DANA]]);
+});
+
+test('without another choice that answers, the question is pending again and keeps its votes', async () => {
+	const g = await group();
+	const asked = sentOf(await g.chat.send(choice(QUESTION, PLAIN, { decider: DANA }), { ref: 'again' }));
+	await g.tap(asked, 0, { user: ELI, name: 'Eli' });
+	await g.chat.pick('again', { label: 'Wide', user: DANA });
+	expect(await g.chat.unpick('again', { user: DANA })).toMatchObject({ kind: 'ok', status: 'pending' });
+	const waited = await g.chat.wait('again', { seconds: 0 });
+	expect(waited).toMatchObject({ status: 'pending', votes: [{ by: { id: ELI }, answer: { label: 'Compact' } }] });
+	expect(waited).not.toHaveProperty('answer');
+	await g.chat.flush();
+	expect(g.delivered).toEqual([]);
+	await g.chat.pick('again', { label: 'Wide', user: ELI });
+	await g.chat.unpick('again', { user: ELI });
+	expect(await g.chat.wait('again', { seconds: 0 })).not.toHaveProperty('votes');
+	await g.tap(asked, 1, { name: 'Dana' });
+	await g.chat.flush();
+	expect(g.delivered.map(({ delivery }) => delivery)).toEqual(['again:2']);
+});
+
+test('a choice of somebody else that was never delivered is delivered once the entered one after it is taken out, also while the entered one is on its way', async () => {
+	let release = () => {};
+	const hanging = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+	const seen: [string, number][] = [];
+	const g = await group({
+		onAnswer: async ({ delivery, by }) => {
+			seen.push([delivery, by.id]);
+			if (seen.length === 1) await hanging;
+		},
+	});
+	const asked = sentOf(await g.chat.send(choice(QUESTION, PLAIN), { ref: 'owed' }));
+	await g.tap(asked, 0, { user: ELI, name: 'Eli' });
+	await g.chat.pick('owed', { label: 'Wide', user: DANA });
+	const flushing = g.chat.flush();
+	while (seen.length === 0) await Bun.sleep(5);
+	await g.chat.unpick('owed', { user: DANA });
+	release();
+	await flushing;
+	await g.chat.flush();
+	expect(seen).toEqual([['owed:2', DANA], ['owed:3', ELI]]);
+});
+
+test('in a private chat a choice is entered without naming the user, and the message shows it like a tap', async () => {
+	const g = await group({ chat: DANA, allow: [DANA] });
+	const asked = sentOf(await g.chat.send(choice(QUESTION, OPTIONS, { view: g.view, in: 'view' }), { ref: 'own' }));
+	expect(await g.chat.pick('own', { label: 'Wide' })).toMatchObject({ kind: 'ok', status: 'answered' });
+	expect(g.body(asked)).toEqual(QUESTION);
+	expect(g.buttons(asked)).toMatchObject([{ text: '✓ Wide', style: 'success' }]);
+	expect(await g.chat.unpick('own')).toMatchObject({ kind: 'ok', status: 'pending' });
+	expect(g.buttons(asked)).toMatchObject([{ text: defaultLabels.view }]);
+	expect(await g.pick('own', 0, 1)).toBe(200);
+	expect(await g.chat.wait('own', { seconds: 0 })).toMatchObject({ status: 'answered', answer: { label: 'Compact' } });
+});

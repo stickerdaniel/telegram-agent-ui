@@ -1,4 +1,4 @@
-export { type Chat, type ChatIO, createChat, type Delivered, type SendOptions, type Waited } from './chat/create.ts';
+export { type Chat, type ChatIO, createChat, type Delivered, type PickOptions, type SendOptions, type Waited } from './chat/create.ts';
 export { choice, type ChoiceExtras, type Extras, message, text, yesNo } from './core/builders.ts';
 export { classify } from './core/classify.ts';
 export { mergeLabels } from './core/labels.ts';
@@ -36,6 +36,7 @@ export {
 	type StoredChoice,
 	type StoredContent,
 	type StoredView,
+	type StoredVote,
 	TokenRefused,
 	type Update,
 	type User,

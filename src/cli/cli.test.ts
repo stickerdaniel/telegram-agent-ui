@@ -874,3 +874,49 @@ test('in a group two people choose, reply and decide: every command gets the use
 	listening.child.kill('SIGTERM');
 	await listening.result();
 });
+
+test('in a group a thumbs-up on the words of another person reaches the agent, which enters the choice with pick and takes it out with --clear', async () => {
+	const at = await machine();
+	await writeConfig(at.env, { ...CONFIG, chat: GROUP, users: [111, 112], apiUrl: at.server.url }, TOKEN);
+	const listening = await listener(at, ['--on-answer', 'cat >> answers.jsonl', '--on-message', 'cat >> messages.jsonl']);
+	const asked = await run(at, ['ask', '-o', 'Top tabs', '-o', 'Side tabs', '--decider', '111', file(at, 'q.md', 'Which tabs ship?')]);
+	const ref = String(asked.out.ref);
+	const message = lastMessage(at);
+	at.server.reply(message, 'Side tabs, cleaner', { user: 112, name: 'Eli' });
+	const [said] = await lines(at, 'messages.jsonl', 1);
+	const reaction = { chat: { id: GROUP, type: 'supergroup', title: 'Crew' }, user: { id: 111, is_bot: false, first_name: 'Dana' }, date: 1, old_reaction: [], new_reaction: [{ type: 'emoji', emoji: '👍' }] };
+	at.server.push({ message_reaction: { ...reaction, message_id: said?.message } });
+	at.server.push({ message_reaction: { ...reaction, message_id: message } });
+	expect((await lines(at, 'messages.jsonl', 3)).slice(1)).toEqual([
+		{ kind: 'reaction', message: said?.message, by: { id: 111 }, emoji: ['👍'] },
+		{ kind: 'reaction', message, by: { id: 111 }, emoji: ['👍'], ref },
+	]);
+
+	const vote = { by: { id: 112 }, answer: { kind: 'choice', index: 1, label: 'Side tabs', comment: 'cleaner', entered: true }, at: expect.any(Number) };
+	const sent = { chat: GROUP, message, files: [], ref };
+	expect(await run(at, ['pick', ref, '-o', 'Side tabs', '--user', '112', '--comment', 'cleaner'])).toMatchObject({ code: 0, out: { sent, ref, status: 'pending', warnings: [] } });
+	expect(await run(at, ['pick', ref, '-o', 'Side tabs', '--user', '111'])).toMatchObject({ code: 0, out: { ref, status: 'answered' } });
+	const [answer] = await lines(at, 'answers.jsonl', 1);
+	expect(answer).toEqual({ kind: 'answered', ref, seq: 1, answer: { kind: 'choice', index: 1, label: 'Side tabs', entered: true }, by: { id: 111 }, at: expect.any(Number), votes: [vote], delivery: `${ref}:1` });
+	expect((await run(at, ['wait', ref, '--seconds', '0'])).out).toMatchObject({ status: 'answered', answer: { label: 'Side tabs', entered: true }, by: { id: 111 }, votes: [vote] });
+
+	expect(await run(at, ['pick', ref, '--user', '111', '--clear'])).toMatchObject({ code: 0, out: { ref, status: 'pending' } });
+	const cleared = (await run(at, ['wait', ref, '--seconds', '0'])).out;
+	expect(cleared).toMatchObject({ status: 'pending', votes: [vote] });
+	at.server.tap(message, 0, { name: 'Dana' });
+	expect((await lines(at, 'answers.jsonl', 2))[1]).toMatchObject({ seq: 2, answer: { kind: 'choice', index: 0, label: 'Top tabs' }, delivery: `${ref}:2` });
+
+	const refusals: [string[], number, Record<string, unknown>][] = [
+		[['pick', ref, '-o', 'Bottom tabs', '--user', '112'], EXIT.refused, { code: 'shape', message: expect.stringContaining('"Top tabs", "Side tabs"') }],
+		[['pick', ref, '-o', 'Top tabs'], EXIT.refused, { code: 'shape' }],
+		[['pick', ref, '-o', 'Top tabs', '--user', '113'], EXIT.refused, { code: 'forbidden' }],
+		[['pick', ref, '--user', '111', '--clear'], EXIT.refused, { code: 'shape', message: expect.stringContaining('stays') }],
+		[['pick', 'nosuch', '-o', 'Top tabs', '--user', '112'], EXIT.refused, { code: 'unknown-ref' }],
+		[['pick', ref, '--user', '112'], EXIT.usage, { error: 'usage' }],
+		[['pick', ref, '-o', 'Top tabs', '--user', '112', '--clear'], EXIT.usage, { error: 'usage' }],
+		[['pick', ref, '--comment', 'x', '--user', '112', '--clear'], EXIT.usage, { error: 'usage' }],
+	];
+	for (const [args, code, out] of refusals) expect(await run(at, args), args.join(' ')).toMatchObject({ code, out });
+	listening.child.kill('SIGTERM');
+	await listening.result();
+});

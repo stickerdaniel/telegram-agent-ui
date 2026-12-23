@@ -18,9 +18,10 @@ export type Attachment = { path: string; as?: 'photo' | 'video' | 'document'; ca
 
 export type Sent = { chat: number; topic?: number; message: number; files: number[]; ref?: string; view?: { id: string; origin: string } };
 
-export type Answer = { kind: 'choice'; index: number; label: string; value?: string; comment?: string } | { kind: 'text'; text: string };
+export type Answer = { kind: 'choice'; index: number; label: string; value?: string; comment?: string; entered?: true } | { kind: 'text'; text: string };
 export type User = { id: number; name?: string };
 export type Vote = { by: User; answer: Extract<Answer, { kind: 'choice' }>; at: number };
+export type StoredVote = Vote & { seq?: number };
 export type ShownPick = { by: string; label: string; comment?: string };
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 
@@ -37,7 +38,7 @@ export type Question = {
 	applied: string[];
 	shown: { want: number; done: number; failures: number; retryAt?: number; recheckAt?: number; error?: string };
 	delivery: { seq: number; attempts: number; error?: string };
-	votes?: Vote[];
+	votes?: StoredVote[];
 	people?: User[];
 	recommended?: number;
 	meta?: Json;
@@ -61,7 +62,8 @@ export type QuestionEvent =
 	| { type: 'close'; body?: Body }
 	| { type: 'shown'; want: number; outcome: CallClass }
 	| { type: 'delivered'; seq: number; error?: string }
-	| { type: 'choice'; id: string; user: User; index: number; at: number; comment?: string };
+	| { type: 'choice'; id: string; user: User; index: number; at: number; comment?: string; entered?: true }
+	| { type: 'clear'; user: number };
 
 export type ChoiceBinding = { options: { index: number; label: string; tab: string }[]; once: boolean; expiresAt?: number; closed?: boolean; desk?: true };
 export type StoredChoice = { key: string; view: string; ref: string; id: string; index: number; user: User; at: number; desk?: true; comment?: string };
@@ -86,7 +88,7 @@ export type Outcome =
 	| { kind: 'partial'; sent: Sent; ref?: string; failed: { step: number; class: 'refused' | 'uncertain'; reason: string }; warnings: Warning[] }
 	| {
 			kind: 'refused';
-			code: 'shape' | 'guard' | 'unknown-ref' | 'ref-conflict' | 'closed' | 'origin' | 'chat' | 'no-listener' | 'busy' | 'server' | 'token' | 'outside-roots' | 'secret-file' | 'publish-root' | 'view-host';
+			code: 'shape' | 'guard' | 'unknown-ref' | 'unconfirmed-message' | 'ref-conflict' | 'forbidden' | 'closed' | 'origin' | 'chat' | 'no-listener' | 'busy' | 'server' | 'token' | 'outside-roots' | 'secret-file' | 'publish-root' | 'view-host';
 			reason: string;
 	  }
 	| { kind: 'uncertain'; ref?: string; reason: string };

@@ -5,7 +5,7 @@ import { checkLabels } from './labels.ts';
 import { deciderOf, identity, isShared, placed, votesOf } from './people.ts';
 import { bodyLike, inView } from './render.ts';
 import { CHOICE_ID, checkQuestionBody, checkSpec, metaIssue, sameForm } from './shape.ts';
-import { type Answer, type Body, type Call, type CallClass, defaultLabels, type Handled, type Labels, type Question, type QuestionEvent, type Sent, ShapeError, type User, type Vote } from './types.ts';
+import { type Answer, type Body, type Call, type CallClass, defaultLabels, type Handled, type Labels, type Question, type QuestionEvent, type Sent, ShapeError, type StoredVote, type User, type Vote } from './types.ts';
 
 export const APPLIED_WINDOW = 32;
 export const EDIT_FAILURES = 10;
@@ -104,17 +104,31 @@ type Taking = Extract<Question, { status: 'open' | 'answered' }>;
 type Choice = Vote['answer'];
 
 function take(question: Taking, answer: Choice, by: User, now: number, key: string): { question: Question; handled: Handled } {
-	const others = (question.votes ?? []).filter((other) => other.by.id !== by.id);
+	const others: StoredVote[] = (question.votes ?? []).filter((other) => other.by.id !== by.id);
 	if (!decides(question, by)) {
 		const vote: Vote = { by, answer, at: now };
 		return { question: { ...question, votes: [...others, vote], applied: remember(question.applied, key), shown: raise(question.shown) }, handled: { kind: 'vote', ref: question.ref, ...vote, by: identity(question, by) } };
 	}
 	if (isShared(question) && question.status === 'answered' && question.answer.kind === 'choice' && question.by.id !== by.id) {
-		others.push({ by: question.by, answer: question.answer, at: question.answeredAt });
+		others.push({ by: question.by, answer: question.answer, at: question.answeredAt, seq: question.seq });
 	}
 	const { votes: _votes, ...rest } = answered(question, answer, by, now, key);
 	const next = { ...rest, ...(others.length > 0 ? { votes: others } : {}) };
 	return { question: { ...next, shown: raise(question.shown) }, handled: handledAnswer(next) };
+}
+
+function clear(question: Question, user: number): Question {
+	if (question.status !== 'open' && question.status !== 'answered') return question;
+	const { votes: held = [], ...rest } = question;
+	const votes = held.filter((vote) => vote.by.id !== user || !vote.answer.entered);
+	const keeping = (left: StoredVote[]) => ({ ...(left.length > 0 ? { votes: left } : {}), shown: raise(question.shown) });
+	if (rest.status === 'open' || rest.by.id !== user || rest.answer.kind !== 'choice' || !rest.answer.entered) return votes.length === held.length ? question : { ...rest, ...keeping(votes) };
+	const { answer: _answer, by: _by, answeredAt: _answeredAt, previous: _previous, ...open } = rest;
+	const last = deciderOf(question.spec) === undefined ? votes.pop() : undefined;
+	if (!last) return { ...open, status: 'open', delivery: { seq: question.seq, attempts: 0 }, ...keeping(votes) };
+	const owed = (last.seq ?? 0) > question.delivery.seq;
+	const seq = owed ? question.seq + 1 : question.seq;
+	return { ...open, status: 'answered', answer: last.answer, by: last.by, answeredAt: last.at, seq, delivery: { seq: owed ? question.delivery.seq : seq, attempts: 0 }, ...keeping(votes) };
 }
 
 const decides = (question: Taking, by: User) => [undefined, by.id].includes(deciderOf(question.spec));
@@ -145,7 +159,7 @@ function tap(question: Question, callback: CallbackQuery, now: number, labels: L
 	if (current.applied.includes(key)) return stale(current, 'repeat', []);
 	const user = userOf(callback.from);
 	const last = lastOf(current, user);
-	if ((current.status === 'answered' && current.spec.answer.once) || (last?.kind === 'choice' && last.index === at.button)) {
+	if ((current.status === 'answered' && current.spec.answer.once) || (last?.kind === 'choice' && last.index === at.button && !last.entered)) {
 		return stale(current, 'repeat', toast(callback, labels.repeat));
 	}
 	const answer: Choice = { kind: 'choice', index: at.button, label: option.label, ...(option.value !== undefined ? { value: option.value } : {}) };
@@ -171,15 +185,15 @@ function reply(question: Question, message: Message, now: number, labels: Labels
 
 function choose(question: Question, event: Extract<QuestionEvent, { type: 'choice' }>, now: number): Result {
 	const { answer } = question.spec;
-	const option = answer.type === 'choice' && answer.in === 'view' ? answer.options[event.index] : undefined;
+	const option = answer.type === 'choice' && (answer.in === 'view' || event.entered) ? answer.options[event.index] : undefined;
 	if (!option) return stale(question, 'unknown', []);
 	if (!question.allow.includes(event.user.id)) return stale(question, 'forbidden', []);
 	if (question.status === 'closed' || question.status === 'sending') return stale(question, 'closed', []);
 	const key = `view:${event.id}`;
 	if (question.applied.includes(key)) return stale(question, 'repeat', []);
 	const last = lastOf(question, event.user);
-	if ((question.status === 'answered' && answer.once) || (last?.kind === 'choice' && last.index === event.index && last.comment === event.comment)) return stale(question, 'repeat', []);
-	const picked: Choice = { kind: 'choice', index: event.index, label: option.label, ...(option.value !== undefined ? { value: option.value } : {}), ...(event.comment !== undefined ? { comment: event.comment } : {}) };
+	if ((question.status === 'answered' && answer.once) || (last?.kind === 'choice' && last.index === event.index && last.comment === event.comment && (event.entered || !last.entered))) return stale(question, 'repeat', []);
+	const picked: Choice = { kind: 'choice', index: event.index, label: option.label, ...(option.value !== undefined ? { value: option.value } : {}), ...(event.comment !== undefined ? { comment: event.comment } : {}), ...(event.entered ? { entered: true } : {}) };
 	const user: User = { id: event.user.id, ...(event.user.name !== undefined ? { name: event.user.name } : {}) };
 	return { ...take(question, picked, user, now, key), calls: [] };
 }
@@ -307,6 +321,9 @@ function checkEvent(event: QuestionEvent): void {
 			if (!isString(event.id) || !CHOICE_ID.test(event.id)) refuse('a choice id is 22 base64url characters');
 			if (!isUser(event.user) || !isNat(event.index) || !isNat(event.at)) refuse('the choice event breaks its type');
 			return;
+		case 'clear':
+			if (!isInt(event.user)) refuse('the user of the clear is not an integer');
+			return;
 	}
 }
 
@@ -371,5 +388,7 @@ export function reduce(question: Question | undefined, event: QuestionEvent, ctx
 			return { question: delivered(current, event), calls: [] };
 		case 'choice':
 			return choose(current, event, ctx.now);
+		case 'clear':
+			return { question: clear(current, event.user), calls: [] };
 	}
 }
