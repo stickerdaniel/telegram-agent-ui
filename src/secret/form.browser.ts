@@ -618,6 +618,20 @@ describe('the form', () => {
 		expect(await opened.page.getByRole('button', { name: 'Show 2FA code' }).count()).toBe(0);
 	});
 
+	test('a shown value hides when the page goes to the background, and stays in its field', async () => {
+		const opened = await openPage(linkOf(await newForm(SPEC, Date.now())), { before: answered({ state: 'offline' }) });
+		await opened.password.fill('made-up');
+		await opened.page.getByRole('button', { name: 'Show Password', pressed: false }).tap();
+		await opened.page.getByRole('button', { name: 'Show Password', pressed: true }).waitFor();
+		await opened.password.evaluate(() => {
+			Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+			document.dispatchEvent(new Event('visibilitychange'));
+		});
+		await opened.page.getByRole('button', { name: 'Show Password', pressed: false }).waitFor();
+		expect(await opened.password.getAttribute('type')).toBe('password');
+		expect(await opened.password.inputValue()).toBe('made-up');
+	});
+
 	test('password managers, codes from a message and the right keys reach each field', async () => {
 		const url = await formOf([
 			{ name: 'email', label: 'Email' },

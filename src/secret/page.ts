@@ -219,6 +219,9 @@ function show({ input, eye }, on) {
 	eye.setAttribute('aria-pressed', String(on));
 	if (document.activeElement === input) input.setSelectionRange(from, to);
 }
+function conceal() {
+	for (const entry of fields) if (entry.field.secret) show(entry, false);
+}
 function sync() {
 	const typed = fields.some(({ input }) => input.value !== '');
 	if (typed !== guarded) telegram('web_app_setup_closing_behavior', { need_confirmation: typed });
@@ -370,7 +373,7 @@ function draw(view, request) {
 	drawn = name;
 	if (request && fields.length === 0) build(request);
 	const filling = view.name === 'done' && $('view').dataset.state === 'sending';
-	if (view.name === 'sending') for (const entry of fields) if (entry.field.secret) show(entry, false);
+	if (view.name === 'sending') conceal();
 	if (isFinal(view)) for (const { input } of fields) input.value = '';
 	if (!filling) return paint(view, request);
 	$('view').dataset.full = '';
@@ -395,6 +398,9 @@ $('close').textContent = labels.secretClose;
 $('close').addEventListener('click', () => telegram('web_app_close'));
 $('page').addEventListener('scroll', shade, { passive: true });
 $('stack').addEventListener('focusin', reveal);
+document.addEventListener('visibilitychange', () => {
+	if (document.visibilityState === 'hidden') conceal();
+});
 $('form').addEventListener('submit', (event) => {
 	event.preventDefault();
 	send();
