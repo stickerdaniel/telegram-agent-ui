@@ -63,9 +63,11 @@ export function fakeRelay(options: { formats?: unknown[] } = {}) {
 	};
 }
 
+const zombie = (pid: number) => process.platform === 'linux' && /\) Z /.test(readFileSync(`/proc/${pid}/stat`, 'utf8'));
+
 export const alive = (pid: number) => {
 	try {
-		return process.kill(pid, 0);
+		return process.kill(pid, 0) && !zombie(pid);
 	} catch {
 		return false;
 	}
