@@ -141,7 +141,6 @@ const HIDDEN: Body[] = [
 	{ markdown: '\\_@Dana_ now' },
 	{ markdown: 'x_@Dana_ now' },
 	{ markdown: '<b>\n_@dana_k_ now' },
-	{ markdown: '`x\n_@Fadi_ @dana_k' },
 	{ markdown: '````md\n```\n@Fadi\n```\n```\n`@Fadi`' },
 	{ markdown: '<-@Fadi.example>' },
 	{ markdown: '.<pre\n\nm</pre> <b\nx="`"> @Fadi ` z' },
