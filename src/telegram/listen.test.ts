@@ -17,7 +17,7 @@ import { fileStore } from '../store/file.ts';
 import { memoryStore } from '../store/memory.ts';
 import { type FakeBotApi, fakeBotApi, TOKEN } from './fake-server.ts';
 import { fetchCall } from './fetch.ts';
-import { type Inbound, KEEP_CLOSED, LISTEN, listen, type ListenOptions, type Stopped } from './listen.ts';
+import { type Inbound, KEEP_CLOSED, LISTEN, listen, type ListenOptions, parseCursor, POLL_TIMEOUT, type Stopped } from './listen.ts';
 import { parseStoredMessage } from './messages.ts';
 
 PACING.interval = 0;
@@ -79,6 +79,9 @@ function start(
 	};
 }
 
+const longPoll = (server: FakeBotApi) => server.waitFor('getUpdates', (poll) => poll.payload.timeout === POLL_TIMEOUT);
+const cursorAfter = (store: Store, id: number) => until(async () => parseCursor(await store.get('cursor'))?.offset === id + 1, `the cursor after update ${id}`);
+
 test('a tap answers the question, shows the mark, moves the cursor and reaches onAnswer', async () => {
 	const { server, store, chat, delivered, stop } = start();
 	const sent = await chat.send(SPEC, { ref: 'q1' });
@@ -89,12 +92,23 @@ test('a tap answers the question, shows the mark, moves the cursor and reaches o
 	expect(delivered[0]).toMatchObject({ ref: 'q1', seq: 1, answer: { kind: 'choice', index: 1, label: 'Wait' }, delivery: 'q1:1' });
 	expect(server.messages.get(1001)?.reply_markup).toEqual({ inline_keyboard: [[{ text: 'Merge', callback_data: 'q:q1:0' }], [{ text: '✓ Wait', callback_data: 'q:q1:1', style: 'success' }]] });
 	expect(server.calls('answerCallbackQuery')[0]?.payload).toMatchObject({ text: '✓ Wait' });
-	await until(async () => isRecord(await store.get('cursor')), 'the cursor');
-	expect(await store.get('cursor')).toMatchObject({ v: 1, offset: update.update_id + 1 });
+	await cursorAfter(store, update.update_id);
 	await until(() => server.calls('getUpdates').some((call) => call.payload.offset === update.update_id + 1), 'a poll with the new offset');
-	for (const poll of server.calls('getUpdates')) expect(poll.payload).toMatchObject({ timeout: 50, allowed_updates: ['message', 'callback_query'] });
+	const [first, ...later] = server.calls('getUpdates').map((poll) => poll.payload);
+	expect(first).toMatchObject({ timeout: 0, allowed_updates: ['message', 'callback_query'] });
+	for (const payload of later) expect(payload).toMatchObject({ timeout: 50, allowed_updates: ['message', 'callback_query'] });
 	expect(await stop()).toEqual({ reason: 'signal' });
 	expect(await store.get('listener')).toMatchObject({ v: 1, stopped: 'signal' });
+});
+
+test('a listener that starts again in a quiet chat has an answered poll within seconds, not after a whole long poll', async () => {
+	const before = start();
+	await longPoll(before.server);
+	await before.stop();
+	const restarted = Date.now();
+	const { store } = start({ store: before.store });
+	const polled = async () => parseListener(await store.get('listener'))?.polled ?? 0;
+	await until(async () => (await polled()) >= restarted, 'the first answered poll', 5_000);
 });
 
 test('a text reply answers a text question', async () => {
@@ -130,28 +144,29 @@ test('the cursor moves only after handle: an update whose handle failed is fetch
 	expect(failed).toBe(true);
 	expect(logs.some((line) => line.includes(`update ${update.update_id} failed and is fetched again`))).toBe(true);
 	expect(parseQuestion(await store.get('q:q1'))).toMatchObject({ status: 'answered', seq: 1 });
-	await until(async () => isRecord(await store.get('cursor')), 'the cursor');
-	expect(await store.get('cursor')).toMatchObject({ offset: update.update_id + 1 });
+	await cursorAfter(store, update.update_id);
 });
 
 test('a second listener on one store gets no lease and never polls', async () => {
 	const store = memoryStore({ lockWait: 300 });
 	const first = start({ store });
-	await first.server.waitFor('getUpdates');
+	await longPoll(first.server);
+	const polls = first.server.calls('getUpdates').length;
 	const second = start({ store, server: first.server });
 	expect(await second.running).toMatchObject({ reason: 'lease' });
-	expect(first.server.calls('getUpdates')).toHaveLength(1);
+	expect(first.server.calls('getUpdates')).toHaveLength(polls);
 	expect(first.server.calls('getWebhookInfo')).toHaveLength(1);
 	expect(await first.stop()).toEqual({ reason: 'signal' });
 });
 
 test('a 409 from a newer poll stops the listener, which never polls again', async () => {
 	const { server, running, store } = start();
-	await server.waitFor('getUpdates');
+	await longPoll(server);
+	const polls = server.calls('getUpdates').length;
 	await fetchCall({ token: TOKEN, apiUrl: server.url })({ method: 'getUpdates', payload: { timeout: 0 } });
 	expect(await running).toMatchObject({ reason: 'conflict', message: expect.stringContaining('terminated by other getUpdates request') });
 	await Bun.sleep(LISTEN.pause * 6);
-	expect(server.calls('getUpdates')).toHaveLength(2);
+	expect(server.calls('getUpdates')).toHaveLength(polls + 1);
 	expect(await store.get('listener')).toMatchObject({ stopped: 'conflict' });
 });
 
@@ -163,10 +178,11 @@ test('a webhook stops the listener at the start and when it appears later', asyn
 	expect(atStart.calls('getUpdates')).toHaveLength(0);
 
 	const later = start();
-	await later.server.waitFor('getUpdates');
+	await longPoll(later.server);
+	const polls = later.server.calls('getUpdates').length;
 	later.server.setWebhook('https://hooks.example.com/secret');
 	expect(await later.running).toMatchObject({ reason: 'webhook' });
-	expect(later.server.calls('getUpdates')).toHaveLength(1);
+	expect(later.server.calls('getUpdates')).toHaveLength(polls);
 });
 
 test('a rejected token stops the listener, at the start and in handle', async () => {
@@ -467,9 +483,9 @@ test('an ignored message from an allowed user reaches onMessage with the ref of 
 	server.say('plain words');
 	await until(() => messages.length === 3, 'three forwarded messages');
 	expect(messages).toEqual([
-		{ kind: 'message', message: 1002, text: 'Merge after the release', replyTo: 1001, ref: 'q1', files: [] },
-		{ kind: 'forward', message: 4000, forwarded: { origin: { type: 'hidden_user', sender_user_name: 'A', date: 1 }, text: 'forwarded words', links: [], files: [] } },
-		{ kind: 'message', message: 1004, text: 'plain words', files: [] },
+		{ kind: 'message', message: 1002, by: { id: 111, name: 'Dana' }, text: 'Merge after the release', replyTo: 1001, ref: 'q1', files: [] },
+		{ kind: 'forward', message: 4000, by: { id: 111, name: 'Dana' }, forwarded: { origin: { type: 'hidden_user', sender_user_name: 'A', date: 1 }, text: 'forwarded words', links: [], files: [] } },
+		{ kind: 'message', message: 1004, by: { id: 111, name: 'Dana' }, text: 'plain words', files: [] },
 	]);
 	expect(parseQuestion(await store.get('q:q1'))).toMatchObject({ status: 'open' });
 });
@@ -496,7 +512,7 @@ test('a message whose onMessage fails stays stored after the cursor moved, gets 
 	const received: Inbound[] = [];
 	start({ store, server: first.server, messages: received });
 	await until(() => received.length === 1, 'the delivery after the restart');
-	expect(received[0]).toEqual({ kind: 'message', message: 1001, text: 'deploy notes', files: [] });
+	expect(received[0]).toEqual({ kind: 'message', message: 1001, by: { id: 111, name: 'Dana' }, text: 'deploy notes', files: [] });
 	await until(async () => (await store.get('in:111:1001')) === undefined, 'the delivered message to leave the store');
 	expect(received).toHaveLength(1);
 });
@@ -564,7 +580,7 @@ test('one message fetched again under another update id keeps its entry and its 
 	await Bun.sleep(LISTEN.beat * 5);
 	expect(callbacks).toBe(1);
 	expect(await store.list('in:')).toEqual([key]);
-	expect(parseStoredMessage(await store.get(key))).toEqual({ v: 1, chat: 111, update: 900, message: { kind: 'message', message: 4001, text: 'same note', files: [] }, attempts: 5, error: 'still unavailable' });
+	expect(parseStoredMessage(await store.get(key))).toEqual({ v: 1, chat: 111, update: 900, message: { kind: 'message', message: 4001, by: { id: 111 }, text: 'same note', files: [] }, attempts: 5, error: 'still unavailable' });
 });
 
 test('a hanging onMessage holds up no tap', async () => {
@@ -684,4 +700,18 @@ test('a cursor older than 6 days is not sent and starts a new epoch, a younger o
 	const young = start({ store: fresh, server: youngServer });
 	expect((await young.server.waitFor('getUpdates')).payload).toMatchObject({ offset: 900 });
 	expect(await fresh.get('cursor')).toMatchObject({ epoch: 3, offset: 900 });
+});
+
+test('info lists a reaction whose attempts are spent and not one of the same message that a restart renewed', async () => {
+	const dir = mkdtempSync(join(tmpdir(), 'tau-reaction-'));
+	cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+	const env = { TELEGRAM_AGENT_UI_FAKE: dir, HOME: dir };
+	const store = fileStore(join(dir, 'store'));
+	const item = (update: number) => ({ v: 1, chat: 111, epoch: 2, update, message: { kind: 'reaction', message: 600, by: { id: 111 }, emoji: ['👍'] }, attempts: 5, error: 'consumer unavailable' });
+	await store.set('in:111:600:2:43', item(43));
+	await store.set('listener', { v: 1, heartbeat: 1, renewed: { answers: {}, messages: { 'in:111:600:2:43': 5 } } });
+	await store.set('in:111:600:2:44', item(44));
+	const info = commands.find((command) => command.name === 'info');
+	const result = await info?.invoke({}, { env, roots: [dir], log: () => {}, signal: new AbortController().signal });
+	expect(result).toMatchObject({ ok: true, output: { messages: { pending: 2, undelivered: [{ chat: 111, message: 600, update: 44, attempts: 5 }] } } });
 });

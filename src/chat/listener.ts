@@ -3,7 +3,7 @@ import type { Store } from '../core/types.ts';
 
 export type Renewed = { answers: Record<string, number>; messages: Record<string, number> };
 
-export type ListenerRecord = { v: 1; heartbeat: number; polled?: number; push?: { metaKeys: string[] }; renewed?: Renewed; stopped?: string };
+export type ListenerRecord = { v: 1; heartbeat: number; deciders?: true; polled?: number; push?: { metaKeys: string[] }; renewed?: Renewed; stopped?: string };
 
 export const LISTENER_KEY = 'listener';
 export const HEARTBEAT_AGE = 90_000;
@@ -13,12 +13,13 @@ const isCounts = (value: unknown): value is Record<string, number> => isRecord(v
 const isRenewed = (value: unknown): value is Renewed => isRecord(value) && isCounts(value.answers) && isCounts(value.messages);
 
 export function parseListener(value: unknown): ListenerRecord | undefined {
-	if (!isRecord(value) || value.v !== 1 || !isNat(value.heartbeat) || !optional(isNat)(value.polled) || !optional(isPush)(value.push) || !optional(isString)(value.stopped)) return undefined;
+	if (!isRecord(value) || value.v !== 1 || !isNat(value.heartbeat) || (value.deciders !== undefined && value.deciders !== true) || !optional(isNat)(value.polled) || !optional(isPush)(value.push) || !optional(isString)(value.stopped)) return undefined;
 	if (!optional(isRenewed)(value.renewed)) return undefined;
 	const { heartbeat, polled, push, renewed, stopped } = value;
 	return {
 		v: 1,
 		heartbeat,
+		...(value.deciders === true ? { deciders: true as const } : {}),
 		...(polled !== undefined ? { polled } : {}),
 		...(push !== undefined ? { push: { metaKeys: [...push.metaKeys] } } : {}),
 		...(renewed !== undefined ? { renewed: { answers: { ...renewed.answers }, messages: { ...renewed.messages } } } : {}),

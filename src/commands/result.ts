@@ -6,7 +6,6 @@ export type RefusedCode =
 	| 'webhook'
 	| 'conflict'
 	| 'not-paired'
-	| 'unconfirmed-message'
 	| 'client-config'
 	| 'client-version'
 	| 'other-hook'
@@ -14,7 +13,6 @@ export type RefusedCode =
 	| 'wrangler'
 	| 'view-host'
 	| 'unknown-view'
-	| 'forbidden'
 	| 'too-large'
 	| 'no-topics';
 

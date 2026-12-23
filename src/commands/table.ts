@@ -8,12 +8,13 @@ import { isSent } from '../core/guards.ts';
 import { mergeLabels } from '../core/labels.ts';
 import { parseQuestion } from '../core/parse.ts';
 import { bindingOf } from '../core/render.ts';
-import { REF, VIEW_ID } from '../core/shape.ts';
+import { HOOK_REF_PREFIX, isHookRef, LIMITS, REF, VIEW_ID } from '../core/shape.ts';
 import type { Attachment, Option, Outcome, Question, TabRole, ViewClient, Warning } from '../core/types.ts';
 import { typeOf } from '../files/roots.ts';
 import { fetchFile, type FileSource } from '../telegram/fetch-file.ts';
 import { CURSOR_KEY, listen, parseCursor } from '../telegram/listen.ts';
 import { MESSAGE_PREFIX, parseStoredMessage, type StoredMessage, storedKey } from '../telegram/messages.ts';
+import { type ReactResult, react } from '../telegram/react.ts';
 import { createTopic, setTopicIcon, type TopicRefused, type TopicUncertain, topicIcons, topicMode } from '../telegram/topics.ts';
 import { parseStoredUpdate, type StoredUpdate, UPDATE_ATTEMPTS, UPDATE_PREFIX } from '../telegram/updates.ts';
 import { VIEW_TTL } from '../view/client.ts';
@@ -21,10 +22,11 @@ import { prepareView, type TabInput } from '../view/prepare.ts';
 import { boundTabs as contextTabs, isBinding, isMediaType, isTabRole, optionTabs, sameTabs } from '../view/stored.ts';
 import { apiUrlOf, KEY_NAMES, localFilesOf } from './config.ts';
 import { viewDeploy } from './deploy.ts';
-import { denial, HOOK_CLIENTS, HOOK_REF_PREFIX, HOOK_SECONDS, isHookRef, notification, permissionRequest } from './hook.ts';
+import { denial, HOOK_CLIENTS, HOOK_SECONDS, notification, permissionRequest } from './hook.ts';
 import { hookInit } from './hook-init.ts';
 import { init } from './init.ts';
 import { MCP_CLIENTS, mcpInit } from './mcp-init.ts';
+import { miniAppOf } from './mini-app.ts';
 import { type InputOf, inputIssue, isInput, type Param, usage } from './params.ts';
 import { done, Failed, type Failure, failed, failureOf, fromOutcome, type Result } from './result.ts';
 import { type Context, openSession, type Session } from './session.ts';
@@ -105,6 +107,7 @@ const TOPIC = {
 	description: 'The id of a topic of the private chat, as topic create printed it: the message goes into that topic. Needs topic mode, which info shows.',
 	cli: { label: 'id' },
 } as const;
+const REPLY_TO = { name: 'replyTo', type: 'integer', description: 'The id of a message of the chat: the new message goes out as a reply to it.', cli: { label: 'message id' } } as const;
 const FILES = {
 	name: 'files',
 	type: 'string',
@@ -117,6 +120,7 @@ const STRICT = { name: 'strict', type: 'boolean', description: 'Turns every warn
 const DRY_RUN = { name: 'dryRun', type: 'boolean', description: 'Prints what would be sent and the roots files would come from, and sends nothing.' } as const;
 
 const DAY = 86_400_000;
+const placeOf = (input: { topic?: number; replyTo?: number }) => ({ ...(input.topic !== undefined ? { topic: input.topic } : {}), ...(input.replyTo !== undefined ? { replyTo: input.replyTo } : {}) });
 const TOPIC_MODE_WAIT = 5_000;
 
 const report = (context: Context, warnings: Warning[]) => {
@@ -295,7 +299,7 @@ const info = command({
 					.filter((stored) => stored.attempts >= UPDATE_ATTEMPTS)
 					.map(({ key, epoch, updateId, attempts, retryAt, error }) => ({ key, epoch, updateId, attempts, ...(retryAt !== undefined ? { retryAt } : {}), ...(error !== undefined ? { error: session.scrub(error) } : {}) })),
 			},
-			viewHost: config.views.origin !== undefined ? { origin: config.views.origin } : null,
+			viewHost: config.views.origin !== undefined ? { origin: config.views.origin, ...(await miniAppOf(session.call, config, config.views.origin)) } : null,
 		});
 	},
 });
@@ -304,12 +308,12 @@ const send = command({
 	name: 'send',
 	description: 'Sends a message that asks nothing, from Markdown, with its files as replies. Prints its Sent, which edit takes.',
 	tool: 'send_message',
-	params: [FILES, VIEW, TOPIC, { name: 'silent', type: 'boolean', description: 'Sends without a notification sound.' }, STRICT, DRY_RUN, BODY],
+	params: [FILES, VIEW, TOPIC, REPLY_TO, { name: 'silent', type: 'boolean', description: 'Sends without a notification sound.' }, STRICT, DRY_RUN, BODY],
 	async run(input, context) {
 		const attach = attachOf(input.files, context);
 		const session = await openSession(context);
 		const spec = message({ markdown: input.body }, { ...attach, ...viewHost(session, input.view), ...(input.silent ? { silent: true } : {}) });
-		const outcome = await session.chat.send(spec, { ...(input.topic !== undefined ? { topic: input.topic } : {}), ...(input.strict ? { strict: true } : {}), ...(input.dryRun ? { dryRun: true } : {}) });
+		const outcome = await session.chat.send(spec, { ...placeOf(input), ...(input.strict ? { strict: true } : {}), ...(input.dryRun ? { dryRun: true } : {}) });
 		if (outcome.kind === 'ok' || outcome.kind === 'dry') report(context, outcome.warnings);
 		return fromOutcome(outcome, (result) => (result.kind === 'dry' ? dry(result, session) : { ...result.sent }));
 	},
@@ -358,10 +362,17 @@ const ask = command({
 			cli: { short: 'o', flag: 'option', label: 'option', text: true },
 		},
 		{ name: 'once', type: 'boolean', description: 'Forbids a correction after the first answer.' },
+		{
+			name: 'decider',
+			type: 'integer',
+			description: 'The user id of the one person whose choice answers the question, one of users in info. A choice of anybody else is a vote and answers nothing. Without a decider each choice answers.',
+			cli: { label: 'user id' },
+		},
 		FILES,
 		VIEW,
 		ANSWER_IN,
 		TOPIC,
+		REPLY_TO,
 		{ name: 'meta', type: 'json', description: 'JSON that comes back with the answer, such as the session that asked.' },
 		{ name: 'ref', type: 'string', description: 'The question id: 1 to 32 characters of [A-Za-z0-9_-]. Asking again with it sends nothing.' },
 		STRICT,
@@ -371,6 +382,7 @@ const ask = command({
 	async run(input, context) {
 		const kind = input.answer ?? (input.options ? 'choice' : undefined);
 		if (kind === undefined) return failed({ error: 'usage', message: 'ask needs -o <option> for each option, --yes-no or --text' });
+		if (kind === 'text' && input.decider !== undefined) return failed({ error: 'usage', message: 'a decider belongs to a question with options, and this one takes a text answer' });
 		if (kind !== 'choice' && input.options) return failed({ error: 'usage', message: `options belong to a choice, and this question is ${kind}` });
 		const given = input.options ?? [];
 		if (!given.every(isOptionInput)) return failed({ error: 'usage', message: 'each option is a label, or { label, tab }' });
@@ -402,10 +414,10 @@ const ask = command({
 		const spec =
 			kind === 'text'
 				? text(body, extras)
-				: choice(body, options, { ...extras, ...(labels ? { layout: 'row' as const } : {}), ...(inView ? { in: 'view' as const } : {}) });
+				: choice(body, options, { ...extras, ...(labels ? { layout: 'row' as const } : {}), ...(inView ? { in: 'view' as const } : {}), ...(input.decider !== undefined ? { decider: input.decider } : {}) });
 		const outcome = await session.chat.send(spec, {
 			needsListener: true,
-			...(input.topic !== undefined ? { topic: input.topic } : {}),
+			...placeOf(input),
 			...(input.ref !== undefined ? { ref: input.ref } : {}),
 			...(input.meta !== undefined ? { meta: input.meta } : {}),
 			...(input.strict ? { strict: true } : {}),
@@ -419,7 +431,7 @@ const ask = command({
 
 const wait = command({
 	name: 'wait',
-	description: 'Waits for the answer of a question: 10 s by default, at most 50. Prints pending at the deadline, and whether a listener is alive.',
+	description: 'Waits for the answer of a question: 10 s by default, at most 50. Prints pending at the deadline, and whether a listener is alive. votes lists the last choice of everybody else, each with by.id.',
 	tool: 'get_answer',
 	params: [
 		{ name: 'ref', type: 'string', required: true, description: 'The ref that ask printed.', cli: { positional: true } },
@@ -451,6 +463,29 @@ const close = command({
 	},
 });
 
+const pick = command({
+	name: 'pick',
+	description:
+		'Enters a choice for a person who agreed in the chat, as if that person had picked it, or takes an entered choice out again with --clear. Every output marks an entered choice with entered: true. Prints the state of the question.',
+	params: [
+		{ name: 'ref', type: 'string', required: true, description: 'The ref of the question.', cli: { positional: true } },
+		{ name: 'option', type: 'string', description: 'The label of the option, exactly as ask got it.', cli: { short: 'o', label: 'label' } },
+		{ name: 'user', type: 'integer', description: 'The id of the person, one of the users who may answer the question. A question with one such user needs none.', cli: { label: 'user id' } },
+		{ name: 'comment', type: 'string', description: `What the person said about the option: 1 to ${LIMITS.comment} characters.`, cli: { label: 'text' } },
+		{ name: 'clear', type: 'boolean', description: 'Takes the entered choice of the person out. A choice the person made stays.' },
+	],
+	async run(input, context) {
+		const { ref, option: label, comment } = input;
+		if ((label === undefined) !== (input.clear === true)) return failed({ error: 'usage', message: 'pick takes -o <label> or --clear, exactly one of them' });
+		if (input.clear && comment !== undefined) return failed({ error: 'usage', message: 'a comment belongs to -o <label>, and --clear takes none' });
+		if (isHookRef(ref)) return hookRefused(ref);
+		const { chat } = await openSession(context);
+		const person = input.user !== undefined ? { user: input.user } : {};
+		const outcome = label === undefined ? await chat.unpick(ref, person) : await chat.pick(ref, { label, ...person, ...(comment !== undefined ? { comment } : {}) });
+		return fromOutcome(outcome, ({ kind: _kind, ...result }) => result);
+	},
+});
+
 const listenCommand = command({
 	name: 'listen',
 	description: 'The one process that polls getUpdates: it takes taps and replies, repairs messages and hands every answer to the answer command.',
@@ -458,7 +493,7 @@ const listenCommand = command({
 		{ name: 'onAnswer', type: 'string', description: 'A shell command that gets each answer as JSON on stdin and exits 0 within 30 s.', cli: { label: 'cmd' } },
 		{ name: 'metaKey', type: 'string', many: true, description: 'A key of meta the answer command needs to route an answer. ask prints next: push only for a meta with all of them.', cli: { label: 'key' } },
 		{ name: 'onViewChoice', type: 'string', description: 'A shell command that gets each Desk view choice as JSON on stdin and exits 0 once it stored it.', cli: { label: 'cmd' } },
-		{ name: 'onMessage', type: 'string', description: 'A shell command that gets each message that answers nothing as JSON on stdin and exits 0 within 30 s.', cli: { label: 'cmd' } },
+		{ name: 'onMessage', type: 'string', description: 'A shell command that gets each message that answers nothing, and each reaction, as JSON on stdin and exits 0 within 30 s.', cli: { label: 'cmd' } },
 		{
 			name: 'onUpdate',
 			type: 'string',
@@ -516,11 +551,25 @@ const fetchCommand = command({
 	},
 });
 
-function topicFailure(result: TopicRefused | TopicUncertain, uncertain: string): Result {
+function telegramFailure(result: Exclude<ReactResult, { kind: 'ok' }> | TopicRefused | TopicUncertain, uncertain: string): Result {
 	if (result.kind === 'uncertain') return failed({ error: 'uncertain', message: `${result.reason}: ${uncertain}` });
 	if (result.code === 'token') return failed({ error: 'no-config', message: `${result.reason}. Run init with a new token` });
 	return failed({ error: 'refused', code: result.code, message: result.reason });
 }
+
+const reactCommand = command({
+	name: 'react',
+	description: 'Puts one emoji on a message of the chat, such as 👀 for seen or 👍 for done, in place of the one it had. Without an emoji it takes that one off.',
+	params: [
+		{ name: 'message', type: 'integer', required: true, description: 'The id of the message, as send or a message command printed it.', cli: { positional: true, label: 'message id' } },
+		{ name: 'emoji', type: 'string', description: 'One emoji that Telegram allows as a reaction.', cli: { positional: true } },
+	],
+	async run(input, context) {
+		const session = await openSession(context);
+		const set = await react(session.call, session.config.chat, input.message, input.emoji);
+		return set.kind === 'ok' ? done({ message: input.message, emoji: input.emoji ?? null }) : telegramFailure(set, 'run react again, which changes nothing if the reaction is set');
+	},
+});
 
 const topicCreate = command({
 	name: 'topic create',
@@ -530,7 +579,7 @@ const topicCreate = command({
 		const session = await openSession(context);
 		const made = await createTopic(session.call, session.config.chat, input.name);
 		if (made.kind === 'ok') return done({ topic: made.topic, name: made.name });
-		return topicFailure(made, 'the topic may exist; it is not made again, since a second call could make a second one');
+		return telegramFailure(made, 'the topic may exist; it is not made again, since a second call could make a second one');
 	},
 });
 
@@ -541,7 +590,7 @@ const topicIconsCommand = command({
 	async run(_input, context) {
 		const session = await openSession(context);
 		const listed = await topicIcons(session.call);
-		return listed.kind === 'ok' ? done({ icons: listed.icons }) : topicFailure(listed, 'run topic icons again');
+		return listed.kind === 'ok' ? done({ icons: listed.icons }) : telegramFailure(listed, 'run topic icons again');
 	},
 });
 
@@ -555,7 +604,7 @@ const topicIcon = command({
 	async run(input, context) {
 		const session = await openSession(context);
 		const set = await setTopicIcon(session.call, session.config.chat, input.id, input.icon);
-		return set.kind === 'ok' ? done({ topic: input.id, icon: input.icon, changed: set.changed }) : topicFailure(set, 'the icon may be set: run topic icon again, which changes nothing then');
+		return set.kind === 'ok' ? done({ topic: input.id, icon: input.icon, changed: set.changed }) : telegramFailure(set, 'the icon may be set: run topic icon again, which changes nothing then');
 	},
 });
 
@@ -744,6 +793,7 @@ export const commands: readonly Command[] = [
 	ask,
 	wait,
 	close,
+	pick,
 	viewPut,
 	viewDelete,
 	viewContext,
@@ -751,6 +801,7 @@ export const commands: readonly Command[] = [
 	viewDeployCommand,
 	listenCommand,
 	fetchCommand,
+	reactCommand,
 	topicCreate,
 	topicIconsCommand,
 	topicIcon,

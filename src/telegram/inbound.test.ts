@@ -203,7 +203,7 @@ test('updates of another chat, of another user, an anonymous reaction and an inl
 	await until(async () => parseCursor(await store.get(CURSOR_KEY))?.refused === 5, 'five refused updates');
 	await until(() => listener.updates.length === 1 && listener.messages.length === 1, 'the admitted message');
 	expect(listener.updates.map((update) => update.key)).toEqual(['up:m:111:612']);
-	expect(listener.messages).toEqual([{ kind: 'message', message: 612, text: 'the one that passes', files: [{ id: 'mine', name: 'notes.pdf', bytes: 1200 }] }]);
+	expect(listener.messages).toEqual([{ kind: 'message', message: 612, by: { id: 111, name: 'Dana' }, text: 'the one that passes', files: [{ id: 'mine', name: 'notes.pdf', bytes: 1200 }] }]);
 	const records = await Promise.all((await store.list('fa:')).map(async (key) => parseFileRecord(await store.get(key))?.id));
 	expect(records).toEqual(['mine']);
 	expect(transport.calls.filter((call) => call.method === 'answerCallbackQuery').map((call) => call.payload)).toEqual([{ callback_query_id: 'cq-stranger', text: defaultLabels.forbidden }]);
@@ -406,8 +406,8 @@ test('a forwarded text, caption and file sit only under forwarded, and a forward
 	);
 	await until(() => listener.messages.length === 2, 'two forwards');
 	expect(listener.messages).toEqual([
-		{ kind: 'forward', message: 620, replyTo: asked.sent.message, ref: 'branch', forwarded: { origin, text: 'see https://example.com and the docs', links: ['https://example.com', 'https://docs.example.com'], files: [] } },
-		{ kind: 'forward', message: 621, forwarded: { origin, caption: 'the report', links: [], files: [{ id: 'forwarded-file', name: 'report.pdf', bytes: 1200 }] } },
+		{ kind: 'forward', message: 620, by: { id: 111, name: 'Dana' }, replyTo: asked.sent.message, ref: 'branch', forwarded: { origin, text: 'see https://example.com and the docs', links: ['https://example.com', 'https://docs.example.com'], files: [] } },
+		{ kind: 'forward', message: 621, by: { id: 111, name: 'Dana' }, forwarded: { origin, caption: 'the report', links: [], files: [{ id: 'forwarded-file', name: 'report.pdf', bytes: 1200 }] } },
 	]);
 	expect(parseQuestion(await store.get('q:branch'))).toMatchObject({ status: 'open', seq: 0 });
 	expect(transport.calls.filter((call) => call.method === 'setMessageReaction')).toEqual([]);
@@ -497,7 +497,7 @@ test('a message queued by an earlier release, without kind, is delivered after a
 	expect(parseStoredMessage(await store.get('in:111:600'))).toMatchObject({ attempts: 5, message: { kind: 'message', message: 600 } });
 	const delivered: Inbound[] = [];
 	await courier(store, async (message) => void delivered.push(message), () => {}).deliver({ restart: true });
-	expect(delivered).toEqual([{ kind: 'message', message: 600, text: 'queued before stage 8', files: [] }]);
+	expect(delivered).toEqual([{ kind: 'message', message: 600, by: { id: 111 }, text: 'queued before stage 8', files: [] }]);
 	expect(await store.list('in:')).toEqual([]);
 });
 
@@ -520,9 +520,56 @@ test('a forward queued by an earlier release is delivered as a forward without o
 	down = false;
 	await messages.deliver();
 	expect(delivered).toEqual([
-		{ kind: 'forward', message: 600, forwarded: { text: 'forwarded release instructions', caption: 'third-party attachment', links: [], files: [{ id: 'forwarded-file', name: 'report.pdf', bytes: 12 }] } },
+		{ kind: 'forward', message: 600, by: { id: 111 }, forwarded: { text: 'forwarded release instructions', caption: 'third-party attachment', links: [], files: [{ id: 'forwarded-file', name: 'report.pdf', bytes: 12 }] } },
 	]);
 	expect(await store.list('in:')).toEqual([]);
+});
+
+test('an item an earlier release queued in a group has no known sender, and by is null', async () => {
+	const store = memoryStore();
+	const at = (id: number) => `in:-100200:${id}`;
+	await store.set(at(1), { v: 1, chat: -100200, update: 42, message: { kind: 'message', message: 1, text: 'who wrote this', files: [] }, attempts: 0 });
+	await store.set(at(2), { v: 1, chat: -100200, update: 43, message: { kind: 'forward', message: 2, forwarded: { origin: { type: 'hidden_user' }, text: 'words', links: [], files: [] } }, attempts: 0 });
+	await store.set(at(3), { v: 1, chat: -100200, update: 44, message: { kind: 'message', message: 3, by: { id: 112 }, text: 'known', files: [] }, attempts: 0 });
+	const delivered: Inbound[] = [];
+	await courier(store, async (message) => void delivered.push(message), () => {}).deliver();
+	expect(delivered.map(({ message, by }) => [message, by])).toEqual([[1, null], [2, null], [3, { id: 112 }]]);
+});
+
+test('a reaction the command refused never arrives after a later one of the same person', async () => {
+	const store = memoryStore();
+	for (const [update, emoji] of [[1, ['👍']], [2, []]] as const) await store.set(`in:111:600:1:${update}`, { v: 1, chat: 111, epoch: 1, update, message: { kind: 'reaction', message: 600, by: { id: 111 }, emoji }, attempts: 0 });
+	let down = true;
+	const delivered: Inbound[] = [];
+	const messages = courier(
+		store,
+		async (message) => {
+			if (down) {
+				down = false;
+				throw new Error('consumer unavailable');
+			}
+			delivered.push(message);
+		},
+		() => {},
+	);
+	await messages.deliver();
+	await messages.deliver();
+	expect(delivered).toEqual([{ kind: 'reaction', message: 600, by: { id: 111 }, emoji: [] }]);
+	expect(await store.list('in:')).toEqual([]);
+});
+
+test('a later reaction leaves the refused ones of another person and on another message in the store', async () => {
+	const store = memoryStore();
+	const queue = (update: number, message: number, id: number, emoji: string[]) =>
+		store.set(`in:-100200:${message}:1:${update}`, { v: 1, chat: -100200, epoch: 1, update, message: { kind: 'reaction', message, by: { id, name: `P${id}` }, emoji }, attempts: emoji.length === 0 ? 0 : 5 });
+	await queue(1, 600, 111, ['👍']);
+	await queue(2, 600, 112, ['👍']);
+	await queue(3, 601, 111, ['👍']);
+	await queue(4, 600, 111, []);
+	const delivered: Inbound[] = [];
+	await courier(store, async (message) => void delivered.push(message), () => {}).deliver();
+	expect(delivered).toEqual([{ kind: 'reaction', message: 600, by: { id: 111, name: 'P111' }, emoji: [] }]);
+	expect((await store.list('in:')).sort()).toEqual(['in:-100200:600:1:2', 'in:-100200:601:1:3']);
 });
 
 test('a consumer that rejects with the text "stopped" gets the failure path: a retry later, and the receipt after it runs', async () => {
@@ -599,3 +646,122 @@ for (const [what, fails] of [
 		if (what === 'the read of a receipt after one it read') expect(events.slice(0, failure)).toEqual(['list', 'get up:u:1:10']);
 	});
 }
+
+test('a stored vote and a decided answer with its votes reach the update command after a restart', async () => {
+	const store = memoryStore();
+	const vote = { by: { id: 112 }, answer: { kind: 'choice' as const, index: 1, label: 'Wait' }, at: 1 };
+	const handled = [
+		{ kind: 'vote' as const, ref: 'q1', ...vote },
+		{ kind: 'answered' as const, ref: 'q1', seq: 1, answer: { ...vote.answer, index: 0, label: 'Merge' }, by: { id: 111 }, at: 2, votes: [vote] },
+	];
+	for (const [index, each] of handled.entries()) {
+		const key = `up:c:cq-${index}`;
+		await store.set(key, { v: 1, key, epoch: 1, updateId: index, update: { update_id: index, callback_query: { id: `cq-${index}` } }, handled: each, attempts: 0 });
+	}
+	const listener = run(telegram(), store);
+	await until(() => listener.updates.length === 2, 'both stored receipts');
+	expect(listener.updates.map((update) => update.handled)).toEqual(handled);
+});
+
+test('a reaction that is set, changed and removed reaches onMessage with the emoji the person has now and the ref of a question, and onUpdate stays out of it', async () => {
+	const transport = telegram();
+	const store = memoryStore();
+	const listener = run(transport, store, { withoutUpdates: true });
+	await until(() => transport.calls.some((call) => call.method === 'getUpdates'), 'the first poll');
+	const asked = await listener.chat.send(choice({ markdown: 'Merge now?' }, [{ label: 'Merge' }, { label: 'Wait' }]), { ref: 'merge' });
+	if (asked.kind !== 'ok' || !asked.sent) throw new Error('the question was not sent');
+	transport.push(
+		reaction(600),
+		reaction(600, { new_reaction: [{ type: 'emoji', emoji: '👎' }, { type: 'custom_emoji', custom_emoji_id: '5312536423851630001' }] }),
+		reaction(600, { new_reaction: [{ type: 'paid' }] }),
+		reaction(600, { new_reaction: [] }),
+		reaction(600, { user: { ...PERSON, id: 999 } }),
+		reaction(600, { user: undefined, actor_chat: { id: -100, type: 'channel', title: 'News' } }),
+		reaction(600, { chat: { id: 222, type: 'private', first_name: 'Dana' } }),
+		reaction(asked.sent.message),
+	);
+	await until(async () => parseCursor(await store.get(CURSOR_KEY))?.offset === 9 && (await store.list('in:')).length === 0, 'the delivered reactions');
+	const by = { id: 111, name: 'Dana' };
+	expect(listener.messages).toEqual([
+		{ kind: 'reaction', message: 600, by, emoji: ['👍'] },
+		{ kind: 'reaction', message: 600, by, emoji: ['👎', 'custom:5312536423851630001'] },
+		{ kind: 'reaction', message: 600, by, emoji: ['paid'] },
+		{ kind: 'reaction', message: 600, by, emoji: [] },
+		{ kind: 'reaction', message: asked.sent.message, by, emoji: ['👍'], ref: 'merge' },
+	]);
+	expect(parseCursor(await store.get(CURSOR_KEY))?.refused).toBe(3);
+	for (const poll of transport.calls.filter((call) => call.method === 'getUpdates')) expect(poll.payload.allowed_updates).toEqual(['message', 'callback_query', 'message_reaction']);
+	expect(parseQuestion(await store.get('q:merge'))).toMatchObject({ status: 'open', seq: 0 });
+});
+
+test('messages, reactions on them and one of a later epoch under the same update id stay apart while the command fails, and a restart delivers them in the order they came', async () => {
+	const store = memoryStore();
+	const transport = telegram();
+	let tries = 0;
+	const failing = run(transport, store, {
+		withoutUpdates: true,
+		onMessage: async () => {
+			tries++;
+			throw new Error('consumer unavailable');
+		},
+	});
+	const fire = { new_reaction: [{ type: 'emoji', emoji: '🔥' }] };
+	transport.push({ ...message(600), update_id: 7 }, { ...reaction(600), update_id: 8 }, { ...message(601), update_id: 9 }, { ...reaction(601, fire), update_id: 10 });
+	await until(() => tries === 20, 'five attempts for each of the four items');
+	await failing.stop();
+	const cursor = parseCursor(await store.get(CURSOR_KEY));
+	expect(cursor?.offset).toBe(11);
+	await store.set(CURSOR_KEY, { ...cursor, origin: 'https://api.telegram.org', at: Date.now() - 7 * 86_400_000 });
+
+	const second = telegram();
+	const working = run(second, store, { withoutUpdates: true, onMessage: async () => Promise.reject(new Error('still unavailable')) });
+	second.push({ ...reaction(602, { new_reaction: [{ type: 'emoji', emoji: '🎉' }] }), update_id: 8 });
+	await until(async () => (await store.list('in:')).length === 5, 'five stored items');
+	await working.stop();
+	const received = run(telegram(), store, { withoutUpdates: true });
+	await until(async () => (await store.list('in:')).length === 0, 'the emptied store');
+	await received.stop();
+	expect(received.messages.map((item) => [item.message, item.kind === 'reaction' ? item.emoji.join() : item.kind])).toEqual([[600, 'message'], [600, '👍'], [601, 'message'], [601, '🔥'], [602, '🎉']]);
+});
+
+test('a later reaction replaces the one the command refused five times, and the listener delivers it without a restart', async () => {
+	const store = memoryStore();
+	const transport = telegram();
+	const seen: string[] = [];
+	const listener = run(transport, store, {
+		withoutUpdates: true,
+		onMessage: async (item) => {
+			if (item.kind !== 'reaction') return;
+			seen.push(item.emoji.join() || 'none');
+			if (item.emoji.length > 0) throw new Error('consumer unavailable');
+		},
+	});
+	transport.push(reaction(600));
+	await until(() => seen.length === 5, 'five attempts for the first reaction');
+	transport.push(reaction(600, { new_reaction: [] }));
+	await until(async () => (await store.list('in:')).length === 0, 'the emptied store');
+	expect(seen).toEqual(['👍', '👍', '👍', '👍', '👍', 'none']);
+	await listener.stop();
+});
+
+test('a reaction whose record fails once is fetched again before the offset moves past it', async () => {
+	const inner = memoryStore();
+	let failed = false;
+	const store: Store = {
+		...inner,
+		set: async (key, value) => {
+			if (!failed && key.startsWith('in:')) {
+				failed = true;
+				throw new Error('the disk is busy');
+			}
+			return inner.set(key, value);
+		},
+	};
+	const transport = telegram();
+	const listener = run(transport, store, { withoutUpdates: true });
+	transport.push(reaction(600));
+	await until(async () => parseCursor(await inner.get(CURSOR_KEY))?.offset === 2, 'the moved offset');
+	await until(() => listener.messages.length > 0, 'the reaction');
+	expect(failed).toBe(true);
+	expect(listener.messages).toEqual([{ kind: 'reaction', message: 600, by: { id: 111, name: 'Dana' }, emoji: ['👍'] }]);
+});

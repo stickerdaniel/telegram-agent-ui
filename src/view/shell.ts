@@ -122,6 +122,8 @@ pre, code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-si
 .gallery figure { margin: 0; }
 .gallery img, .gallery video { display: block; width: 100%; height: auto; max-height: 70vh; object-fit: contain; border-radius: var(--radius); background: var(--muted); }
 .gallery figcaption { margin-top: 6px; color: var(--muted-foreground); font-size: 14px; overflow-wrap: anywhere; }
+#picks { flex: none; max-height: 30%; overflow-y: auto; padding: 8px 16px 4px; font-size: 14px; line-height: 20px; overflow-wrap: anywhere; }
+#picks p { margin: 0 0 4px; }
 .hint, .notice { flex: none; margin: 0; padding: 8px 16px 12px; color: var(--muted-foreground); font-size: 13px; text-align: center; overflow-wrap: anywhere; }
 .hint[hidden], .notice[hidden] { display: none; }
 .notice .link { font-size: 15px; }
@@ -182,6 +184,12 @@ async function fetchContext(url, init, io) {
 			}
 		} catch (error) {}
 	}
+}
+
+function tabKey(label) {
+	var key = 0;
+	for (var i = 0; i < label.length; i++) key = (Math.imul(key, 31) + label.charCodeAt(i)) >>> 0;
+	return key.toString(36).padStart(7, '0');
 }
 
 // The option of a binding whose tab has this label, else null.
@@ -665,6 +673,11 @@ var recommended = query.get('r');
 var chosen = query.get('c');
 if (legacy) ref = null;
 var initData = app ? app.initData : '';
+var start = /^([\w-]{22})(?:([\w-]{7})([\w-]{1,32}))?$/.exec(new URLSearchParams(initData).get('start_param') || '');
+if (start && !viewId) {
+	viewId = start[1];
+	ref = start[3] || null;
+}
 // The SDK has read the launch data from the fragment, and keeps it in sessionStorage. Without the
 // SDK the fragment stays for the next load.
 if (app) history.replaceState(null, '', location.pathname + location.search);
@@ -747,6 +760,17 @@ function say(text, button) {
 	hint.textContent = text;
 	if (button) hint.append(button);
 	hint.hidden = !text;
+}
+function showPicks(list) {
+	if (!list) return;
+	var section = element('section');
+	section.id = 'picks';
+	section.append.apply(section, list.map(function (pick) {
+		var line = element('p');
+		line.append(element('b', '', pick.by), ': ' + pick.label + (pick.comment ? ', \u201c' + pick.comment + '\u201d' : ''));
+		return line;
+	}));
+	hint.before(section);
 }
 function openOption() {
 	return binding && tabs[current] ? boundOption(binding, tabs[current].label) : null;
@@ -1387,7 +1411,7 @@ function draw(answer) {
 		parts.push(element('h1', 'title', answer.view.title));
 	}
 	var buttons = [];
-	var named = tabs.findIndex(function (tab) { return tab.label === wanted; });
+	var named = tabs.findIndex(function (tab) { return tab.label === wanted || (start && tabKey(tab.label) === start[2]); });
 	var roled = tabs.some(function (tab) { return tab.role !== undefined; });
 	letters = optionLetters(tabs);
 	var recommendation = roled ? tabs.findIndex(function (tab) { return tab.recommended === true; }) : legacyTab(tabs, recommended);
@@ -1465,6 +1489,7 @@ function draw(answer) {
 	parts.push(stage, hint);
 	say(binding && binding.closed ? labels.closed : '');
 	view.replaceChildren.apply(view, parts);
+	showPicks(answer.picks);
 	if (answer.context) {
 		unfold(row, stage, contextNodes(answer.context, htmlNodes));
 	} else if (legacyText) {
@@ -1481,6 +1506,7 @@ function draw(answer) {
 				}));
 				unfold(row, stage, contextNodes(late.context, htmlNodes));
 				binding = late.choice || null;
+				showPicks(late.picks);
 				say(binding && binding.closed ? labels.closed : '');
 				bottom();
 			});

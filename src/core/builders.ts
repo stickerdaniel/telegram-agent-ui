@@ -1,15 +1,15 @@
 import { type Body, defaultLabels, type Labels, type Option, type Spec } from './types.ts';
 
 export type Extras = Omit<Spec, 'body' | 'answer'>;
-export type ChoiceExtras = Extras & { layout?: 'rows' | 'row'; once?: boolean; in?: 'chat' | 'view' };
+export type ChoiceExtras = Extras & { layout?: 'rows' | 'row'; once?: boolean; in?: 'chat' | 'view'; decider?: number };
 
 export function message(body: Body, extras: Extras = {}): Spec {
 	return { body, ...extras };
 }
 
 export function choice(body: Body, options: Option[], extras: ChoiceExtras = {}): Spec & { answer: { type: 'choice' } } {
-	const { layout, once, in: where, ...rest } = extras;
-	return { body, ...rest, answer: { type: 'choice', options, ...(layout ? { layout } : {}), ...(once !== undefined ? { once } : {}), ...(where !== undefined ? { in: where } : {}) } };
+	const { layout, once, in: where, decider, ...rest } = extras;
+	return { body, ...rest, answer: { type: 'choice', options, ...(layout ? { layout } : {}), ...(once !== undefined ? { once } : {}), ...(where !== undefined ? { in: where } : {}), ...(decider !== undefined ? { decider } : {}) } };
 }
 
 export function yesNo(body: Body, extras: Omit<ChoiceExtras, 'layout'> & { labels?: Pick<Labels, 'yes' | 'no'> } = {}): Spec & { answer: { type: 'choice' } } {

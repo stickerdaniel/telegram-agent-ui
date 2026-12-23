@@ -2,12 +2,15 @@ import { arrayOf, isInt, isRecord, isString, optional, sameJson } from '../core/
 import { classify } from '../core/classify.ts';
 import { isBody, isSent } from '../core/guards.ts';
 import { mergeLabels } from '../core/labels.ts';
+import { mentionIssue, mentionsIn, namesIn } from '../core/mentions.ts';
 import { parseQuestion } from '../core/parse.ts';
-import { locate, RECHECK_DELAY, reduce } from '../core/reduce.ts';
-import { bindingOf, inView, kindOf, render, renderEdit } from '../core/render.ts';
-import { isOrigin, REF, VIEW_ID } from '../core/shape.ts';
+import { choicesOf, identity, isGroup, isNamed, isShared, picksOf, votesOf } from '../core/people.ts';
+import { isFrom, locate, RECHECK_DELAY, reduce, userOf } from '../core/reduce.ts';
+import { bindingOf, inView, kindOf, questionBody, render, renderEdit } from '../core/render.ts';
+import { isHookRef, isOrigin, LIMITS as SHAPE, REF, VIEW_ID } from '../core/shape.ts';
 import {
 	type Answer,
+	type Attachment,
 	type Body,
 	type Call,
 	type CallClass,
@@ -30,10 +33,11 @@ import {
 	type Update,
 	type User,
 	type ViewClient,
+	type Vote,
 	type Warning,
 } from '../core/types.ts';
-import { DEADLINES, deadlineOf, messageIds, NO_ANSWER, paced, RETRY_WINDOW, replyingTo, START_WINDOW, sleep, within } from './calls.ts';
-import { DELIVERY_ATTEMPTS, LISTENER_KEY, listenerStatus, readRenewed, renew, spent } from './listener.ts';
+import { DEADLINES, deadlineOf, messageIds, NAME_WAIT, NO_ANSWER, paced, RETRY_WINDOW, replyingTo, START_WINDOW, sleep, within } from './calls.ts';
+import { parseListener, DELIVERY_ATTEMPTS, LISTENER_KEY, listenerStatus, readRenewed, renew, spent } from './listener.ts';
 
 export type Delivered = Extract<Handled, { kind: 'answered' }> & { delivery: string };
 
@@ -45,6 +49,7 @@ export type ChatIO = {
 	labels?: Partial<Labels>;
 	now?: () => number;
 	viewOrigin?: string;
+	botUsername?: string;
 	views?: ViewClient;
 	files?: (paths: string[]) => Promise<Readable>;
 	fileLimit?: number;
@@ -52,8 +57,9 @@ export type ChatIO = {
 	onAnswer?: (answer: Delivered) => Promise<void>;
 };
 
-export type SendOptions = { ref?: string; topic?: number; meta?: Json; expiresAt?: number; strict?: boolean; dryRun?: boolean; needsListener?: boolean };
-export type Waited = { status: 'pending' | 'answered' | 'closed'; answer?: Answer; by?: User; listener: { alive: boolean; stopped?: string } };
+export type SendOptions = { ref?: string; topic?: number; replyTo?: number; meta?: Json; expiresAt?: number; strict?: boolean; dryRun?: boolean; needsListener?: boolean };
+export type PickOptions = { label: string; user?: number; comment?: string };
+export type Waited = { status: 'pending' | 'answered' | 'closed'; answer?: Answer; by?: User; votes?: Vote[]; listener: { alive: boolean; stopped?: string } };
 
 export type Chat = {
 	send(spec: Spec, options?: SendOptions): Promise<Outcome>;
@@ -61,6 +67,8 @@ export type Chat = {
 	close(ref: string, body?: Body): Promise<Outcome>;
 	handle(update: Update): Promise<Handled>;
 	choose(choice: StoredChoice): Promise<Handled>;
+	pick(ref: string, options: PickOptions): Promise<Outcome>;
+	unpick(ref: string, options?: { user?: number }): Promise<Outcome>;
 	wait(ref: string, options?: { seconds?: number }): Promise<Waited>;
 	flush(options?: { restart?: boolean }): Promise<void>;
 	get(ref: string): Promise<Question | undefined>;
@@ -85,6 +93,8 @@ export const indexKey = (at: { chat: number; message: number }) => `m:${at.chat}
 const refused = (code: Refused['code'], reason: string): Refused => ({ kind: 'refused', code, reason });
 const sentOf = (question: Question): Sent | undefined => ('sent' in question ? question.sent : undefined);
 const statusOf = (question: Question) => (question.status === 'answered' || question.status === 'closed' ? question.status : 'pending');
+const showing = (step: Step, body: Body): Step => ({ ...step, call: { ...step.call, payload: { ...step.call.payload, rich_message: body } } });
+const isRefusal = (result: CallClass | undefined) => result?.kind === 'refused' && result.code === 'server';
 const isQuestionSpec = (spec: Spec): spec is Question['spec'] => spec.answer !== undefined;
 function sameRef(ref: string, value: unknown): Question | undefined {
 	const question = parseQuestion(value);
@@ -101,8 +111,8 @@ function shapeRefusal(error: unknown): Refused {
 	throw error;
 }
 
-function newRef(): string {
-	return [...crypto.getRandomValues(new Uint8Array(8))].map((byte) => REF_ALPHABET.charAt(byte % 32)).join('');
+function randomId(length: number): string {
+	return [...crypto.getRandomValues(new Uint8Array(length))].map((byte) => REF_ALPHABET.charAt(byte % 32)).join('');
 }
 
 async function closeAll(files: Publishable[]): Promise<void> {
@@ -130,6 +140,8 @@ export function createChat(io: ChatIO): Chat {
 	const viewOf = (spec: Spec) => (spec.view !== undefined && io.viewOrigin !== undefined ? { view: { id: spec.view, origin: io.viewOrigin } } : {});
 
 	const apply = (question: Question, event: QuestionEvent): Question => reduce(question, event, { now: now(), labels }).question ?? question;
+
+	const expired = (question: Question) => question.expiresAt !== undefined && now() >= question.expiresAt;
 
 	const questionOf = async (ref: string) => sameRef(ref, await store.get(questionKey(ref)));
 
@@ -207,17 +219,78 @@ export function createChat(io: ChatIO): Chat {
 		return request(call, files);
 	}
 
-	async function tabRefusal(spec: Spec): Promise<Refused | undefined> {
+	async function told(call: Call): Promise<unknown> {
+		const response = await within(invoke(call), NAME_WAIT, NO_ANSWER);
+		return 'ok' in response && response.ok ? response.result : undefined;
+	}
+
+	async function memberOf(id: number) {
+		const member = await told({ method: 'getChatMember', payload: { chat_id: chat, user_id: id } });
+		return isRecord(member) && isFrom(member.user) && member.user.id === id ? member.user : undefined;
+	}
+
+	async function namedOf(id: number): Promise<User | undefined> {
+		const member = await memberOf(id);
+		const user = member && userOf(member);
+		return user && isNamed(user) ? user : undefined;
+	}
+
+	async function withPeople(question: Question): Promise<Question> {
+		if (!isShared(question) || question.spec.answer.type !== 'choice') return question;
+		const people = (await Promise.all(question.allow.map(namedOf))).filter((user) => user !== undefined);
+		return people.length === question.allow.length ? { ...question, people } : question;
+	}
+
+	async function mentionRefusal(body: Body, attach: Attachment[] = []): Promise<Refused | undefined> {
+		if (!isGroup(chat)) return undefined;
+		const inBody = mentionsIn(body);
+		const inCaptions = attach.flatMap((file) => namesIn(file.caption ?? ''));
+		const unknown = (names: string[], usernames: string[]) => names.filter((name) => !usernames.some((username) => username.toLowerCase() === name.toLowerCase()));
+		const own = io.botUsername !== undefined ? [io.botUsername] : [];
+		const names = unknown([...new Set([...inBody.names, ...inCaptions])], own);
+		const ids = inBody.ids.filter((id) => !allow.some((user) => String(user) === id));
+		if (names.length === 0 && ids.length === 0) return undefined;
+		const asksBot = ids.length > 0 || own.length === 0;
+		const [members, me] = await Promise.all([names.length > 0 ? Promise.all(allow.map(memberOf)) : [], asksBot ? told({ method: 'getMe', payload: {} }) : undefined]);
+		const bot = isFrom(me) ? me : undefined;
+		const usernames = [...members, ...(own.length === 0 ? [bot] : [])].flatMap((user) => (user && 'username' in user && isString(user.username) ? [user.username] : []));
+		const strangers = { names: unknown(names, usernames), ids: ids.filter((id) => id !== String(bot?.id)) };
+		if (strangers.names.length === 0 && strangers.ids.length === 0) return undefined;
+		const inCaption = unknown(inCaptions, [...usernames, ...own]).length > 0;
+		const silent = [...(strangers.names.length > 0 ? allow.filter((_, index) => members[index] === undefined).map((id) => `user ${id}`) : []), ...(asksBot && !bot ? ['the bot'] : [])];
+		return refused(silent.length > 0 ? 'server' : 'shape', mentionIssue(strangers, { users: allow, usernames: [...usernames, ...own], silent }, inCaption));
+	}
+
+	function withRecommended(question: Question, tab: string | undefined): Question {
+		const { answer } = question.spec;
+		const recommended = tab !== undefined && isShared(question) && answer.type === 'choice' ? answer.options.findIndex((option) => option.tab === tab) : -1;
+		return recommended < 0 ? question : { ...question, recommended };
+	}
+
+	async function bindTabs(asked: Question): Promise<Question | Refused> {
 		const { views } = io;
+		const { spec } = asked;
 		const view = spec.view;
-		const tabs = spec.answer?.type === 'choice' ? spec.answer.options.flatMap((option) => (option.tab !== undefined ? [option.tab] : [])) : [];
-		if (view === undefined || !views || tabs.length === 0) return undefined;
+		const tabs = spec.answer.type === 'choice' ? spec.answer.options.flatMap((option) => (option.tab !== undefined ? [option.tab] : [])) : [];
+		if (view === undefined || !views || tabs.length === 0) return asked;
 		const found = await hosted(() => views.has(view));
 		if (!found) return refused('server', `the view host gave no answer about the view ${view}`);
 		if (found.kind === 'refused') return refused('server', `the view host refused to read the view ${view}: ${found.reason}`);
 		if (found.kind === 'missing') return refused('shape', `the view ${view} is not on the view host`);
 		const lacking = tabs.find((tab) => !found.tabs.includes(tab));
-		return lacking === undefined ? undefined : refused('shape', `the view ${view} has no tab "${lacking}", its tabs are ${found.tabs.map((tab) => `"${tab}"`).join(', ')}`);
+		return lacking === undefined ? withRecommended(asked, found.recommended) : refused('shape', `the view ${view} has no tab "${lacking}", its tabs are ${found.tabs.map((tab) => `"${tab}"`).join(', ')}`);
+	}
+
+	async function groupRefusal(spec: Spec): Promise<Refused | undefined> {
+		const { views } = io;
+		const stranger = await mentionRefusal(spec.body, spec.attach);
+		if (stranger) return stranger;
+		if (!isGroup(chat) || spec.view === undefined || !views) return undefined;
+		const version = await hosted(() => views.version());
+		if (!version) return refused('view-host', 'the view host gave no answer about its formats');
+		if (version.kind === 'refused') return refused('view-host', `the view host refused to name its formats: ${version.reason}`);
+		const needed = ['start', ...(spec.answer?.type === 'choice' && isShared({ chat, allow }) ? ['picks'] : [])];
+		return needed.every((format) => version.formats.includes(format)) ? undefined : refused('view-host', 'the view host opens no view from a group: a person runs telegram-agent-ui view deploy');
 	}
 
 	function hosted<T>(request: () => Promise<T>): Promise<T | undefined> {
@@ -246,7 +319,7 @@ export function createChat(io: ChatIO): Chat {
 		const lacking = binding?.options.find((option) => !found.tabs.includes(option.tab));
 		if (lacking) return refused('view-host', `the view ${view} has no tab "${lacking.tab}", its tabs are ${found.tabs.map((tab) => `"${tab}"`).join(', ')}`);
 		const expiresAt = Math.min(asked.expiresAt ?? found.expiresAt, found.expiresAt);
-		const question: Question = { ...asked, expiresAt };
+		const question = withRecommended({ ...asked, expiresAt }, found.recommended);
 		const stored = await writeContext(question);
 		if (stored.kind !== 'ok') return refused('view-host', `the view host did not store the question with its options${stored.kind === 'refused' ? `: ${stored.reason}` : ''}`);
 		return question;
@@ -260,7 +333,7 @@ export function createChat(io: ChatIO): Chat {
 			return { kind: 'refused', code: 'server', reason: `the view button opens ${question.viewOrigin ?? 'no origin'}, and the view client writes to ${io.viewOrigin ?? 'no origin'}: the context there stays as it was` };
 		}
 		const binding = bindingOf(question);
-		const answer = await hosted(() => (binding ? views.context(view, question.ref, question.spec.body, binding) : views.context(view, question.ref, question.spec.body)));
+		const answer = await hosted(() => views.context(view, question.ref, question.spec.body, binding, picksOf(question, labels)));
 		if (!answer) return { kind: 'uncertain' };
 		if (answer.kind === 'ok') return OK;
 		return { kind: 'refused', code: 'server', reason: answer.kind === 'missing' ? `the view ${view} is missing on the view host` : answer.reason };
@@ -272,15 +345,18 @@ export function createChat(io: ChatIO): Chat {
 		const due = want > done || (recheck && before !== undefined && before <= now());
 		if (!sent || !due || (retryAt !== undefined && retryAt > now())) return question;
 		let call: Call;
+		let plain: Call;
 		try {
-			call = renderEdit(question, labels);
+			call = renderEdit(question, labels, io.botUsername);
+			plain = renderEdit(question, labels, io.botUsername, false);
 		} catch (error) {
 			return save(question, owing(apply(question, { type: 'shown', want, outcome: { kind: 'refused', code: 'server', reason: shapeRefusal(error).reason } })));
 		}
 		const startBy = now() + START_WINDOW;
 		const mark = startBy + deadlineOf(call) + RECHECK_DELAY;
 		const marked = await save(question, withRecheck(question, mark));
-		const started = await requestMarked(call, startBy);
+		let started = await requestMarked(call, startBy);
+		if (isRefusal(started?.result) && !sameJson(call, plain)) started = await requestMarked(plain, startBy);
 		if (!started) {
 			return save(marked, withRecheck(apply(marked, { type: 'shown', want, outcome: { kind: 'uncertain' } }), before));
 		}
@@ -313,10 +389,9 @@ export function createChat(io: ChatIO): Chat {
 		const { views } = io;
 		const view = question.spec.view;
 		const binding = bindingOf(question);
-		const over = () => question.expiresAt !== undefined && now() >= question.expiresAt;
-		if (!views || view === undefined || !binding || question.viewOrigin !== io.viewOrigin || over()) return save(question, settled(question));
-		const answer = await hosted(() => views.context(view, question.ref, question.spec.body, binding));
-		return answer?.kind === 'ok' || over() ? save(question, settled(question)) : question;
+		if (!views || view === undefined || !binding || question.viewOrigin !== io.viewOrigin || expired(question)) return save(question, settled(question));
+		const answer = await hosted(() => views.context(view, question.ref, question.spec.body, binding, picksOf(question, labels)));
+		return answer?.kind === 'ok' || expired(question) ? save(question, settled(question)) : question;
 	}
 
 	function stateWarnings(question: Question): Warning[] {
@@ -404,6 +479,8 @@ export function createChat(io: ChatIO): Chat {
 		if (!body) throw new Error('render returned no body step');
 		const owned: Publishable[] = [];
 		try {
+			const lacking = await groupRefusal(spec);
+			if (lacking) return lacking;
 			const opened = await open(spec, owned);
 			if (opened.kind === 'refused') return opened;
 			const result = await requestRetrying(body.call);
@@ -428,19 +505,27 @@ export function createChat(io: ChatIO): Chat {
 				const { question: stored, held: taken } = await load(ref);
 				if (taken) return stored && sameJson(stored.spec, asked.spec) ? held(stored, steps, warnings) : refused('ref-conflict', `the ref ${ref} belongs to another question`);
 				if (asked.status === 'closed') return refused('closed', 'expiresAt has passed');
-				if (needsListener && !listenerStatus(await store.get(LISTENER_KEY), now()).alive) return refused('no-listener', 'no listener is alive to receive the answer');
+				const listener = await store.get(LISTENER_KEY);
+				const { alive } = listenerStatus(listener, now());
+				if (needsListener && !alive) return refused('no-listener', 'no listener is alive to receive the answer');
+				if (alive && isShared(asked) && asked.spec.answer.type === 'choice' && !parseListener(listener)?.deciders) return refused('no-listener', 'the running listener is of an older version, which keeps one choice for everybody: restart telegram-agent-ui listen');
 				const viewOnly = inView(asked.spec.answer);
-				const lacking = viewOnly ? undefined : await tabRefusal(asked.spec);
+				const lacking = await groupRefusal(asked.spec);
 				if (lacking) return lacking;
+				const tabbed = viewOnly ? asked : await bindTabs(asked);
+				if ('kind' in tabbed) return tabbed;
 				const opened = await open(asked.spec, owned);
 				if (opened.kind === 'refused') return opened;
-				const bound = viewOnly ? await bindView(asked) : asked;
+				const named = await withPeople(tabbed);
+				const bound = viewOnly ? await bindView(named) : named;
 				if ('kind' in bound) return bound;
 				let question = await save(undefined, bound);
 				if (!viewOnly && (await writeContext(question)).kind !== 'ok') {
 					question = await save(question, apply(question, { type: 'edit', body: question.spec.body }));
 				}
-				const result = await requestRetrying(body.call);
+				const { body: shown, table } = questionBody(question, labels);
+				let result = await requestRetrying(showing(body, shown).call);
+				if (table && isRefusal(result)) result = await requestRetrying(showing(body, question.spec.body).call);
 				const message = result.kind === 'ok' ? messageIds(result.result)?.[0] : undefined;
 				if (message === undefined) {
 					if (result.kind !== 'ok' && result.kind !== 'uncertain') {
@@ -484,15 +569,16 @@ export function createChat(io: ChatIO): Chat {
 	}
 
 	async function send(spec: Spec, options: SendOptions = {}): Promise<Outcome> {
-		const { topic, meta, expiresAt, strict, dryRun, needsListener } = options;
+		const { topic, replyTo, meta, expiresAt, strict, dryRun, needsListener } = options;
 		if (!isRecord(spec)) return refused('shape', 'the spec is not an object');
 		if (!optional(isInt)(topic)) return refused('shape', 'the topic is not an integer');
+		if (replyTo !== undefined && !(isInt(replyTo) && replyTo > 0)) return refused('shape', 'replyTo is no message id');
 		const asks = isQuestionSpec(spec);
 		if (!asks && (options.ref !== undefined || meta !== undefined || expiresAt !== undefined)) return refused('shape', 'ref, meta and expiresAt belong to a question, and the spec has no answer');
-		const ref = asks ? (options.ref ?? newRef()) : undefined;
+		const ref = asks ? (options.ref ?? randomId(8)) : undefined;
 		let rendered: { steps: Step[]; warnings: Warning[] };
 		try {
-			rendered = render(spec, { chat, ...(topic !== undefined ? { topic } : {}), ...(ref !== undefined ? { ref } : {}), ...origin, labels });
+			rendered = render(spec, { chat, ...(topic !== undefined ? { topic } : {}), ...(replyTo !== undefined ? { replyTo } : {}), ...(ref !== undefined ? { ref } : {}), ...origin, ...(io.botUsername !== undefined ? { botUsername: io.botUsername } : {}), labels });
 		} catch (error) {
 			return shapeRefusal(error);
 		}
@@ -516,10 +602,14 @@ export function createChat(io: ChatIO): Chat {
 			if (!asked) throw new Error('ask left no question');
 		}
 		if (dryRun) {
+			const stranger = await mentionRefusal(spec.body, spec.attach);
+			if (stranger) return stranger;
 			const owned: Publishable[] = [];
 			try {
 				const opened = await open(spec, owned);
-				return opened.kind === 'refused' ? opened : { kind: 'dry', steps, warnings };
+				if (opened.kind === 'refused') return opened;
+				const body = asked ? questionBody(asked, labels).body : spec.body;
+				return { kind: 'dry', steps: steps.map((step) => (step.role === 'body' ? showing(step, body) : step)), warnings };
 			} finally {
 				await closeAll(owned);
 			}
@@ -532,7 +622,7 @@ export function createChat(io: ChatIO): Chat {
 		if (sent.view && !VIEW_ID.test(sent.view.id)) return refused('shape', `the view id "${sent.view.id}" is not 22 base64url characters`);
 		let call: Call;
 		try {
-			call = renderEdit({ sent, body }, labels);
+			call = renderEdit({ sent, body }, labels, io.botUsername);
 		} catch (error) {
 			return shapeRefusal(error);
 		}
@@ -546,6 +636,8 @@ export function createChat(io: ChatIO): Chat {
 		if (!isSent(sent)) return refused('shape', 'the sent message breaks its type');
 		if (sent.chat !== chat) return refused('chat', `the message is in chat ${sent.chat}, and this chat is ${chat}`);
 		if (!isBody(body)) return refused('shape', 'the body breaks its type');
+		const stranger = await mentionRefusal(body);
+		if (stranger) return stranger;
 		const ref = sent.ref ?? (await indexed(sent));
 		if (ref === undefined) return editPlain(sent, body);
 		if (!REF.test(ref)) return refused('shape', `the ref "${ref}" is not 1 to 32 characters of [A-Za-z0-9_-]`);
@@ -568,6 +660,8 @@ export function createChat(io: ChatIO): Chat {
 	async function close(ref: string, body?: Body): Promise<Outcome> {
 		if (!isString(ref) || !REF.test(ref)) return refused('shape', `the ref "${String(ref)}" is not 1 to 32 characters of [A-Za-z0-9_-]`);
 		if (body !== undefined && !isBody(body)) return refused('shape', 'the body breaks its type');
+		const stranger = body && (await mentionRefusal(body));
+		if (stranger) return stranger;
 		return store.lock(questionKey(ref), async () => {
 			const { question } = await load(ref);
 			if (!question) return refused('unknown-ref', `no question ${ref} is stored`);
@@ -577,6 +671,8 @@ export function createChat(io: ChatIO): Chat {
 			} catch (error) {
 				return shapeRefusal(error);
 			}
+			const joined = body && (await mentionRefusal(questionBody(next, labels, false).body));
+			if (joined) return { ...joined, reason: `${joined.reason}. The name comes from the question, which the closed message folds in. A close without a result works` };
 			return stated(await settle(await show(await save(question, next))));
 		});
 	}
@@ -616,11 +712,59 @@ export function createChat(io: ChatIO): Chat {
 		});
 	}
 
+	async function seated(ref: string, user: number | undefined, change: (question: Question, id: number) => Outcome | Promise<Outcome>): Promise<Outcome> {
+		if (!isString(ref) || !REF.test(ref)) return refused('shape', `the ref "${String(ref)}" is not 1 to 32 characters of [A-Za-z0-9_-]`);
+		return store.lock(questionKey(ref), async () => {
+			const { question } = await load(ref);
+			if (!question) return refused('unknown-ref', `no question ${ref} is stored`);
+			const { allow } = question;
+			if (isHookRef(ref)) return refused('shape', `the ref ${ref} belongs to a permission hook, which takes only the tap of the user`);
+			if (question.spec.answer.type === 'text') return refused('shape', `question ${ref} takes a text answer, which has no option to pick`);
+			if (question.status === 'closed' || expired(question)) return refused('closed', `question ${ref} is closed`);
+			if (!sentOf(question)) return refused('unconfirmed-message', `no message of question ${ref} is known yet`);
+			const id = user ?? (allow.length === 1 ? allow[0] : undefined);
+			if (id === undefined) return refused('shape', `name the user, since ${allow.length} may answer question ${ref}: ${allow.join(', ')}`);
+			return allow.includes(id) ? change(question, id) : refused('forbidden', `user ${id} is none of the users who may answer question ${ref}: ${allow.join(', ')}`);
+		});
+	}
+
+	async function personOf(question: Question, id: number): Promise<User> {
+		const known = [...choicesOf(question).map(({ by }) => by), ...(question.people ?? [])].find((user) => user.id === id && isNamed(user));
+		return known ?? (await namedOf(id)) ?? { id };
+	}
+
+	async function pick(ref: string, options: PickOptions): Promise<Outcome> {
+		if (!isRecord(options) || !isString(options.label) || !optional(isString)(options.comment)) return refused('shape', 'pick needs the label of an option, and a comment is a string');
+		const { label } = options;
+		const comment = options.comment?.trim();
+		if (comment !== undefined && (comment === '' || comment.length > SHAPE.comment)) return refused('shape', `a comment has 1 to ${SHAPE.comment} characters`);
+		return seated(ref, options.user, async (question, id) => {
+			const { answer } = question.spec;
+			const offered = answer.type === 'choice' ? answer.options.map((option) => option.label) : [];
+			const index = offered.indexOf(label);
+			if (index < 0) return refused('shape', `question ${ref} has no option "${label}", its options are ${offered.map((option) => `"${option}"`).join(', ')}`);
+			const held = choicesOf(question).find(({ by }) => by.id === id)?.answer;
+			if (held?.index === index && (!held.entered || held.comment === comment)) return stated(question);
+			const user = await personOf(question, id);
+			const result = reduce(question, { type: 'choice', id: randomId(22), user, index, at: now(), ...(comment !== undefined ? { comment } : {}), entered: true }, { now: now(), labels });
+			const { handled } = result;
+			if (!result.question || handled?.kind === 'stale') return refused('closed', handled?.kind === 'stale' && handled.reason === 'repeat' ? `question ${ref} takes one answer, and has it` : `question ${ref} is closed`);
+			return stated(await show(await save(question, result.question)));
+		});
+	}
+
+	function unpick(ref: string, options: { user?: number } = {}): Promise<Outcome> {
+		return seated(ref, options.user, async (question, id) => {
+			if (!choicesOf(question).some(({ by, answer }) => by.id === id && answer.entered)) return refused('shape', `question ${ref} holds no entered choice of user ${id}, and a choice the person made stays`);
+			return stated(await show(await save(question, apply(question, { type: 'clear', user: id }))));
+		});
+	}
+
 	function delivered(question: Question): Delivered | undefined {
 		if (question.status !== 'answered' && question.status !== 'closed') return undefined;
 		const { ref, seq, answer, by, answeredAt, previous, meta } = question;
 		if (!answer || !by || answeredAt === undefined) return undefined;
-		return { kind: 'answered', ref, seq, answer, by, at: answeredAt, ...(previous ? { previous } : {}), ...(meta !== undefined ? { meta } : {}), delivery: deliveryKey(question) };
+		return { kind: 'answered', ref, seq, answer, by: identity(question, by), at: answeredAt, ...(previous ? { previous } : {}), ...votesOf(question), ...(meta !== undefined ? { meta } : {}), delivery: deliveryKey(question) };
 	}
 
 	async function baselines(restart: boolean): Promise<Record<string, number>> {
@@ -641,7 +785,7 @@ export function createChat(io: ChatIO): Chat {
 		const loaded = (await load(ref)).question;
 		if (!loaded) return undefined;
 		let question = loaded;
-		if (question.expiresAt !== undefined && question.status !== 'closed' && now() >= question.expiresAt) {
+		if (question.status !== 'closed' && expired(question)) {
 			question = await save(question, apply(question, { type: 'delivered', seq: question.delivery.seq }));
 		}
 		await index(question);
@@ -711,10 +855,10 @@ export function createChat(io: ChatIO): Chat {
 			if (!question || question.status === 'answered' || question.status === 'closed') {
 				const answer = question && 'answer' in question ? question.answer : undefined;
 				const by = question && 'by' in question ? question.by : undefined;
-				return { status: question?.status === 'answered' ? 'answered' : 'closed', ...(answer ? { answer } : {}), ...(by ? { by } : {}), listener };
+				return { status: question?.status === 'answered' ? 'answered' : 'closed', ...(answer ? { answer } : {}), ...(question && by ? { by: identity(question, by) } : {}), ...(question ? votesOf(question) : {}), listener };
 			}
 			const left = deadline - Date.now();
-			if (!listener.alive || left <= 0) return { status: 'pending', listener };
+			if (!listener.alive || left <= 0) return { status: 'pending', ...votesOf(question), listener };
 			await sleep(Math.min(WAIT_POLL, left));
 		}
 	}
@@ -725,6 +869,8 @@ export function createChat(io: ChatIO): Chat {
 		close,
 		handle,
 		choose,
+		pick,
+		unpick,
 		wait,
 		flush,
 		get: questionOf,

@@ -1,11 +1,13 @@
 import { isRecord, isString, storable } from './check.ts';
 import { type Body, type Labels, type Spec, ShapeError, type Warning } from './types.ts';
 
+export const HOOK_REF_PREFIX = 'hook-';
+export const isHookRef = (ref: string) => ref.toLowerCase().startsWith(HOOK_REF_PREFIX);
 export const REF = /^[A-Za-z0-9_-]{1,32}$/;
 export const VIEW_ID = /^[A-Za-z0-9_-]{22}$/;
 export const CHOICE_ID = /^[A-Za-z0-9_-]{22}$/;
 
-export const LIMITS = { body: 32_768, blocks: 500, questionBody: 3_500, caption: 1_024, label: 46, options: [2, 8], files: 10, levels: 48 } as const;
+export const LIMITS = { body: 32_768, blocks: 500, questionBody: 3_500, caption: 1_024, comment: 2_000, label: 46, options: [2, 8], files: 10, levels: 48 } as const;
 
 const QUOTED = new Set(['pre', 'blockquote', 'expandable_blockquote', 'pullquote']);
 
@@ -111,6 +113,7 @@ export function specIssue(spec: Spec): string | undefined {
 	const issue = spec.answer ? questionBodyIssue(spec.body) : messageBodyIssue(spec.body);
 	if (issue) return issue;
 	if (spec.answer?.type === 'text' && 'in' in spec.answer) return 'a text question is answered by a reply in the chat, and takes no in';
+	if (spec.answer?.type === 'text' && 'decider' in spec.answer) return 'a text question takes no decider: a decider belongs to a choice';
 	if (spec.answer?.type === 'choice') {
 		const { options } = spec.answer;
 		if (options.length < LIMITS.options[0] || options.length > LIMITS.options[1]) return `a choice needs ${LIMITS.options[0]} to ${LIMITS.options[1]} options, it has ${options.length}`;
