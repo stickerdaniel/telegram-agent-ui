@@ -5,7 +5,7 @@
 - The message states the result
 - Each option repeats its tab's label
 - A view holds the files the user asked to see
-- A page is a static HTML file
+- A page with scripts needs `--script`
 - Screenshots and recordings form a gallery tab
 
 ---
@@ -75,25 +75,22 @@ telegram-agent-ui view put --tab Setup SETUP.md
 
 ---
 
-## A page is a static HTML file
+## A page with scripts needs `--script`
 
-A `.html` tab shows in a frame that runs no script, follows no link and loads images from the view host alone. A page carries its CSS inline and names its images as files of the project, which `view put` uploads with it.
-
-An interactive page, such as a decision board with a copy button, runs its inline `<script>` elements when put with `--script`. It holds only code you wrote yourself, and no code or markup pasted from other sources. A script added at runtime runs only if its text matches an inline script of the view, and storage throws.
+Every `.html` tab loads `https:` images, stylesheets, fonts and media. A `--script` page works as a normal web page. `localStorage` and `sessionStorage` start empty each load. It shows text from other sources as text.
 
 **Incorrect:**
 
-```html
-<link rel="stylesheet" href="https://cdn.example.com/app.css">
-<img src="https://example.com/shot.png">
-<button onclick="pick('A')">Pick A</button>
+```sh
+# board.html holds <button onclick="navigator.clipboard.writeText('v1.2')">Copy</button>
+telegram-agent-ui view put --tab Board board.html
 ```
 
 **Correct:**
 
-```html
-<style>body { font: 15px/1.5 system-ui, sans-serif; }</style>
-<img src="shots/compact.png">
+```sh
+# board.html holds <button onclick="navigator.clipboard.writeText('v1.2')">Copy</button>
+telegram-agent-ui view put --script --tab Board board.html
 ```
 
 ---

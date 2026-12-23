@@ -20,6 +20,7 @@ jobs:
           bun-version: 1.4.3
       - run: bun install --frozen-lockfile
       - run: bun test
+      - run: bun run test:node
 
   check:
     name: Type Check

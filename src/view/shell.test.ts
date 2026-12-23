@@ -173,6 +173,8 @@ test('media references resolve to their URL, to the placeholder after a failed p
 	expect(lib.mediaIndexes(page)).toEqual([0, 1, 7]);
 	const urls: (string | undefined)[] = ['https://a/0', ''];
 	expect(lib.resolveMedia(page, urls)).toBe(`<img src="https://a/0"><video src="${lib.PLACEHOLDER}"></video><img src="media:7">`);
+	expect(lib.mediaIndexes('<img src = media:3>')).toEqual([3]);
+	expect(lib.resolveMedia('<img src = media:0><img src=" media:0">', urls)).toBe('<img src = https://a/0><img src=" https://a/0">');
 	expect(lib.resolveMedia('<style>a { background: url(media:0) }</style><script>x = {media:0}</script>', urls)).toBe('<style>a { background: url(https://a/0) }</style><script>x = {media:0}</script>');
 });
 

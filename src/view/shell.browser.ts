@@ -60,6 +60,7 @@ for (const engine of [chromium, webkit])
 			browser = await engine.launch();
 		}, 60_000);
 		afterEach(async () => {
+			await context?.unrouteAll({ behavior: 'ignoreErrors' });
 			await context?.close();
 			context = undefined;
 		}, 30_000);
@@ -1221,6 +1222,18 @@ document.getElementById('kept').addEventListener('submit', function (event) { ev
 			expect(await opened(tab)).toEqual(['https://example.com/find?q=a+b%26c&by=date', 'https://example.com/find?q=a+b%26c']);
 			expect(await frame.locator('h1').textContent()).toBe('A');
 			expect(await frame.locator('#search').getAttribute('target')).toBeNull();
+		});
+
+		test('a page with a base address opens its relative links, windows and forms there', async () => {
+			const { page: tab } = await open(
+				scripted(`<base href="https://example.com/docs/"><h1>A</h1><a id="link" href="guide">Guide</a><button id="window" onclick="window.open('../faq')">FAQ</button><form action="search"><input name="q" value="cat"><button id="find">Find</button></form><a id="part" href="#end">End</a><div style="height: 3000px"></div><p id="end">End</p>`),
+			);
+			const frame = await preview(tab, 0);
+			await frame.locator('#part').click();
+			await frame.waitForFunction(() => scrollY > 0);
+			for (const id of ['link', 'window', 'find']) await frame.locator(`#${id}`).click();
+			await tab.waitForFunction(() => Reflect.get(window, 'opened').length === 3);
+			expect(await opened(tab)).toEqual(['https://example.com/docs/guide', 'https://example.com/faq', 'https://example.com/docs/search?q=cat']);
 		});
 
 		test('a form that its page handles stays with the page, a dialog closes, and any other form shows a line', async () => {

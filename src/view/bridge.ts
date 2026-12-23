@@ -133,6 +133,11 @@ function address(node) {
 function scheme(href) {
 	try { return new URL(href).protocol; } catch (error) { return ''; }
 }
+function full(href) {
+	var base = document.querySelector('base[href]');
+	if (!href || !base || !/^https?:$/.test(scheme(base.getAttribute('href')))) return href;
+	try { return new URL(href, base.href).href; } catch (error) { return href; }
+}
 function saves(link) { return link.hasAttribute('download') && /^(data|blob):$/.test(scheme(address(link))); }
 function run(href) {
 	var code = new URL(href).href.slice('javascript:'.length);
@@ -158,7 +163,7 @@ addEventListener('click', function (event) {
 		if (event.defaultPrevented || href === null) return;
 		href = href.trim();
 		if (scheme(href) === 'javascript:') return run(href);
-		if (href && href.charAt(0) !== '#') return post({ type: 'view-link', href: href });
+		if (href && href.charAt(0) !== '#') return post({ type: 'view-link', href: full(href) });
 		var name = href.slice(1);
 		try { name = decodeURIComponent(name); } catch (error) {}
 		var part = document.getElementById(name);
@@ -172,7 +177,7 @@ function setting(form, submitter, name) {
 }
 function dialog(form, submitter) { return setting(form, submitter, 'method').toLowerCase() === 'dialog'; }
 function send(form, submitter) {
-	var action = setting(form, submitter, 'action');
+	var action = full(setting(form, submitter, 'action'));
 	if (scheme(action) === 'javascript:') return run(action);
 	if (!/^https?:$/.test(scheme(action)) || setting(form, submitter, 'method').toLowerCase() === 'post') return post({ type: 'view-form' });
 	var url = new URL(action);
@@ -197,7 +202,7 @@ HTMLFormElement.prototype.submit = function () {
 	else if (this.isConnected) send(this, null);
 };
 window.open = function (url) {
-	post({ type: 'view-link', href: String(url || 'about:blank') });
+	post({ type: 'view-link', href: full(String(url || 'about:blank')) });
 	return null;
 };
 addEventListener('message', function (event) {
@@ -209,7 +214,7 @@ var frame = location.search;
 addEventListener('pagehide', function () { post({ type: 'view-leave', frame: frame }); });
 })();`;
 
-export const PAGE_LINKS_HASH = 'sha256-c0STEKn3UC8qADODFfNnBo3+FAS1fLaFNJJ/7h+57gE=';
+export const PAGE_LINKS_HASH = 'sha256-FnkjVK7IQXhDc36q8WKErpw/iRCfrOv14kcFT+qm/XA=';
 
 export const PAGE_STORAGE = `(function () {
 'use strict';

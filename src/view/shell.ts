@@ -247,7 +247,7 @@ function resolveVars(names, read) {
 
 function mediaIndexes(text) {
 	var found = [];
-	String(text).replace(/["'=(]media:(\d{1,2})(?!\d)/g, function (whole, index) {
+	String(text).replace(/["'=(]\s*media:(\d{1,2})(?!\d)/g, function (whole, index) {
 		if (found.indexOf(Number(index)) < 0) found.push(Number(index));
 		return whole;
 	});
@@ -255,7 +255,7 @@ function mediaIndexes(text) {
 }
 
 function resolveMedia(text, urls) {
-	return String(text).replace(/(["'=(])media:(\d{1,2})(?!\d)/g, function (whole, before, index) {
+	return String(text).replace(/(["'=(]\s*)media:(\d{1,2})(?!\d)/g, function (whole, before, index) {
 		var url = urls[Number(index)];
 		return url === undefined ? whole : before + (url || PLACEHOLDER);
 	});
