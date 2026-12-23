@@ -15,7 +15,7 @@ const DEVICES = {
 } satisfies Record<string, BrowserContextOptions>;
 type Device = keyof typeof DEVICES;
 type Tab = StoredView['tabs'][number];
-type Options = { device?: Device; colorScheme?: 'light' | 'dark'; reducedMotion?: 'reduce'; wanted?: string; answer?: unknown; delayMedia?: number; holdImages?: Promise<void>; media?: { type: string; bytes: Uint8Array<ArrayBuffer> }[]; question?: string; choice?: ChoiceBinding; late?: boolean; query?: [string, string][]; permissions?: string[] };
+type Options = { device?: Device; colorScheme?: 'light' | 'dark'; reducedMotion?: 'reduce'; wanted?: string; answer?: unknown; holdMedia?: Promise<void>; holdImages?: Promise<void>; media?: { type: string; bytes: Uint8Array<ArrayBuffer> }[]; question?: string; choice?: ChoiceBinding; late?: boolean; query?: [string, string][]; permissions?: string[] };
 
 const page = (html: string): StoredContent => ({ page: html });
 const scripted = (html: string): Tab[] => [{ label: 'A', content: { page: html, script: true } }];
@@ -79,11 +79,13 @@ for (const engine of [chromium, webkit])
 			for (const [index, { type, bytes }] of media.entries()) expect((await upload(`/api/media/${ID}/g1/${index}?e=${expiresAt}`, bytes, type)).status).toBe(200);
 			const stored = { generation: 'g1', expiresAt, media: media.map(({ type, bytes }) => ({ type, size: bytes.byteLength })), view: { v: 1, tabs } };
 			expect((await upload(`/api/view/${ID}`, JSON.stringify(stored))).status).toBe(200);
-			const ask = () => {
+			const asked = Promise.withResolvers<void>();
+			const ask = async () => {
 				const body = { markdown: opts.question };
-				return upload(`/api/view/${ID}/context/ask1`, JSON.stringify(opts.choice ? { body, choice: opts.choice } : body));
+				expect((await upload(`/api/view/${ID}/context/ask1`, JSON.stringify(opts.choice ? { body, choice: opts.choice } : body))).status).toBe(200);
+				asked.resolve();
 			};
-			if (opts.question !== undefined && !opts.late) expect((await ask()).status).toBe(200);
+			if (opts.question !== undefined && !opts.late) await ask();
 			context = await browser.newContext({ ...DEVICES[opts.device ?? 'desktop'], ...(opts.reducedMotion ? { reducedMotion: opts.reducedMotion } : {}), ...(opts.permissions ? { permissions: opts.permissions } : {}) });
 			const initData = await launch();
 			const requests: string[] = [];
@@ -98,8 +100,9 @@ for (const engine of [chromium, webkit])
 				if (url.protocol === 'blob:') return route.continue();
 				if (url.origin !== ORIGIN) return route.abort();
 				if (opts.answer !== undefined && url.pathname === '/api/view') return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(opts.answer) });
-				if (opts.delayMedia && url.pathname.startsWith('/m/')) await new Promise((resolve) => setTimeout(resolve, opts.delayMedia));
+				if (opts.holdMedia && url.pathname.startsWith('/m/')) await opts.holdMedia;
 				if (opts.holdImages && url.pathname.startsWith('/m/') && !(await request.headerValue('range'))) await opts.holdImages;
+				if (opts.late && url.pathname === '/api/view' && requests.filter((href) => href === url.href).length > 1) await asked.promise;
 				const sent = request.method() === 'GET' || request.method() === 'HEAD' ? null : request.postDataBuffer();
 				const body = sent ? new Uint8Array(sent) : undefined;
 				const response = await handle(new Request(url, { method: request.method(), headers: await request.allHeaders(), ...(body ? { body } : {}) }));
@@ -111,8 +114,7 @@ for (const engine of [chromium, webkit])
 			for (const [name, value] of opts.query ?? []) search.append(name, value);
 			await tab.goto(`${ORIGIN}/?${search}#tgWebAppData=${encodeURIComponent(initData)}`, { waitUntil: 'domcontentloaded' });
 			await tab.locator('#panels').waitFor();
-			if (opts.question !== undefined && opts.late) expect((await ask()).status).toBe(200);
-			return { page: tab, requests };
+			return { page: tab, requests, ask };
 		}
 
 		const opened = (tab: Page): Promise<string[]> => tab.evaluate(() => Reflect.get(window, 'opened'));
@@ -779,9 +781,10 @@ for (const engine of [chromium, webkit])
 		});
 
 		test('a question that shows late appears above the pill row, takes its height from the page once, and opens and closes', async () => {
-			const { page: tab } = await open(stacked([2000, 2000]), { question: LONG, late: true });
+			const { page: tab, ask } = await open(stacked([2000, 2000]), { question: LONG, late: true });
 			await preview(tab, 0);
 			const height = await frameHeight(tab);
+			await ask();
 			await tab.locator('#ask').waitFor();
 			expect(await folded(tab)).toEqual(CLOSED);
 			const box = await tab.locator('#question').evaluate((node: HTMLElement) => node.getBoundingClientRect().height + parseFloat(getComputedStyle(node).marginTop));
@@ -982,15 +985,13 @@ for (const engine of [chromium, webkit])
 				{ label: 'A', content: page('<h1>A</h1><div style="height: 3000px"></div>') },
 				{ label: 'B', content: page('<h1>B</h1><img src="media:0" width="1" height="1"><div style="height: 3000px"></div>') },
 			];
-			const { page: tab } = await open(tabs, { device: 'phone', delayMedia: 1500, media: [{ type: 'image/png', bytes: MEDIA.png }] });
+			const probes = Promise.withResolvers<void>();
+			const { page: tab } = await open(tabs, { device: 'phone', holdMedia: probes.promise, media: [{ type: 'image/png', bytes: MEDIA.png }] });
 			await preview(tab, 0);
 			expect(await tab.locator(frameSelector(1)).count()).toBe(0);
 			await scrollToShare(tab, 0, 0.4);
-			await tab.locator(frameSelector(1)).waitFor({ state: 'attached', timeout: 10_000 });
-			await (await preview(tab, 1)).waitForFunction(() => document.readyState === 'complete', undefined, { polling: 100, timeout: 10_000 });
-			await drain(tab);
-			await new Promise((resolve) => setTimeout(resolve, 200));
-			expect(await share(tab, 1)).toBe(40);
+			probes.resolve();
+			await follow(tab, [1], 40);
 		});
 
 		test('a scroll of the shown page while its images still load leads the others and stays when the page loads', async () => {
