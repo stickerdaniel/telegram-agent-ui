@@ -6,6 +6,7 @@ import { isBody, isSent } from '../core/guards.ts';
 
 const REPEAT = { tries: 5, pause: 30_000 };
 
+for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP'] as const) process.on(signal, () => {});
 const session = await openSession({ env: process.env, roots: [], cwd: '/', log: () => {}, signal: new AbortController().signal, command: 'secret ask' });
 const given = await text(process.stdin);
 const job: unknown = given === '' ? undefined : JSON.parse(given);

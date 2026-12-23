@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test';
+import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -206,6 +207,16 @@ if (NODE_MAJOR !== undefined && NODE_MAJOR < 22) {
 			rmSync(at.work, { recursive: true });
 			at.relay.submit(newSid(), await at.form.sealed({ password: VALUE }));
 			expect(textOf(await at.edited())).toContain('Received. It is forgotten after 2 h.');
+		});
+
+		test('a signal to every process of ask, as a service stop sends it, still gives the message its last text', async () => {
+			const at = await waiting();
+			await at.secret('wait', at.id, '--seconds', '0');
+			const [closer = 0] = spawnSync('pgrep', ['-P', String(at.holder())], { encoding: 'utf8' }).stdout.trim().split('\n').map(Number);
+			expect(closer).toBeGreaterThan(1);
+			for (const pid of [closer, at.holder()]) process.kill(pid, 'SIGTERM');
+			expect(textOf(await at.edited())).toContain('Cancelled. Nothing was received.');
+			await until(() => !alive(closer), 15_000, 'the end of the closer');
 		});
 
 		test('a killed holder ends ask as uncertain', async () => {
