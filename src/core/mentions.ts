@@ -8,7 +8,7 @@ const SAFE = '\0';
 const JOIN = '\x01';
 
 const HTTP = String.raw`https?:\/\/(?:[a-z\d-]+\.)+[a-z]{2,}(?::\d{2,4})?(?:[\/?#][^\s()<>"'\x60\\]*)?`;
-const TAG = String.raw`<!--[\s\S]*?-->|<\/?[a-z][\w-]*(?:\s+[\w:.-]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>\x60]+))?)*\s*\/?>`;
+const TAG = String.raw`<!---?>|<!--[\s\S]*?-->|<\/?[a-z][\w-]*(?:\s+[a-z_:][\w:.-]*(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>\x60]+))?)*\s*\/?>`;
 const elements = (inside: string) => String.raw`<(?<element>code|pre)(?:\s[^<>]*)?>${inside}*<\/\k<element>\s*>|<a\s+href=(?<quote>["'])${HTTP}\k<quote>\s*>${inside}*<\/a\s*>`;
 const SPAN = String.raw`(?<ticks>\x60+)(?!\x60)[\s\S]*?[^\x60]\k<ticks>(?!\x60)`;
 const LINK = String.raw`(?<!!)\[(?:[^[\]\x60\\]|\\.|\x60[^\x60]+\x60(?!\x60))*\]\(${HTTP}\)`;
@@ -17,12 +17,14 @@ const ESCAPE = String.raw`\\[!-%'-\/:-?[-\x60{-~]`;
 
 const reader = (...parts: string[]) => new RegExp(parts.join('|'), 'gi');
 const IN_HTML = reader(`(?<safe>${elements('[^<]')})`, TAG);
-const IN_MARKDOWN = reader(ESCAPE, `(?<safe>${elements(String.raw`[^<\x60]`)}|${SPAN}|${LINK}|${MATH})`, TAG, String.raw`(?<open>\x60+)`, String.raw`[*~[\]]`);
-const IN_DOUBT = reader(ESCAPE, `(?<safe>${elements(String.raw`[^<\x60]`)})`, TAG, String.raw`[*~[\]]`);
+const IN_MARKDOWN = reader(ESCAPE, `(?<safe>${elements(String.raw`[^<\x60\\]`)}|${SPAN}|${LINK}|${MATH})`, TAG, String.raw`(?<open>\x60+)`, String.raw`[*~[\]]`);
+const IN_DOUBT = reader(ESCAPE, `(?<safe>${elements(String.raw`[^<\x60\\]`)})`, TAG, String.raw`[*~[\]]`);
+const IN_RAW = reader(ESCAPE, TAG, String.raw`[*~[\]]`);
 
 const BLOCK_TAG = /^<\/?(?:aside|blockquote|br|caption|cite|details|figcaption|figure|footer|h[1-6]|hr|li|ol|p|pre|summary|table|td|th|tr|ul)(?![\w-])/i;
 const HTML_LINE = /^(?:[\s>*+\-\d.)]|\[[ x]\])*<[a-z\/!?]/i;
 const COMMENT_LINE = /^(?:[\s>*+\-\d.)]|\[[ x]\])*<!--/i;
+const OPEN_TAG = /(?<!\\)<[a-z\/!?]/i;
 const TICKS = /`{3}/;
 const ANY_FENCE = /^(?:[\s>*+\-\d.)]|\[[ x]\]|\[\^[^\]]+\]:)*(?:`{3,}[^`]*|~{3,}.*)$/i;
 const FENCE = /^( {0,3})(`{3,})[^`]*$/;
@@ -46,15 +48,19 @@ function decode(text: string): string {
 
 function inline(text: string, pattern: RegExp): { text: string; open: boolean } {
 	let open = false;
+	const hidden: string[] = [];
 	const read = text.replace(pattern, (found: string, ...rest: unknown[]) => {
 		const groups = rest.at(-1);
 		if (isRecord(groups) && groups.safe !== undefined) return safe(found);
 		if (found.startsWith('`')) open = true;
-		if (found.startsWith('<')) return tag(found);
+		if (found.startsWith('<')) {
+			if (pattern === IN_DOUBT || pattern === IN_RAW) hidden.push(inline(found.slice(1), IN_RAW).text);
+			return tag(found);
+		}
 		if (found.startsWith('\\')) return found === '\\<' ? found : found.slice(1);
 		return found.startsWith('`') ? found : JOIN;
 	});
-	return { text: read, open };
+	return { text: [read, ...hidden].join(' '), open };
 }
 
 const readHtml = (html: string) => decode(inline(html, IN_HTML).text);
@@ -70,19 +76,21 @@ function readMarkdown(markdown: string): string {
 	const lines = markdown.replace(/\r\n?/g, '\n').split('\n');
 	const tables = lines.some((line) => TABLE_LINE.test(line));
 	const read: string[] = [];
-	let comment = false;
+	let raw = false;
+	let torn = false;
 	let adrift = false;
 	let html = false;
 	let open = false;
 	for (let index = 0; index < lines.length; index++) {
 		const line = lines[index] ?? '';
 		if (line.trim() === '') {
+			torn = false;
 			html = false;
 			open = false;
 		}
-		comment ||= COMMENT_LINE.test(line);
+		raw ||= COMMENT_LINE.test(line);
 		html ||= HTML_LINE.test(line);
-		const [, indent, ticks] = (!comment && !adrift && !html && FENCE.exec(line)) || [];
+		const [, indent, ticks] = (!raw && !torn && !adrift && !html && FENCE.exec(line)) || [];
 		const end = indent !== undefined && ticks !== undefined ? closingFence(lines, index, indent, ticks) : undefined;
 		if (end !== undefined) {
 			read.push(SAFE);
@@ -91,17 +99,21 @@ function readMarkdown(markdown: string): string {
 			continue;
 		}
 		if (ANY_FENCE.test(line)) {
+			const rest = line.replace(/`{3,}|~{3,}/g, ' ');
 			adrift = true;
-			read.push(inline(line.replace(/[`~]{3,}/g, ' '), IN_DOUBT).text);
+			open ||= rest.includes('`');
+			read.push(inline(rest, IN_DOUBT).text);
 			continue;
 		}
-		const doubt = comment || html || open || (adrift && TICKS.test(line));
+		open ||= adrift && TICKS.test(line);
 		const cells = (tables ? line.split(CELL) : [line]).map((cell) => {
-			const first = inline(cell, doubt ? IN_DOUBT : IN_MARKDOWN);
+			const first = inline(cell, raw || torn ? IN_RAW : html || open ? IN_DOUBT : IN_MARKDOWN);
 			open ||= first.open;
 			return first.open ? inline(cell, IN_DOUBT).text : first.text;
 		});
-		read.push(cells.join('|').replace(/\|\||==/g, JOIN));
+		const row = cells.join('|');
+		torn ||= OPEN_TAG.test(row);
+		read.push(row.replace(/\|\||==/g, JOIN));
 	}
 	return decode(read.join('\n'));
 }
