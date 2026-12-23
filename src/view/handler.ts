@@ -313,7 +313,7 @@ export function createViewHandler(config: ViewHandlerConfig): (request: Request)
 		const body = wrapped ? value.body : value;
 		const choice = wrapped ? value.choice : undefined;
 		const picks = wrapped ? value.picks : undefined;
-		if (picks !== undefined && !isPicks(picks)) return refuse(400, 'picks is a list of { by, label, comment?, counts? }');
+		if (picks !== undefined && !isPicks(picks)) return refuse(400, 'picks is a list of { by, label, comment? }');
 		const problem = contextIssue(body);
 		if (problem !== undefined) return refuse(400, problem);
 		const record = await viewOf(id);

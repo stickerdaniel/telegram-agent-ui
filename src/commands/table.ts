@@ -365,7 +365,7 @@ const ask = command({
 		{
 			name: 'decider',
 			type: 'integer',
-			description: 'The user id of the one person whose choice answers the question, one of users in info. A choice of anybody else shows as a vote and answers nothing.',
+			description: 'The user id of the one person whose choice answers the question, one of users in info. A choice of anybody else is a vote and answers nothing. Without a decider each choice answers.',
 			cli: { label: 'user id' },
 		},
 		FILES,
@@ -431,7 +431,7 @@ const ask = command({
 
 const wait = command({
 	name: 'wait',
-	description: 'Waits for the answer of a question: 10 s by default, at most 50. Prints pending at the deadline, and whether a listener is alive. votes lists the choices of people who do not decide, each with by.id: they answer nothing.',
+	description: 'Waits for the answer of a question: 10 s by default, at most 50. Prints pending at the deadline, and whether a listener is alive. votes lists the last choice of everybody else, each with by.id.',
 	tool: 'get_answer',
 	params: [
 		{ name: 'ref', type: 'string', required: true, description: 'The ref that ask printed.', cli: { positional: true } },

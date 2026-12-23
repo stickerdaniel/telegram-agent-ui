@@ -767,8 +767,7 @@ function showPicks(list) {
 	section.id = 'picks';
 	section.append.apply(section, list.map(function (pick) {
 		var line = element('p');
-		var around = pick.counts ? ['\u2713 ', ''] : placed(labels.vote, '{name}', '\n').split('\n');
-		line.append(around[0], element('b', '', pick.by), around[1] + ': ' + pick.label + (pick.comment ? ', \u201c' + pick.comment + '\u201d' : ''));
+		line.append(element('b', '', pick.by), ': ' + pick.label + (pick.comment ? ', \u201c' + pick.comment + '\u201d' : ''));
 		return line;
 	}));
 	hint.before(section);
@@ -1643,7 +1642,6 @@ export function shellPage(options: { labels: Labels; theme?: CssVars | undefined
 		chosen: labels.chosen,
 		closed: labels.closed,
 		question: labels.question,
-		vote: labels.vote,
 	};
 	return `<!doctype html>
 <html>

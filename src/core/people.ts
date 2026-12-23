@@ -1,6 +1,6 @@
 import type { Labels, Question, ShownPick, User, Vote } from './types.ts';
 
-export const PICK_LIMITS = { name: 32, comment: 200 } as const;
+export const PICK_LIMITS = { name: 14, comment: 200 } as const;
 
 const UNSEEN = /[\p{Cc}\p{Cs}\p{Zl}\p{Zp}\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/gu;
 
@@ -13,10 +13,9 @@ export const placed = (label: string, slot: string, value: string) => (label.inc
 
 const BLANK = /[\p{Default_Ignorable_Code_Point}\u2800\s]/gu;
 
-export function nameOf(user: User): string {
-	const name = plainText(user.name ?? '', PICK_LIMITS.name);
-	return name.replace(BLANK, '') === '' ? String(user.id) : name;
-}
+export const isNamed = (user: User) => plainText(user.name ?? '').replace(BLANK, '') !== '';
+
+export const nameOf = (user: User) => (isNamed(user) ? plainText(user.name ?? '', PICK_LIMITS.name) : String(user.id));
 
 export const isGroup = (chat: number) => chat < 0;
 
@@ -28,18 +27,23 @@ export const deciderOf = (spec: Pick<Question['spec'], 'answer'>) => (spec.answe
 
 export const votesOf = (question: Question): { votes?: Vote[] } => (question.votes ? { votes: question.votes.map((vote) => ({ ...vote, by: identity(question, vote.by) })) } : {});
 
-export function picksOf(question: Question): ShownPick[] {
-	if (!isShared(question)) return [];
-	const { answer, by } = 'answer' in question ? question : {};
-	const pick = (from: Vote): ShownPick => {
-		const comment = plainText(from.answer.comment ?? '');
-		return { by: nameOf(from.by), label: from.answer.label, ...(comment !== '' ? { comment } : {}) };
-	};
-	return [...(answer?.kind === 'choice' && by ? [{ ...pick({ answer, by, at: 0 }), counts: true as const }] : []), ...(question.votes ?? []).map(pick)];
+export function choicesOf(question: Question): Vote[] {
+	const { answer, by, answeredAt: at } = 'answer' in question ? question : {};
+	const made = [...(answer?.kind === 'choice' && by && at !== undefined ? [{ by, answer, at }] : []), ...(question.votes ?? [])];
+	return question.allow.flatMap((id) => made.find((choice) => choice.by.id === id) ?? []);
 }
 
-export function pickLine(pick: ShownPick, labels: Pick<Labels, 'vote'>): { before: string; name: string; after: string } {
-	const [before = '', after = ''] = pick.counts ? ['✓ '] : placed(labels.vote, '{name}', '\n').split('\n');
-	const comment = pick.comment === undefined ? '' : `, “${plainText(pick.comment, PICK_LIMITS.comment)}”`;
-	return { before, name: pick.by, after: `${after}: ${pick.label}${comment}` };
+export function waitingOf(question: Question): User[] {
+	if (question.status === 'closed' || (question.status === 'answered' && question.spec.answer.once)) return [];
+	const made = choicesOf(question);
+	return (question.people ?? []).filter((person) => !made.some((choice) => choice.by.id === person.id));
+}
+
+export function picksOf(question: Question, labels: Pick<Labels, 'waiting'>): ShownPick[] {
+	if (!isShared(question)) return [];
+	const picks = choicesOf(question).map(({ by, answer }): ShownPick => {
+		const comment = plainText(answer.comment ?? '');
+		return { by: nameOf(by), label: answer.label, ...(comment !== '' ? { comment } : {}) };
+	});
+	return [...picks, ...waitingOf(question).map((person) => ({ by: nameOf(person), label: labels.waiting }))];
 }

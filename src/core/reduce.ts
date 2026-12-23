@@ -2,7 +2,7 @@ import type { CallbackQuery, InlineKeyboardMarkup, Message, Update } from '@gram
 import { arrayOf, isInt, isNat, isRecord, isString, optional, storable } from './check.ts';
 import { isBody, isCallClass, isSent, isSpec, isUser } from './guards.ts';
 import { checkLabels } from './labels.ts';
-import { deciderOf, identity, placed, votesOf } from './people.ts';
+import { deciderOf, identity, isShared, placed, votesOf } from './people.ts';
 import { bodyLike, inView } from './render.ts';
 import { CHOICE_ID, checkQuestionBody, checkSpec, metaIssue, sameForm } from './shape.ts';
 import { type Answer, type Body, type Call, type CallClass, defaultLabels, type Handled, type Labels, type Question, type QuestionEvent, type Sent, ShapeError, type User, type Vote } from './types.ts';
@@ -71,19 +71,19 @@ function expire(question: Question, now: number, labels: Labels): Question {
 }
 
 function answered(question: Extract<Question, { status: 'open' | 'answered' }>, answer: Answer, by: User, now: number, key: string): Extract<Question, { status: 'answered' }> {
-	const { status, ...rest } = question;
-	const previous = status === 'answered' && question.by.id === by.id ? question.answer : undefined;
-	return {
-		...rest,
+	const previous = lastOf(question, by);
+	const next: Extract<Question, { status: 'answered' }> = {
+		...question,
 		status: 'answered',
 		answer,
 		by,
 		answeredAt: now,
-		...(previous ? { previous } : {}),
 		seq: question.seq + 1,
 		applied: remember(question.applied, key),
 		delivery: { seq: question.delivery.seq, attempts: 0 },
 	};
+	delete next.previous;
+	return previous ? { ...next, previous } : next;
 }
 
 function handledAnswer(question: Extract<Question, { status: 'answered' }>): Handled {
@@ -104,18 +104,22 @@ type Taking = Extract<Question, { status: 'open' | 'answered' }>;
 type Choice = Vote['answer'];
 
 function take(question: Taking, answer: Choice, by: User, now: number, key: string): { question: Question; handled: Handled } {
+	const others = (question.votes ?? []).filter((other) => other.by.id !== by.id);
 	if (!decides(question, by)) {
 		const vote: Vote = { by, answer, at: now };
-		const votes = [...(question.votes ?? []).filter((other) => other.by.id !== by.id), vote];
-		return { question: { ...question, votes, applied: remember(question.applied, key), shown: raise(question.shown) }, handled: { kind: 'vote', ref: question.ref, ...vote, by: identity(question, by) } };
+		return { question: { ...question, votes: [...others, vote], applied: remember(question.applied, key), shown: raise(question.shown) }, handled: { kind: 'vote', ref: question.ref, ...vote, by: identity(question, by) } };
 	}
-	const next = answered(question, answer, by, now, key);
+	if (isShared(question) && question.status === 'answered' && question.answer.kind === 'choice' && question.by.id !== by.id) {
+		others.push({ by: question.by, answer: question.answer, at: question.answeredAt });
+	}
+	const { votes: _votes, ...rest } = answered(question, answer, by, now, key);
+	const next = { ...rest, ...(others.length > 0 ? { votes: others } : {}) };
 	return { question: { ...next, shown: raise(question.shown) }, handled: handledAnswer(next) };
 }
 
 const decides = (question: Taking, by: User) => [undefined, by.id].includes(deciderOf(question.spec));
 
-const lastOf = (question: Taking, by: User): Answer | undefined => (decides(question, by) ? (question.status === 'answered' ? question.answer : undefined) : question.votes?.find((vote) => vote.by.id === by.id)?.answer);
+const lastOf = (question: Taking, by: User): Answer | undefined => (question.status === 'answered' && question.by.id === by.id ? question.answer : question.votes?.find((vote) => vote.by.id === by.id)?.answer);
 
 const stale = (question: Question | undefined, reason: Extract<Handled, { kind: 'stale' }>['reason'], calls: Call[]): Result => ({
 	...(question ? { question } : {}),
@@ -250,7 +254,7 @@ function refuse(reason: string): never {
 	throw new ShapeError(reason);
 }
 
-const isFrom = (value: unknown): value is Record<string, unknown> => isRecord(value) && isInt(value.id) && isString(value.first_name) && optional(isString)(value.last_name);
+export const isFrom = (value: unknown): value is { id: number; first_name: string; last_name?: string } => isRecord(value) && isInt(value.id) && isString(value.first_name) && optional(isString)(value.last_name);
 const isMessageId = (value: unknown): value is number => isInt(value) && value > 0;
 
 function checkUpdate(update: Update): void {

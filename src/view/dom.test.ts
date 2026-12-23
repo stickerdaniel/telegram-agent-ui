@@ -450,10 +450,10 @@ test('with changes takes a comment that Cancel drops and the submit stores trimm
 });
 
 test('the view shows who chose above its buttons, as text alone, also when the question shows late', async () => {
-	const picks = [{ by: 'Dana', label: 'Use mock', counts: true }, { by: '<img src=x>**Eli**', label: 'Keep notes', comment: '<b>Shorter</b>\n[list](https://example.com)' }];
-	const lines = ['✓ Dana: Use mock', 'Stimme von <img src=x>**Eli**: Keep notes, “<b>Shorter</b>\n[list](https://example.com)”'];
+	const picks = [{ by: 'Dana', label: 'Use mock' }, { by: '<img src=x>**Eli**', label: 'Keep notes', comment: '<b>Shorter</b>\n[list](https://example.com)' }];
+	const lines = ['Dana: Use mock', '<img src=x>**Eli**: Keep notes, “<b>Shorter</b>\n[list](https://example.com)”'];
 	for (const hidden of [() => false, undefined]) {
-		const shell = await openShell(`/?v=${ID}&q=ask1`, hidden, { binding: BINDING, picks, labels: { vote: 'Stimme von {name}' } });
+		const shell = await openShell(`/?v=${ID}&q=ask1`, hidden, { binding: BINDING, picks });
 		const section = await until(() => shell.document.querySelector('#picks'));
 		expect([...section.children].map((line) => line.textContent)).toEqual(lines);
 		expect(section.querySelectorAll('img, a')).toHaveLength(0);

@@ -82,6 +82,7 @@ export function fakeBotApi() {
 	let revoked = false;
 	let topics = false;
 	let miniApp = false;
+	const members = new Map<number, string>();
 	const served = new Map<string, { unique: string; path: string; bytes: Uint8Array; size?: number; end?: 'redirect' | 'cut' | 'unsized' }>();
 	const ICONS = [
 		{ custom_emoji_id: '5312536423851630001', emoji: '💡' },
@@ -147,6 +148,10 @@ export function fakeBotApi() {
 		switch (method) {
 			case 'getMe':
 				return ok({ ...BOT, has_main_web_app: miniApp, ...(topics ? { has_topics_enabled: true } : {}) });
+			case 'getChatMember': {
+				const name = members.get(Number(payload.user_id));
+				return name === undefined ? refusal(400, 'Bad Request: user not found') : ok({ status: 'member', user: { id: payload.user_id, is_bot: false, first_name: name } });
+			}
 			case 'getFile': {
 				const file = served.get(String(payload.file_id));
 				if (!file) return refusal(400, 'Bad Request: invalid file_id');
@@ -243,6 +248,9 @@ export function fakeBotApi() {
 		},
 		setTopics(on: boolean) {
 			topics = on;
+		},
+		setMember(id: number, name: string) {
+			members.set(id, name);
 		},
 		setMiniApp(on: boolean) {
 			miniApp = on;

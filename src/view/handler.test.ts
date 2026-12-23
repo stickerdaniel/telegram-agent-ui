@@ -785,10 +785,10 @@ test('a media read the host abandons cancels the opened media stream', async () 
 test('a context carries who chose to the opened view, and a pick of another shape is refused', async () => {
 	const at = host();
 	await publish(at);
-	const picks = [{ by: 'Dana', label: 'Compact', counts: true }, { by: '<b>Eli</b>', label: 'Wide', comment: 'More air' }];
+	const picks = [{ by: 'Dana', label: 'Compact' }, { by: '<b>Eli</b>', label: 'Wide', comment: 'More air' }];
 	expect((await putContext(at, 'ask1', { body: { markdown: 'Which?' }, picks })).status).toBe(200);
 	expect(await open(at, `v=${ID}&q=ask1`)).toMatchObject({ context: { markdown: 'Which?' }, picks });
-	for (const wrong of [{}, [{ by: 'Dana' }], [{ by: 112, label: 'Wide' }], [{ by: 'Dana', label: 'Wide', counts: false }], [{ by: 'Dana', label: 'Wide', comment: 'x'.repeat(2001) }], [{ by: 'Dana', label: 'Wide', id: 111 }]]) {
+	for (const wrong of [{}, [{ by: 'Dana' }], [{ by: 112, label: 'Wide' }], [{ by: 'Dana', label: 'Wide', counts: true }], [{ by: 'Dana', label: 'Wide', comment: 'x'.repeat(2001) }], [{ by: 'Dana', label: 'Wide', id: 111 }]]) {
 		expect((await putContext(at, 'ask1', { body: { markdown: 'Which?' }, picks: wrong })).status).toBe(400);
 	}
 });

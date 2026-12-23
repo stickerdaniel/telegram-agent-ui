@@ -5,7 +5,8 @@ import { choice, text } from './builders.ts';
 import { parseQuestion } from './parse.ts';
 import { reduce } from './reduce.ts';
 import { mergeLabels } from './labels.ts';
-import { bodyLike } from './render.ts';
+import { bodyLike, renderEdit } from './render.ts';
+import { GROUP } from '../telegram/fake-server.ts';
 import { type Body, type CallClass, defaultLabels, type Labels, type Question, type QuestionEvent, ShapeError } from './types.ts';
 
 const choiceSpec = choice({ markdown: 'Which way?' }, [{ label: 'Rebase', tab: 'Rebase' }, { label: 'Merge' }, { label: 'Close' }], { view: VIEW });
@@ -80,6 +81,9 @@ describe('parseQuestion', () => {
 		['a vote without a decider', stored(open, { votes: [VOTE] })],
 		['a vote of the decider', stored(voting, { votes: [{ ...VOTE, by: { id: USER } }] })],
 		['a vote of somebody who may not answer', stored(voting, { votes: [{ ...VOTE, by: { id: 113 } }] })],
+		['a vote beside the answer of the same person', stored(answered, { chat: GROUP, sent: { ...sentFor(answered), chat: GROUP }, allow: [USER, 112], votes: [{ ...VOTE, by: { id: USER } }] })],
+		['names of other people than those who may answer', stored(voting, { people: [{ id: USER, name: 'Dana' }, { id: 113, name: 'Eli' }] })],
+		['a recommended option the question lacks', stored(voting, { recommended: 7 })],
 		['two votes of one person', stored(voting, { votes: [VOTE, VOTE] })],
 		['a vote for an option the question lacks', stored(voting, { votes: [{ ...VOTE, answer: { ...VOTE.answer, index: 7 } }] })],
 		['an empty list of votes', stored(voting, { votes: [] })],
@@ -91,6 +95,12 @@ describe('parseQuestion', () => {
 			expect(parseQuestion(value)).toBeUndefined();
 		});
 	}
+
+	test('reads an answered group question that version 0.2.0 stored, and its edit shows who chose', () => {
+		const old = parseQuestion(stored(answered, { chat: GROUP, sent: { ...sentFor(answered), chat: GROUP }, allow: [USER, 112], by: { id: USER, name: 'Dana' } }));
+		if (!old) throw new Error('the stored question does not read');
+		expect(JSON.stringify(renderEdit(old, defaultLabels, 'probe_bot').payload.rich_message)).toContain('<td><b>Dana</b></td>');
+	});
 
 	test('keeps the votes of an open and of a decided question', () => {
 		const voted = step(voting, input(tap({ button: 1, id: 'v1', user: 112 })));

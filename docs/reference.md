@@ -134,7 +134,7 @@ telegram-agent-ui view put \
 
 The view puts A, B, C before the options in order, colours the letter of the recommended one and opens there; a comparison shows its label alone. Every tab has a role or none has. A question answered in such a view has its options in the order of the view, and `--replace` keeps that order while the question is open. The view host must list the format `roles`: an older one needs `view deploy` first. A view without roles shows its labels as they are.
 
-`ask --answer-in view` moves the pick into the view: each option binds the tab of its label, the message carries the view button alone, and the bottom of the view shows `Choose` with the option of the open tab and `with changes`, which takes a comment of up to 2000 characters. The answer carries that comment as `comment`. The view host stores the pick, and the listener applies it within about 3 s, plus up to 60 s while Cloudflare KV shows a new key. After the pick the view button turns green and reads `✓` and the option. Before the message goes out, the view host must list the format `answers`, show every bound tab and store the question with its options; otherwise `ask` sends nothing and exits 7. Such a question closes when its view expires. Once it is closed, by `close` or by its expiry, the view hides these buttons and takes no pick. Telegram's own control at the top closes a view.
+`ask --answer-in view` moves the pick into the view: each option binds the tab of its label, the message carries the view button alone, and the bottom of the view shows `Choose` with the option of the open tab and `with changes`, which takes a comment of up to 2000 characters. The answer carries that comment as `comment`. The view host stores the pick, and the listener applies it within about 3 s, plus up to 60 s while Cloudflare KV shows a new key. After the pick the view button turns green and reads `✓` and the option; in a group with 2 or more `users` it stays as it is, since the message shows the picks. Before the message goes out, the view host must list the format `answers`, show every bound tab and store the question with its options; otherwise `ask` sends nothing and exits 7. Such a question closes when its view expires. Once it is closed, by `close` or by its expiry, the view hides these buttons and takes no pick. Telegram's own control at the top closes a view.
 
 A view lives 7 days, `--ttl <days>` up to 3650. `--replace <id>` publishes under an earlier view's id, so its sent buttons open the new view, and warns for each earlier tab label that is missing. A tab that an open question answered in the view binds stays: a replacement without it is refused, and so is one that expires before such a question. `--raw` shows each page tab as its file has it, without the theme's colours, font and body margin. `--script` runs each page tab as a normal web page with scripts. `--dry-run` prints the files and the roots and uploads nothing. `view delete <id>` removes a view. `view context <id> --ref <ref> <file.md>` puts a Markdown question of up to 32,768 characters above the tabs of the view for a message that opens the view with that ref, except for an open question answered in that view, and `view status <id>` prints its tab labels, its options with the recommended one, and its expiry, or `missing: true`.
 
@@ -153,11 +153,24 @@ telegram-agent-ui info
 
 The view host must list the `start` and `picks` formats. `send` and `ask` refuse `--view` in a group and exit 7 with an older view host. The view host uses `users` from its last `view deploy`.
 
-`ask --decider <user id>` names one of `users` whose choice answers the question. Library `choice` and `yesNo` and MCP `ask_question` take `decider`. Text questions take none. `ask --decider` exits 3 while an older `listen` runs, since that version takes anyone's choice. Restart `listen` to fix it.
+`ask --decider <user id>` names one of `users` whose choice answers the question. Library `choice` and `yesNo` and MCP `ask_question` take `decider`. Text questions take none. Without a decider each choice answers the question. `ask --decider` exits 3 while an older `listen` runs, since that version takes anyone's choice. Restart `listen` to fix it.
 
 Group view buttons link to `https://t.me/<bot>?startapp=<start parameter>`, since Telegram opens `web_app` buttons in private chats only. The start parameter holds at most 61 characters: view id, picked tab key and question ref. Telegram asks each person to accept its Mini App terms before their first linked view opens.
 
-Messages show who chose when `users` has 2 or more people: `✓ Dana: Wide`, with the comment after. Views show that line above their buttons, up to 60 s later while Cloudflare KV holds prior state. Names come from Telegram as plain text of at most 32 characters. Two people with the same Telegram name look the same in the message. A non-decider's choice shows as `Vote by Eli: Compact`. It answers nothing. Votes and the decider's choice can change until `close`.
+A question with options shows a table below its body when `users` has 2 or more people. Each option has a row with the people who picked it. `⭐` marks the option that the view recommends. A comment stands below its option, cut at 200 characters. The row `Not yet` names the people who have not picked.
+
+| Option | Picked by |
+| --- | --- |
+| **Compact** | **Eli** |
+| “A little less space below” | |
+| **Wide** ⭐ | |
+| Not yet | Dana |
+
+Each person's last choice stays in the table. A choice can change until `close`, except with `--once`: the first answer ends that question. A decider's question takes votes that answer nothing. `close` puts the result text first, then the picked options with their people, then the folded question. `✓` marks the decider's option. Without a decider it marks the option that everybody who picked chose. No option gets it when they differ: the result text names the outcome.
+
+Names are plain text of at most 14 characters. Two people with the same Telegram name look the same in the message. Before the first choice the names come from `getChatMember`, one request per person when the question is asked, with a deadline of 3 s. Telegram guarantees that answer only to a bot that is an admin of the group. Without a name for everybody the row `Not yet` is left out. A table that does not fit the message, or that Telegram refuses, is left out, and the question goes out. `labels.waiting` replaces `Not yet`. `createChat` sends the table with the question. The core's `render` returns the body alone, and `renderEdit` adds the table.
+
+Views show one line per person above their buttons, such as `Eli: Compact` with the comment after, up to 60 s later while Cloudflare KV holds prior state.
 
 ```sh
 telegram-agent-ui ask --decider 111 -o Compact -o Wide question.md
@@ -165,7 +178,7 @@ telegram-agent-ui wait k7q2m4xa
 # {"status":"answered","answer":{"kind":"choice","index":1,"label":"Wide"},"by":{"id":111},"votes":[{"by":{"id":112},"answer":{"kind":"choice","index":0,"label":"Compact","comment":"More air"},"at":1794908513000}],"listener":{"alive":true}}
 ```
 
-Outputs tell people apart by `id` alone. `by` is `{"id":111}` in `wait`, in `--on-answer` and `--on-message` items, and in `handled` of `--on-update`. `update` holds the name as Telegram sent it. `votes` lists each non-decider's last choice in `wait` (also while `pending`) and in `--on-answer` items. A non-decider's comment appears beside `by.id` in `votes` and in `handled` of `--on-update`, and never in `answer`. Votes run no `--on-answer` command.
+Outputs tell people apart by `id` alone. `by` is `{"id":111}` in `wait`, in `--on-answer` and `--on-message` items, and in `handled` of `--on-update`. `update` holds the name as Telegram sent it. `votes` lists the last choice of everybody but `by`, in `wait` (with a decider also while `pending`) and in `--on-answer` items. Without a decider each choice runs `--on-answer`, `by` names the person, and `answer` is the latest choice. Two choices within a few seconds can share one run: its item holds the later one in `answer` and the earlier one in `votes`. With a decider only the decider's choice runs it. A non-decider's comment appears beside `by.id` in `votes` and in `handled` of `--on-update`, and never in `answer`.
 
 `hook permission-request` denies every request in a group and sends nothing: one person there could grant rights to another person's agent.
 

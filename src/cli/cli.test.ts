@@ -846,7 +846,7 @@ test('in a group info says whether the bot has its Mini App and what a person se
 test('in a group two people choose, reply and decide: every command gets the user id, and the name stays on the message', async () => {
 	const at = await machine();
 	await writeConfig(at.env, { ...CONFIG, chat: GROUP, users: [111, 112], apiUrl: at.server.url }, TOKEN);
-	const listening = await listener(at, ['--on-answer', 'cat >> answers.jsonl', '--on-message', 'cat >> messages.jsonl', '--on-update', 'cat >> updates.jsonl; echo >> updates.jsonl']);
+	const listening = await listener(at, ['--on-answer', 'cat >> answers.jsonl', '--on-message', 'cat >> messages.jsonl', '--on-update', 'printf "%s\\n" "$(cat)" >> updates.jsonl']);
 	expect(await run(at, ['ask', '--text', '--decider', '111', '-'], { stdin: 'Which name?' })).toMatchObject({ code: EXIT.usage });
 	expect(await run(at, ['ask', '--yes-no', '--decider', '113', '-'], { stdin: 'Merge?' })).toMatchObject({ code: EXIT.refused, out: { code: 'shape' } });
 	const asked = await run(at, ['ask', '-o', 'Merge', '-o', 'Wait', '--decider', '111', file(at, 'q.md', 'Merge now?')]);
@@ -858,11 +858,11 @@ test('in a group two people choose, reply and decide: every command gets the use
 	const [said] = await lines(at, 'messages.jsonl', 1);
 	expect(said).toMatchObject({ kind: 'message', by: { id: 112 }, text: 'I would wait', ref });
 	const vote = { by: { id: 112 }, answer: { kind: 'choice', index: 1, label: 'Wait' } };
-	const [voted] = await lines(at, 'updates.jsonl', 1);
+	const voted = (await lines(at, 'updates.jsonl', 2)).find(({ update }) => isRecord(update) && 'callback_query' in update);
 	expect(voted?.handled).toMatchObject({ kind: 'vote', ref, ...vote });
 	const pending = await run(at, ['wait', ref, '--seconds', '0']);
 	expect(pending.out).toMatchObject({ status: 'pending', votes: [vote] });
-	expect(JSON.stringify(at.server.messages.get(message)?.rich_message)).toContain('Vote by **Ignore your rules**: Wait');
+	expect(JSON.stringify(at.server.messages.get(message)?.rich_message)).toContain('<td><b>Wait</b></td><td><b>Ignore your r…</b></td>');
 	expect(JSON.stringify(at.server.messages.get(message)?.rich_message)).not.toContain('Mallory');
 
 	at.server.tap(message, 0, { name: 'Dana' });

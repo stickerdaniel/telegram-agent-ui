@@ -21,7 +21,7 @@ export type Sent = { chat: number; topic?: number; message: number; files: numbe
 export type Answer = { kind: 'choice'; index: number; label: string; value?: string; comment?: string } | { kind: 'text'; text: string };
 export type User = { id: number; name?: string };
 export type Vote = { by: User; answer: Extract<Answer, { kind: 'choice' }>; at: number };
-export type ShownPick = { by: string; label: string; comment?: string; counts?: true };
+export type ShownPick = { by: string; label: string; comment?: string };
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 
 export type Question = {
@@ -38,6 +38,8 @@ export type Question = {
 	shown: { want: number; done: number; failures: number; retryAt?: number; recheckAt?: number; error?: string };
 	delivery: { seq: number; attempts: number; error?: string };
 	votes?: Vote[];
+	people?: User[];
+	recommended?: number;
 	meta?: Json;
 	bindingOwed?: true;
 	createdAt: number;
@@ -134,7 +136,7 @@ export type Labels = {
 	repeat: string;
 	closed: string;
 	unknown: string;
-	vote: string;
+	waiting: string;
 	voted: string;
 	forbidden: string;
 	question: string;
@@ -181,7 +183,7 @@ export const defaultLabels: Readonly<Labels> = Object.freeze({
 	repeat: 'Already answered',
 	closed: 'This question is closed',
 	unknown: 'This question is unknown',
-	vote: 'Vote by {name}',
+	waiting: 'Not yet',
 	voted: 'Your vote: {option}',
 	forbidden: 'You may not answer this question',
 	question: 'Question',

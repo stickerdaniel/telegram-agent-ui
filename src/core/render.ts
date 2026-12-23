@@ -1,8 +1,8 @@
-import type { InlineKeyboardButton } from '@grammyjs/types';
+import type { InlineKeyboardButton, InputRichBlock } from '@grammyjs/types';
 import { checkLabels } from './labels.ts';
-import { isGroup, pickLine, picksOf } from './people.ts';
+import { choicesOf, deciderOf, isGroup, isShared, nameOf, PICK_LIMITS, plainText, waitingOf } from './people.ts';
 import { checkSpec, messageBodyIssue, specWarnings } from './shape.ts';
-import { type AnswerSpec, type Attachment, type Body, type Call, type ChoiceBinding, defaultLabels, type Labels, type Question, type Sent, ShapeError, type ShownPick, type Spec, type Step, type Warning } from './types.ts';
+import { type AnswerSpec, type Attachment, type Body, type Call, type ChoiceBinding, defaultLabels, type Labels, type Question, type Sent, ShapeError, type Spec, type Step, type Vote, type Warning } from './types.ts';
 
 export const callbackData = (ref: string, index: number) => `q:${ref}:${index}`;
 
@@ -116,21 +116,77 @@ export function bodyLike(like: Body, text: string): Body {
 
 const UNLINKED = '\u2060';
 const unlinked = (text: string) => text.replace(/[@#$/.:+](?=\S)/g, (char) => `${char}${UNLINKED}`);
-const pickMarkdown = (text: string) => escapeMarkdown(text).replace(/[$=]/g, (char) => `&#${char.charCodeAt(0)};`);
+const LONG_WORD = /\S{16}(?=[\p{L}\p{N}])/gu;
+const breakable = (text: string) => text.replace(LONG_WORD, '$&\u200b');
+const cellText = (text: string) => unlinked(breakable(text)) || UNLINKED;
 
-function withPicks(body: Body, picks: ShownPick[], labels: Labels): Body {
-	if (picks.length === 0) return body;
-	const lines = picks.map((pick) => {
-		const { before, name, after } = pickLine(pick, labels);
-		return { before, name: unlinked(name), after: unlinked(after) };
-	});
-	const added = (): Body => {
-		if ('blocks' in body) return { blocks: [...body.blocks, ...lines.map(({ before, name, after }) => ({ type: 'paragraph' as const, text: [before, { type: 'bold' as const, text: name }, after] }))] };
-		if ('html' in body) return { html: [body.html, ...lines.map(({ before, name, after }) => `<p>${escapeHtml(before)}<b>${escapeHtml(name)}</b>${escapeHtml(after)}</p>`)].join('\n') };
-		return { markdown: [body.markdown, ...lines.map(({ before, name, after }) => `${pickMarkdown(before)}**${pickMarkdown(name)}**${pickMarkdown(after)}`)].join('\n\n') };
-	};
-	const whole = added();
-	return messageBodyIssue(whole) ? body : whole;
+type Run = { text: string; bold?: true };
+type Row = Run[][];
+
+const bold = (text: string): Run => ({ text, bold: true });
+const namesOf = (choices: Vote[]): Run[] => choices.flatMap(({ by }, index) => [...(index > 0 ? [{ text: ', ' }] : []), bold(nameOf(by))]);
+
+function settledOption(question: Question, choices: Vote[]): number | undefined {
+	const decider = deciderOf(question.spec);
+	const [first] = decider === undefined ? choices : choices.filter(({ by }) => by.id === decider);
+	return first && (decider !== undefined || choices.every(({ answer }) => answer.index === first.answer.index)) ? first.answer.index : undefined;
+}
+
+function tableRows(question: Question, labels: Labels): Row[] {
+	const { answer } = question.spec;
+	if (answer.type !== 'choice' || !isShared(question)) return [];
+	const choices = choicesOf(question);
+	const options = answer.options.map((option, index) => ({ index, label: plainText(option.label), picked: choices.filter((choice) => choice.answer.index === index) }));
+	if (question.status === 'closed') {
+		const settled = settledOption(question, choices);
+		return options
+			.filter(({ picked }) => picked.length > 0)
+			.sort((one, other) => Number(other.index === settled) - Number(one.index === settled))
+			.map(({ index, label, picked }) => [[bold(index === settled ? `✓ ${label}` : label)], namesOf(picked)]);
+	}
+	const waiting = waitingOf(question).map(nameOf).join(', ');
+	return [
+		...options.flatMap(({ index, label, picked }): Row[] => [
+			[[bold(label), ...(index === question.recommended ? [{ text: ' ⭐' }] : [])], namesOf(picked)],
+			...picked.flatMap(({ by, answer: { comment } }): Row[] => {
+				const said = plainText(comment ?? '', PICK_LIMITS.comment);
+				return said === '' ? [] : [[[...(picked.length > 1 ? [bold(nameOf(by)), { text: ': ' }] : []), { text: `“${said}”` }]]];
+			}),
+		]),
+		...(waiting === '' ? [] : [[[{ text: labels.waiting }], [{ text: waiting }]]]),
+	];
+}
+
+function tableBlock(rows: Row[]): InputRichBlock<never> {
+	const cells = rows.map((row) =>
+		row.map((runs) => ({
+			text: runs.length === 0 ? cellText('') : runs.map((run) => (run.bold ? { type: 'bold' as const, text: cellText(run.text) } : cellText(run.text))),
+			...(row.length === 1 ? { colspan: 2 } : {}),
+			align: 'left' as const,
+			valign: 'middle' as const,
+		})),
+	);
+	return { type: 'table', cells, is_bordered: true };
+}
+
+function tableHtml(rows: Row[]): string {
+	const cell = (runs: Run[]) => (runs.length === 0 ? cellText('') : runs.map((run) => (run.bold ? `<b>${escapeHtml(cellText(run.text))}</b>` : escapeHtml(cellText(run.text)))).join(''));
+	const lines = rows.map((row) => `<tr>${row.map((runs) => `<td${row.length === 1 ? ' colspan="2"' : ''}>${cell(runs)}</td>`).join('')}</tr>`);
+	return `<table bordered>${lines.join('')}</table>`;
+}
+
+function withTable(body: Body, rows: Row[]): Body {
+	if (rows.length === 0) return body;
+	if ('blocks' in body) return { blocks: [...body.blocks, tableBlock(rows)] };
+	if ('html' in body) return { html: `${body.html}\n${tableHtml(rows)}` };
+	return { markdown: `${body.markdown}\n\n${tableHtml(rows)}` };
+}
+
+export function questionBody(question: Question, labels: Labels, table = true): { body: Body; table: boolean } {
+	const base = (question.status === 'closed' ? question.resolved : undefined) ?? question.spec.body;
+	const tabled = table ? withTable(base, tableRows(question, labels)) : base;
+	const shown = messageBodyIssue(tabled) ? base : tabled;
+	return { body: base === question.spec.body ? shown : resolvedBody(question.spec.body, shown, labels), table: shown !== base };
 }
 
 function resolvedBody(original: Body, resolved: Body, labels: Labels): Body {
@@ -145,7 +201,7 @@ function resolvedBody(original: Body, resolved: Body, labels: Labels): Body {
 	return messageBodyIssue(whole) ? resolved : whole;
 }
 
-export function renderEdit(target: { sent: Sent; body: Body } | Question, labels: Labels = defaultLabels, botUsername?: string): Call {
+export function renderEdit(target: { sent: Sent; body: Body } | Question, labels: Labels = defaultLabels, botUsername?: string, table = true): Call {
 	if (labels !== defaultLabels) checkLabels(labels);
 	if (!('v' in target)) {
 		const { sent, body } = target;
@@ -163,14 +219,13 @@ export function renderEdit(target: { sent: Sent; body: Body } | Question, labels
 	const option = picked !== undefined && spec.answer.type === 'choice' ? spec.answer.options[picked] : undefined;
 	const closed = question.status === 'closed';
 	const resolved = question.status === 'closed' ? question.resolved : undefined;
-	const pickedInView = option !== undefined && inView(spec.answer);
+	const shown = questionBody(question, labels, table);
+	const pickedInView = option !== undefined && inView(spec.answer) && !shown.table;
 	const rows = [
 		...(resolved || (closed && picked === undefined) ? [] : answerRows(question.ref, spec.answer, picked, closed)),
 		...(sent.view ? [viewRow({ chat: sent.chat, botUsername }, sent.view, labels, question.ref, option?.tab, pickedInView ? `✓ ${option.label}` : labels.view, pickedInView)] : []),
 	];
-	const picks = picksOf(question);
-	const body = resolved ? resolvedBody(spec.body, withPicks(resolved, picks, labels), labels) : withPicks(spec.body, picks, labels);
-	const issue = messageBodyIssue(body);
+	const issue = messageBodyIssue(shown.body);
 	if (issue) throw new ShapeError(issue);
-	return { method: 'editMessageText', payload: { chat_id: sent.chat, message_id: sent.message, rich_message: body, ...markup(rows) } };
+	return { method: 'editMessageText', payload: { chat_id: sent.chat, message_id: sent.message, rich_message: shown.body, ...markup(rows) } };
 }

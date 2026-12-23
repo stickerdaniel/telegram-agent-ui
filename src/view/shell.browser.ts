@@ -258,10 +258,10 @@ for (const engine of [chromium, webkit])
 		});
 
 		test('a view opened from a group after the decision shows who chose and takes no choice, and long votes leave room for the page', async () => {
-			const picks = [{ by: 'Dana', label: 'Banner', counts: true as const }, ...Array.from({ length: 12 }, (_, index) => ({ by: `Person ${index}`, label: 'Cards', comment: 'Larger icons. '.repeat(20) }))];
+			const picks = [{ by: 'Dana', label: 'Banner' }, ...Array.from({ length: 12 }, (_, index) => ({ by: `Person ${index}`, label: 'Cards', comment: 'Larger icons. '.repeat(20) }))];
 			const { page: tab } = await open(options('Cards', 'Banner', 'Links'), { device: 'phone', question: 'Which mock?', choice: { ...MOCKS, closed: true }, picks, group: { tab: 'Banner' } });
 			await selected(tab, 'B Banner');
-			expect(await tab.locator('#picks p').first().textContent()).toBe('✓ Dana: Banner');
+			expect(await tab.locator('#picks p').first().textContent()).toBe('Dana: Banner');
 			expect(await tab.getByRole('button', { name: 'Choose B' }).count()).toBe(0);
 			const [list, stage] = [await tab.locator('#picks').boundingBox(), await tab.locator('#stage').boundingBox()];
 			expect(list?.height).toBeLessThanOrEqual(844 * 0.3 + 12);

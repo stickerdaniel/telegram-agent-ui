@@ -206,7 +206,7 @@ export const isBinding = (value: unknown, tabs: readonly string[]): value is Cho
 export const boundTabs = (value: unknown) => (isRecord(value) && arrayOf(isBound)(value.options) ? value.options.map((option) => option.tab) : []);
 
 const isPick = (value: unknown): value is ShownPick =>
-	isRecord(value) && Object.keys(value).every((key) => key === 'by' || key === 'label' || key === 'comment' || key === 'counts') && isString(value.by) && isString(value.label) && optional(isChoiceComment)(value.comment) && (value.counts === undefined || value.counts === true);
+	isRecord(value) && Object.keys(value).every((key) => key === 'by' || key === 'label' || key === 'comment') && isString(value.by) && isString(value.label) && optional(isChoiceComment)(value.comment);
 export const isPicks = arrayOf(isPick);
 
 export function parseContext(value: unknown): ContextRecord | undefined {
