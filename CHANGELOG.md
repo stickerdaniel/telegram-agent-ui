@@ -2,6 +2,17 @@
 
 <!-- towncrier release notes start -->
 
+## 0.2.0 (2026-12-23)
+
+### Breaking Changes
+
+- HTML pages in a view work as web pages, and `prepareView` returns no more `warnings`. ([#42](https://github.com/stickerdaniel/telegram-agent-ui/pull/42))
+
+### Bug Fixes
+
+- `hook init` names each settings file it checked once, also in the root of a repository. ([#43](https://github.com/stickerdaniel/telegram-agent-ui/pull/43))
+
+
 ## 0.1.6 (2026-12-23)
 
 ### Bug Fixes

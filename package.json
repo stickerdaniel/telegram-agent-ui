@@ -1,7 +1,7 @@
 {
 	"name": "telegram-agent-ui",
 	"license": "Apache-2.0",
-	"version": "0.1.6",
+	"version": "0.2.0",
 	"description": "Answer Claude Code, Codex or any MCP client on Telegram: buttons, replies, permission prompts and views for plans, diffs, screenshots and custom HTML.",
 	"keywords": [
 		"telegram",
