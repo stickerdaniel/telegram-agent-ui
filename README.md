@@ -5,12 +5,12 @@
 [![publish](https://github.com/stickerdaniel/telegram-agent-ui/actions/workflows/publish.yml/badge.svg?branch=main)](https://github.com/stickerdaniel/telegram-agent-ui/actions/workflows/publish.yml?query=branch%3Amain)
 [![license Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 
-Answer your coding agent from your phone. Claude Code, Codex or another agent asks in your private Telegram chat. You tap a button or reply, and the agent gets a typed answer. Mocks, diffs and screenshots open as a Telegram Mini App, where you pick one as it is or with changes. A hook sends Claude Code and Codex permission prompts to Telegram with `Allow` and `Deny`.
+Answer your coding agent from your phone. Claude Code, Codex or another agent asks in your private Telegram chat. You tap a button or reply, and the agent gets a typed answer. Plans, diffs, screenshots and custom HTML pages open in a tabbed view from the chat. You pick a tab as your answer, with a comment if you want changes. A hook sends Claude Code and Codex permission prompts to Telegram with `Allow` and `Deny`.
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/banner/banner-dark.webp">
-    <img src="docs/banner/banner-light.webp" width="100%" alt="Animation of three Telegram cards: tapping 'Merge now' on 'Merge it now or wait for the CI run?' turns the button green, a permission prompt for git push origin fix/lock is allowed, and a Mini App view switches between layouts A, B and C before one is picked.">
+    <img src="docs/banner/banner-light.webp" width="100%" alt="Animation of three Telegram cards: tapping 'Merge now' on 'Merge it now or wait for the CI run?' turns the button green, a permission prompt for git push origin fix/lock is allowed, and a view switches between layouts A, B and C before one is picked.">
   </picture>
 </p>
 
