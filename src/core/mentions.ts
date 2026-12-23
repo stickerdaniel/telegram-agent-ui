@@ -22,8 +22,9 @@ const IN_DOUBT = reader(ESCAPE, `(?<safe>${elements(String.raw`[^<\x60]`)})`, TA
 
 const BLOCK_TAG = /^<\/?(?:aside|blockquote|br|caption|cite|details|figcaption|figure|footer|h[1-6]|hr|li|ol|p|pre|summary|table|td|th|tr|ul)(?![\w-])/i;
 const HTML_LINE = /^(?:[\s>*+\-\d.)]|\[[ x]\])*<[a-z\/!?]/i;
-const LOST_LINE = /~{3}|^(?:[\s>*+\-\d.)]|\[[ x]\])*<!--/i;
+const COMMENT_LINE = /^(?:[\s>*+\-\d.)]|\[[ x]\])*<!--/i;
 const TICKS = /`{3}/;
+const ANY_FENCE = /^(?:[\s>*+\-\d.)]|\[[ x]\]|\[\^[^\]]+\]:)*(?:`{3,}[^`]*|~{3,}.*)$/i;
 const FENCE = /^( {0,3})(`{3,})[^`]*$/;
 const TABLE_LINE = /^(?=.*\|)[\s>|:-]*-[\s|:-]*$/;
 const CELL = /(?<!\\)\|/;
@@ -61,14 +62,16 @@ const readHtml = (html: string) => decode(inline(html, IN_HTML).text);
 function closingFence(lines: string[], from: number, indent: string, ticks: string): number | undefined {
 	const closes = new RegExp(`^ {0,3}${ticks}\`*\\s*$`);
 	const end = lines.findIndex((line, index) => index > from && closes.test(line));
-	return end > 0 && lines.slice(from, end + 1).every((line) => line.trim() === '' || line.startsWith(indent)) ? end : undefined;
+	const plain = (line: string, index: number) => (line.trim() === '' || line.startsWith(indent)) && (index === 0 || from + index === end || !ANY_FENCE.test(line));
+	return end > 0 && lines.slice(from, end + 1).every(plain) ? end : undefined;
 }
 
 function readMarkdown(markdown: string): string {
 	const lines = markdown.replace(/\r\n?/g, '\n').split('\n');
 	const tables = lines.some((line) => TABLE_LINE.test(line));
 	const read: string[] = [];
-	let lost = false;
+	let comment = false;
+	let adrift = false;
 	let html = false;
 	let open = false;
 	for (let index = 0; index < lines.length; index++) {
@@ -77,21 +80,24 @@ function readMarkdown(markdown: string): string {
 			html = false;
 			open = false;
 		}
+		comment ||= COMMENT_LINE.test(line);
 		html ||= HTML_LINE.test(line);
-		lost ||= LOST_LINE.test(line) || (TICKS.test(line) && (html || !FENCE.test(line)));
-		const [, indent, ticks] = (!lost && FENCE.exec(line)) || [];
-		if (indent !== undefined && ticks !== undefined) {
-			const end = closingFence(lines, index, indent, ticks);
-			if (end !== undefined) {
-				read.push(SAFE);
-				index = end;
-				open = false;
-				continue;
-			}
-			lost = true;
+		const [, indent, ticks] = (!comment && !adrift && !html && FENCE.exec(line)) || [];
+		const end = indent !== undefined && ticks !== undefined ? closingFence(lines, index, indent, ticks) : undefined;
+		if (end !== undefined) {
+			read.push(SAFE);
+			index = end;
+			open = false;
+			continue;
 		}
+		if (ANY_FENCE.test(line)) {
+			adrift = true;
+			read.push(inline(line.replace(/[`~]{3,}/g, ' '), IN_DOUBT).text);
+			continue;
+		}
+		const doubt = comment || html || open || (adrift && TICKS.test(line));
 		const cells = (tables ? line.split(CELL) : [line]).map((cell) => {
-			const first = inline(cell, lost || html || open ? IN_DOUBT : IN_MARKDOWN);
+			const first = inline(cell, doubt ? IN_DOUBT : IN_MARKDOWN);
 			open ||= first.open;
 			return first.open ? inline(cell, IN_DOUBT).text : first.text;
 		});
