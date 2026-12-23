@@ -651,9 +651,11 @@ test('a listener killed while its answer command runs leaves no command running'
 test('init refuses while a listener of the bot runs, and holds the lease while it pairs', async () => {
 	const at = await machine();
 	const listening = await listener(at);
-	const polls = at.server.calls('getUpdates').length;
-	expect(await run(at, ['init'])).toMatchObject({ code: EXIT.refused, out: { error: 'refused', code: 'conflict' } });
-	expect(at.server.calls('getUpdates')).toHaveLength(polls);
+	const onlyInit = fakeBotApi();
+	cleanups.push(() => onlyInit.stop());
+	expect(await run(at, ['init'], { env: { TELEGRAM_AGENT_UI_API_URL: onlyInit.url } })).toMatchObject({ code: EXIT.refused, out: { error: 'refused', code: 'conflict' } });
+	expect(onlyInit.calls('getMe')).toHaveLength(1);
+	expect(onlyInit.calls('getUpdates')).toHaveLength(0);
 	expect(listening.child.exitCode).toBeNull();
 	listening.child.kill('SIGKILL');
 	await listening.child.exited;
