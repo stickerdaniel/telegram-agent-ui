@@ -122,7 +122,7 @@ async function otherLayers(client: HookClient, env: Env, cwd: string | undefined
 	if (client === 'claude') {
 		if (cwd === undefined) return [];
 		const paths = [join(cwd, '.claude', 'settings.json'), join(cwd, '.claude', 'settings.local.json'), ...(root !== undefined && root !== home ? [join(root, '.claude', 'settings.local.json')] : [])];
-		return paths.map((path) => ({ path, format: 'json' }));
+		return [...new Set(paths)].map((path) => ({ path, format: 'json' }));
 	}
 	const codexHome = resolve(env.CODEX_HOME || join(home, '.codex'));
 	const layers: Layer[] = [{ path: join(codexHome, 'config.toml'), format: 'toml' }];
