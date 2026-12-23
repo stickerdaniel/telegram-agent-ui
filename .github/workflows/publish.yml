@@ -200,7 +200,7 @@ jobs:
     name: List in the MCP Registry
     needs: [pack, publish]
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 45
     permissions:
       id-token: write
     env:
@@ -225,6 +225,12 @@ jobs:
             --cert-oidc-issuer https://token.actions.githubusercontent.com \
             "$archive"
           tar -xzf "$archive" mcp-publisher
+      - name: Wait until npm serves the version
+        working-directory: ${{ runner.temp }}/mcp-registry
+        run: |
+          set -euo pipefail
+          package="$(jq -er '.packages[0] | "\(.identifier)/\(.version)"' server.json)"
+          until curl --fail --silent --show-error --output /dev/null "https://registry.npmjs.org/$package"; do sleep 15; done
       - name: Publish to the MCP Registry
         working-directory: ${{ runner.temp }}/mcp-registry
         run: |
