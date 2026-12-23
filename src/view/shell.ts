@@ -933,9 +933,9 @@ function openContact(href) {
 	setTimeout(function () {
 		window.removeEventListener('blur', leave);
 		document.removeEventListener('visibilitychange', leave);
-		if (left || !entry || !navigator.clipboard) return;
+		if (left || !entry) return;
 		var address = href.replace(/^[^:]+:/, '').split('?')[0];
-		navigator.clipboard.writeText(address).then(
+		(navigator.clipboard ? navigator.clipboard.writeText(address) : Promise.reject()).then(
 			function () { note(entry, [placed(labels.viewCopied, '{address}', addressText(address))]); },
 			function () { noteBlocked(entry, href); }
 		);
