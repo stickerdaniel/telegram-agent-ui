@@ -59,11 +59,12 @@ for (const engine of [chromium, webkit])
 		beforeAll(async () => {
 			browser = await engine.launch();
 		}, 60_000);
-		afterEach(async () => {
+		async function shut() {
 			await context?.unrouteAll({ behavior: 'ignoreErrors' });
 			await context?.close();
 			context = undefined;
-		}, 30_000);
+		}
+		afterEach(shut, 30_000);
 		afterAll(async () => {
 			await browser?.close();
 		}, 60_000);
@@ -548,7 +549,7 @@ for (const engine of [chromium, webkit])
 			const moving = await open(stacked([2000, 2000]), { question: LONG });
 			await moving.page.locator('#ask').waitFor();
 			expect(await run(moving.page)).toContain('height');
-			await context?.close();
+			await shut();
 			const still = await open(stacked([2000, 2000]), { question: LONG, reducedMotion: 'reduce' });
 			await still.page.locator('#ask').waitFor();
 			expect(await run(still.page)).toEqual([]);
@@ -747,7 +748,7 @@ for (const engine of [chromium, webkit])
 			expect(await frameHeight(tab)).toBeGreaterThan(40);
 			await tab.locator('#ask').click();
 			await settle(tab);
-			await context?.close();
+			await shut();
 			const { page: wide } = await open(stacked([2000, 2000]), { question: 'Which one? '.repeat(12) });
 			await preview(wide, 0);
 			expect(await folded(wide)).toMatchObject({ button: false });
@@ -770,7 +771,7 @@ for (const engine of [chromium, webkit])
 			expect(await one.page.locator('#view > *').evaluateAll((nodes) => nodes.map((node) => node.id || node.className))).toEqual(['question', 'stage', 'hint']);
 			expect(await folded(one.page)).toEqual({ expanded: 'false', button: false, height: 22 });
 			expect(await one.page.locator('#question').textContent()).toBe('Which one?');
-			await context?.close();
+			await shut();
 			const none = await open(stacked([2000, 2000]));
 			await preview(none.page, 0);
 			expect(await none.page.locator('#question').count()).toBe(0);
@@ -951,7 +952,7 @@ for (const engine of [chromium, webkit])
 			const old = await open(titled(), { query: query.map(([name, value]) => [name, value]) });
 			expect(await old.page.locator('#question').textContent()).toBe(text);
 			expect(old.requests.some((url) => url.includes('/api/view?') && url.includes('q='))).toBe(false);
-			await context?.close();
+			await shut();
 			const current = await open(titled(), { question: 'From the host' });
 			expect(await current.page.locator('#question').textContent()).toBe('From the host');
 			expect(current.requests.some((url) => url.includes('/api/view?') && url.includes('q=ask1'))).toBe(true);
