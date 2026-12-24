@@ -204,10 +204,23 @@ test('a gallery item is a video or an image from its URL, and has no src when it
 	expect(lib.galleryItems(undefined, [])).toEqual([]);
 });
 
-test('a context draws Markdown, HTML and blocks as plain text', () => {
+test('a context draws Markdown, HTML and blocks alike', () => {
 	expect(texts(lib.contextNodes({ markdown: 'Ship **it**?' })).join('')).toBe('Ship it?');
 	expect(lib.contextNodes({ html: '<b>Ship</b> it &amp; go?<br>Now' })).toEqual([{ t: 'p', c: [{ t: 'strong', c: ['Ship'] }, ' it & go?', { t: 'br' }, 'Now'] }]);
-	expect(texts(lib.contextNodes({ blocks: [{ type: 'paragraph', text: [{ type: 'bold', text: 'Ship' }, ' it?'] }] }))).toEqual(['Ship it?']);
+	const telegram = [
+		{ type: 'heading', text: 'Plan', size: 2 },
+		{ type: 'paragraph', text: [{ type: 'bold', text: 'Ship' }, ' it, ', { type: 'mention', text: '@dana', username: 'dana' }, '?\nNow ', { type: 'url', text: 'here', url: 'https://a.example/' }] },
+		{ type: 'expandable_blockquote', blocks: [{ type: 'paragraph', text: 'why' }] },
+		{ type: 'list', items: [{ label: '2.', value: 2, type: '1', blocks: [{ type: 'paragraph', text: 'two' }] }] },
+		{ type: 'list', items: [{ label: '•', has_checkbox: true, is_checked: true, blocks: [{ type: 'paragraph', text: 'done' }] }] },
+		{ type: 'pre', text: 'a\nb', language: 'sh' },
+		{ type: 'divider' },
+		{ type: 'details', summary: 'More', blocks: [{ type: 'paragraph', text: 'x' }] },
+		{ type: 'photo', photo: [] },
+	];
+	const nodes = JSON.parse(JSON.stringify(lib.contextNodes({ blocks: telegram })));
+	expect(nodes).toEqual(JSON.parse(JSON.stringify(lib.contextNodes({ markdown: '## Plan\n\n**Ship** it, @dana?  \nNow [here](https://a.example)\n\n> why\n\n2. two\n\n- [x] done\n\n```sh\na\nb\n```\n\n---\n\n<details><summary>More</summary>x</details>' }))));
+	expect(nodes.map((node: { t: string }) => node.t)).toEqual(['h2', 'p', 'blockquote', 'ol', 'ul', 'pre', 'hr', 'details']);
 });
 
 test.each<[string, string, Node[]]>([
@@ -219,6 +232,9 @@ test.each<[string, string, Node[]]>([
 	['a link, and one the shell may not open', '<a href="https://a.example/?a=1&amp;b=2">go</a> <a href="javascript:alert(1)">no</a>', [{ t: 'p', c: [{ t: 'a', href: 'https://a.example/?a=1&b=2', telegram: false, c: ['go'] }, ' ', { t: 'span', c: ['no'] }] }]],
 	['entities, but none in code', 'a &lt;b&gt; &#8364; &nope; \u0060&lt;\u0060', [{ t: 'p', c: ['a <b> \u20ac &nope; ', { t: 'code', c: ['&lt;'] }] }]],
 	['a tag that never closes and one Telegram does not draw as text', 'a <b>c <video src="x">d</video>', [{ t: 'p', c: ['a <b>c <video src="x">d</video>'] }]],
+	['marks, spoilers, notes and formulas', '==a== ||b|| c[^1] $x^2$ for $5 and $6', [{ t: 'p', c: [{ t: 'mark', c: ['a'] }, ' ', { t: 'span', c: ['b'] }, ' c', { t: 'sup', c: ['1'] }, ' ', { t: 'code', c: ['x^2'] }, ' for $5 and $6'] }]],
+	['addresses, e-mails and mentions as links, but no part of a word', 'https://a.example/x. d@a.example @dana a@b', [{ t: 'p', c: [{ t: 'a', href: 'https://a.example/x', telegram: false, c: ['https://a.example/x'] }, '. ', { t: 'a', href: 'mailto:d@a.example', contact: true, c: ['d@a.example'] }, ' ', { t: 'a', href: 'https://t.me/dana', telegram: true, c: ['@dana'] }, ' a@b'] }]],
+	['a number at the start of a line as text, unless a list starts', 'Design\n6. The dot', [{ t: 'p', c: ['Design\n6. The dot'] }]],
 	['a tag in code as text', '\u0060<b>x</b>\u0060', [{ t: 'p', c: [{ t: 'code', c: ['<b>x</b>'] }] }]],
 ])('Markdown draws %s', (_, source, nodes) => {
 	expect(JSON.parse(JSON.stringify(lib.markdownBlocks(source)))).toEqual(nodes);
