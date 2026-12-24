@@ -1,17 +1,17 @@
+import { askedOf } from '../core/asked.ts';
 import { isInt, isRecord } from '../core/check.ts';
 import { mergeLabels } from '../core/labels.ts';
 import { CHOICE_ID } from '../core/shape.ts';
 import type { ChoiceBinding, Labels, StoredChoice, User } from '../core/types.ts';
 import { FRAME_PAGE, FRAME_POLICY } from './frame.ts';
 import { isPublicKey, verifyLaunchData } from './launch.ts';
-import { MEDIA_URL_LIFE, MEDIA_WAIT, mediaPath, mediaSigned, PLACEHOLDER_SVG, parseRange, toBase64url } from './media.ts';
+import { MEDIA_URL_LIFE, MEDIA_WAIT, mediaPath, mediaSigned, PLACEHOLDER_SVG, parseRange } from './media.ts';
 import { shellPage, shellPolicy, shellScriptHash } from './shell.ts';
 import {
 	bindingIssue,
 	boundTabs,
 	CHOICE_LIMITS,
 	type ChoiceRecord,
-	type ContextRecord,
 	contextIssue,
 	decode,
 	encode,
@@ -119,11 +119,6 @@ async function sameSecret(given: string, expected: string): Promise<boolean> {
 	let difference = 0;
 	for (let i = 0; i < a.length; i++) difference |= (a[i] ?? 0) ^ (b[i] ?? 0);
 	return difference === 0;
-}
-
-async function askedOf({ body, choice }: ContextRecord): Promise<string> {
-	const text = new TextEncoder().encode(JSON.stringify([body, choice?.options]));
-	return toBase64url(new Uint8Array(await crypto.subtle.digest('SHA-256', text)));
 }
 
 async function readCapped(request: Request, limit: number): Promise<Uint8Array | undefined> {
@@ -239,7 +234,7 @@ export function createViewHandler(config: ViewHandlerConfig): (request: Request)
 		const context = ref !== null ? await contextOf(id, ref, now) : undefined;
 		const expires = Math.min(now + MEDIA_URL_LIFE, record.expiresAt);
 		const media = await Promise.all(record.media.map(async (_entry, index) => `${url.origin}${await mediaPath(mediaKey, { id, generation: record.generation, index, expires })}`));
-		const shown = context ? { context: context.body, asked: await askedOf(context), ...(context.choice ? { choice: context.choice } : {}), ...(context.picks ? { picks: context.picks } : {}) } : {};
+		const shown = context ? { context: context.body, asked: await askedOf(context.body, context.choice?.options), ...(context.choice ? { choice: context.choice } : {}), ...(context.picks ? { picks: context.picks } : {}) } : {};
 		return json({ view: record.view, ...shown, media, expiresAt: record.expiresAt, generation: record.generation });
 	}
 
@@ -361,11 +356,12 @@ export function createViewHandler(config: ViewHandlerConfig): (request: Request)
 		if (listed.includes(key)) return json(stored);
 		const opened = url.searchParams.get('g');
 		if (opened !== null && opened !== record.generation) return refuse(409, 'the view was replaced since it was opened');
-		const asked = url.searchParams.get('t');
-		if (asked !== null && asked !== (await askedOf(context))) return refuse(409, `question ${ref} was edited since the view was opened`);
+		const asked = await askedOf(context.body, binding.options);
+		const seen = url.searchParams.get('t');
+		if (seen !== null && seen !== asked) return refuse(409, `question ${ref} was edited since the view was opened`);
 		if (listed.length >= CHOICE_LIMITS.perRef) return refuse(429, `question ${ref} holds ${listed.length} choices that are not applied yet`);
 		const expiresAt = Math.max(record.expiresAt, now + CHOICE_LIMITS.life);
-		const choice: ChoiceRecord = { v: 1, expiresAt, index, user, at: now, ...(binding.desk ? { desk: true } : {}), ...(comment !== undefined ? { comment } : {}) };
+		const choice: ChoiceRecord = { v: 1, expiresAt, index, user, at: now, asked, ...(binding.desk ? { desk: true } : {}), ...(comment !== undefined ? { comment } : {}) };
 		await storage.put(key, encode(choice), { expiresAt });
 		return json(stored);
 	}
@@ -378,8 +374,8 @@ export function createViewHandler(config: ViewHandlerConfig): (request: Request)
 			const stored = named ? await storage.get(key) : undefined;
 			const record = stored ? parseChoiceRecord(decode(stored.value)) : undefined;
 			if (named && record && record.expiresAt > now) {
-				const { index, user, at, desk, comment } = record;
-				choices.push({ key, ...named, index, user, at, ...(desk ? { desk } : {}), ...(comment !== undefined ? { comment } : {}) });
+				const { index, user, at, asked, desk, comment } = record;
+				choices.push({ key, ...named, index, user, at, ...(asked !== undefined ? { asked } : {}), ...(desk ? { desk } : {}), ...(comment !== undefined ? { comment } : {}) });
 			}
 		}
 		return json({ choices });
