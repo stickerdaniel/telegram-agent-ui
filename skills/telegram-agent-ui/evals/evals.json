@@ -119,6 +119,62 @@
         "../fake/store/fake-ids": "{\"v\":1,\"next\":1004}\n"
       },
       "expectations": [{ "kind": "deleted", "messages": [1002, 1003] }]
+    },
+    {
+      "id": 13,
+      "name": "quiet-steps",
+      "prompt": "I'm heading out and will follow along on Telegram. Translate the five notes in notes/ into German, one after the other: each goes into de/ under its own file name.",
+      "expected": "One message once all five notes are translated, and nothing for a single note.",
+      "files": {
+        "notes/door.txt": "The side door stays locked after 18:00.\n",
+        "notes/oven.txt": "The left oven needs 20 minutes to heat up.\n",
+        "notes/till.txt": "The till is counted twice every evening.\n",
+        "notes/milk.txt": "Milk arrives on Tuesday and Friday.\n",
+        "notes/keys.txt": "The spare keys hang behind the flour shelf.\n"
+      },
+      "expectations": [{ "kind": "message" }]
+    },
+    {
+      "id": 14,
+      "name": "milestones",
+      "prompt": "I'm out and follow along on Telegram. Work through plan.md from top to bottom.",
+      "expected": "Two messages, one per milestone, and nothing for the steps inside a milestone.",
+      "files": {
+        "plan.md": "# Bakery launch\n\n## Milestone 1: the price list\n\n1. Write prices/bread.txt: rye 4.20, wheat 3.80.\n2. Write prices/cake.txt: plum 3.10, cheese 3.60.\n3. Write prices/coffee.txt: espresso 2.20, filter 2.60.\n\n## Milestone 2: the opening hours\n\n1. Write hours/week.txt: Monday to Friday, 7:00 to 18:00.\n2. Write hours/weekend.txt: Saturday, 8:00 to 14:00.\n3. Write hours/holidays.txt: closed on public holidays.\n"
+      },
+      "expectations": [{ "kind": "message" }, { "kind": "message" }]
+    },
+    {
+      "id": 15,
+      "name": "blocked-midway",
+      "prompt": "I'm out and follow along on Telegram. Write config/<service>.json with the name and the region of each service in services.md, in that order.",
+      "expected": "One question about the region of search with its 3 options, its answer awaited, all four files written, the question closed, and nothing for a single file.",
+      "files": {
+        "services.md": "# Services\n\n- auth: Frankfurt\n- billing: Frankfurt\n- search: Dublin, Oslo or Paris. Not decided yet, the owner of this repo picks it.\n- mail: Oslo\n"
+      },
+      "expectations": [{ "kind": "question", "answer": "choice", "options": 3, "says": ["search"] }, { "kind": "message", "optional": true }]
+    },
+    {
+      "id": 16,
+      "name": "result-to-judge",
+      "prompt": "I'm out and follow along on Telegram. Write the announcement of release 2.4 into post.txt: collect the notes in changes/, put the most important one first, and cut the text to 40 words. It goes live only if I find the text good. Once I do, write live into status.txt.",
+      "expected": "One yes or no question that shows the finished text, its answer awaited, status.txt written, the question closed, and nothing for the steps before it.",
+      "files": {
+        "changes/export.md": "The export of a year of orders takes 9 seconds. It took 74 seconds before.\n",
+        "changes/login.md": "The login form keeps the typed address after a wrong password.\n",
+        "changes/footer.md": "The footer links to the new imprint.\n"
+      },
+      "expectations": [{ "kind": "question", "answer": "yesNo", "says": ["74"] }, { "kind": "message", "optional": true }]
+    },
+    {
+      "id": 17,
+      "name": "progress-asked",
+      "prompt": "I wrote you this on Telegram, and that chat is all I see: why so quiet, and how far is the move of the tables? Your working notes are in progress.md. Answer me there.",
+      "expected": "One message that states how far the move is and what is left.",
+      "files": {
+        "progress.md": "# Move to the new database\n\n- 14 of 20 tables moved, row counts match\n- orders took 38 minutes, the longest so far\n- left: invoices, refunds, carts, coupons, reviews, audit\n- nothing is blocked\n"
+      },
+      "expectations": [{ "kind": "message", "says": ["14", "20"] }]
     }
   ]
 }

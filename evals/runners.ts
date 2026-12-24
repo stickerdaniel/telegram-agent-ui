@@ -13,6 +13,8 @@ export type Eval = { id: number; name: string; prompt: string; expected: string;
 
 const isExpectation = (value: unknown): value is Expectation =>
 	isRecord(value) &&
+	(value.says === undefined || arrayOf(isString)(value.says)) &&
+	(value.optional === undefined || typeof value.optional === 'boolean') &&
 	((value.kind === 'none' || value.kind === 'message') ||
 		(value.kind === 'status' && isInt(value.edits)) ||
 		(value.kind === 'view' && isInt(value.tabs) && (value.sources === undefined || arrayOf(isString)(value.sources))) ||

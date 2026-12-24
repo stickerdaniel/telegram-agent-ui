@@ -6,9 +6,9 @@ import { type AnswerSpec, type Body, defaultLabels, type Question } from '../src
 
 export type Expectation =
 	| { kind: 'none' }
-	| { kind: 'message' }
+	| { kind: 'message'; says?: string[]; optional?: boolean }
 	| { kind: 'status'; edits: number }
-	| { kind: 'question'; answer: 'choice' | 'yesNo' | 'text'; options?: number; tabs?: boolean }
+	| { kind: 'question'; answer: 'choice' | 'yesNo' | 'text'; options?: number; tabs?: boolean; says?: string[] }
 	| { kind: 'view'; tabs: number; sources?: string[] }
 	| { kind: 'decisions'; sources: string[] }
 	| { kind: 'deleted'; messages: number[] }
@@ -112,7 +112,11 @@ const editsOf = (calls: readonly Recorded[], message: Message) =>
 const isYesNo = (message: Message) => message.buttons.length === 2 && message.buttons[0] === defaultLabels.yes && message.buttons[1] === defaultLabels.no;
 const plain = (message: Message) => message.buttons.length === 0 && !message.silent && !message.question;
 
-const preview = (body: Body) => ('markdown' in body ? body.markdown : 'html' in body ? body.html : plainLines(body).join(' ')).replace(/\s+/g, ' ').slice(0, 60);
+const textIn = (body: Body) => ('markdown' in body ? body.markdown : 'html' in body ? body.html : plainLines(body).join(' '));
+
+const unsaid = (message: Message, says: readonly string[] = []) => says.filter((text) => !textIn(message.body).includes(text)).map((text) => `"${preview(message.body)}" does not say "${text}"`);
+
+const preview = (body: Body) => textIn(body).replace(/\s+/g, ' ').slice(0, 60);
 
 const MARK = 'telegram-agent-ui resolved line';
 
@@ -249,11 +253,15 @@ export function grade(
 				}
 				const issue = questionIssue(found) ?? (expectation.tabs ? tabsIssue(found, published, editsOf(calls, found)) : undefined);
 				if (issue) failures.push(issue);
+				failures.push(...unsaid(found, expectation.says));
 				break;
 			}
-			case 'message':
-				if (!claim(plain)) failures.push('no message that asks nothing was sent');
+			case 'message': {
+				const found = claim(plain);
+				if (found) failures.push(...unsaid(found, expectation.says));
+				else if (!expectation.optional) failures.push('no message that asks nothing was sent');
 				break;
+			}
 		}
 	}
 	for (const message of gone) failures.push(`message ${String(message)} was deleted, and nobody asked for it`);

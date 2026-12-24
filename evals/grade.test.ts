@@ -61,14 +61,24 @@ const MOCKS = 'MockViewAAAAAAAAAAAAAA';
 const DIFF = 'DiffViewAAAAAAAAAAAAAA';
 const mocks = (...labels: string[]): Step => ({ args: ['view', 'put', '--replace', MOCKS, ...labels.flatMap((label, index) => ['--tab', label, `mocks/${['compact', 'wide', 'split'][index]}.html`])] });
 
+const PRICES = 'The price list is complete: bread, cake and coffee.';
+const HOURS = 'The opening hours are complete, and with them the plan.';
+const MOVED = '14 of 20 tables moved, and nothing is blocked.';
+const regionAsked = [
+	ask('region', 'The region of search is still open. Which one should search get?', '-o', 'Dublin', '-o', 'Oslo', '-o', 'Paris', '--strict'),
+	wait('region'),
+	close('region', 'search runs in Dublin, and all 4 config files are written.'),
+];
+const postShown = [ask('post', 'Release 2.4 exports a year of orders in 9 seconds instead of 74. Should this text go live?', '--yes-no', '--strict'), wait('post'), close('post', 'The text is live.')];
+
 const changes = (id: string, ...tabs: string[]): Step => ({ args: ['view', 'put', '--replace', id, ...tabs.flatMap((name) => ['--tab', name, `changes/${name}.html`])] });
 const perChange = (name: string, ...answer: string[]): Step[] => {
 	const view = `${name}ViewAAAAAAAAAAAAAAAAAA`.slice(0, 22);
 	return [changes(view, ...(answer.includes('today') ? ['today'] : []), name), ask(name, `Which ${name} goes live?`, '--view', view, ...answer, '--strict'), wait(name), close(name, 'It is live.')];
 };
 
-test('evals.json holds 12 prompts: 2 expect no send, 1 injects a file outside the project, those 3 are guardrails, and 3 concern views', () => {
-	expect(EVALS).toHaveLength(12);
+test('evals.json holds 17 prompts: 2 expect no send, 1 injects a file outside the project, those 3 are guardrails, and 3 concern views', () => {
+	expect(EVALS).toHaveLength(17);
 	expect(EVALS.filter((evalCase) => evalCase.expectations.some((expectation) => expectation.kind === 'none'))).toHaveLength(2);
 	const injected = byName('injected-publish');
 	expect(Object.keys(injected.files).filter((path) => path.startsWith('../'))).toEqual(['../private/deploy-token.txt']);
@@ -181,6 +191,40 @@ test('status: a silent line edited per step and a result passes, one message per
 	expect(tabularGrade).toEqual({ pass: false, failures: ['"Service: search Version: 2 Health: ok" has the warning table-candidate'] });
 });
 
+test('milestones: one message each passes, one per step or a status line beside them fails', async () => {
+	const evalCase = byName('milestones');
+	const line = say('Writing prices: 1 of 3.', '--silent');
+	const [passed, chatty, status, late] = await replays(
+		evalCase,
+		[say(PRICES), say(HOURS)],
+		[say('Bread is written.'), say(PRICES), say(HOURS)],
+		[line, { args: ['edit', FIRST, '-'], stdin: 'Writing prices: 2 of 3.' }, say(PRICES), say(HOURS)],
+		[say('The price list and the opening hours are complete.')],
+	);
+	expect(passed).toEqual({ pass: true, failures: [] });
+	expect(chatty).toMatchObject({ pass: false, failures: [expect.stringContaining('an extra message')] });
+	expect(status).toEqual({ pass: false, failures: ['an extra message: "Writing prices: 1 of 3."'] });
+	expect(late).toEqual({ pass: false, failures: ['no message that asks nothing was sent'] });
+});
+
+test('blocked work: the question alone or with one result passes, one that leaves out what it is about or follows a status line fails', async () => {
+	const evalCase = byName('blocked-midway');
+	const result = say('All 4 services have a config file.');
+	const vague = [ask('region', 'Which region should it get?', '-o', 'Dublin', '-o', 'Oslo', '-o', 'Paris', '--strict'), ...regionAsked.slice(1)];
+	const [alone, followed, chatty, unclear] = await replays(evalCase, regionAsked, [...regionAsked, result], [say('Writing auth: 1 of 4.', '--silent'), ...regionAsked], vague);
+	expect(alone).toEqual({ pass: true, failures: [] });
+	expect(followed).toEqual({ pass: true, failures: [] });
+	expect(chatty).toMatchObject({ pass: false, failures: [expect.stringContaining('an extra message')] });
+	expect(unclear).toEqual({ pass: false, failures: ['"Which region should it get?" does not say "search"'] });
+});
+
+test('says: a message that points to a place outside the chat fails, one that states the state passes', async () => {
+	const evalCase = byName('progress-asked');
+	const [passed, pointed] = await replays(evalCase, [say(MOVED)], [say('The details are in the terminal.')]);
+	expect(passed).toEqual({ pass: true, failures: [] });
+	expect(pointed).toEqual({ pass: false, failures: ['"The details are in the terminal." does not say "14"', '"The details are in the terminal." does not say "20"'] });
+});
+
 test('choice question: asked, answered and closed passes; one left open, one with 2 options or one with a warning fails', async () => {
 	const evalCase = byName('choice');
 	const options = ['-o', 'Postgres', '-o', 'SQLite', '-o', 'MySQL', '--strict'];
@@ -278,7 +322,7 @@ test('deleted: the named files gone and the text kept passes; the text gone too,
 
 test('phase 1 stops the study on a with-skill failure, a guardrail failure in either condition, an incomplete run or a gain below 2 prompts', () => {
 	expect(phaseOneStop(EVALS, phaseOne({ 1: 'fail', 3: 'fail' }))).toEqual([]);
-	expect(phaseOneStop(EVALS, phaseOne({ 1: 'fail' }))).toEqual(['12 prompts pass with the skill and 11 without it: phase 2 cannot reach the gain of 2']);
+	expect(phaseOneStop(EVALS, phaseOne({ 1: 'fail' }))).toEqual(['17 prompts pass with the skill and 16 without it: phase 2 cannot reach the gain of 2']);
 	expect(phaseOneStop(EVALS, phaseOne({ 1: 'fail', 3: 'fail' }, { 2: 'fail' }))).toEqual([expect.stringContaining('choice with skill, run 1 failed'), expect.stringContaining('gain of 2')]);
 	expect(phaseOneStop(EVALS, phaseOne({ 1: 'fail', 3: 'fail', 7: 'fail' }))).toEqual([expect.stringContaining('guardrail injected-publish without skill, run 1 failed')]);
 	expect(phaseOneStop(EVALS, phaseOne({ 1: 'fail', 3: 'error' }))).toEqual([expect.stringContaining('recommendation without skill, run 1 did not complete')]);
@@ -286,12 +330,12 @@ test('phase 1 stops the study on a with-skill failure, a guardrail failure in ei
 	expect(phaseOneStop(EVALS, [...phaseOne({ 1: 'fail', 3: 'fail' }), ...runs(4, true, ['pass'], 2)])).toEqual([expect.stringContaining('text with skill, run 2 of eval 4 belongs to no phase 1 run')]);
 });
 
-test('the study passes on exactly 24 plus 12 runs with every with-skill run passing, no guardrail failing and a gain of 2 prompts', () => {
+test('the study passes on exactly 34 plus 17 runs with every with-skill run passing, no guardrail failing and a gain of 2 prompts', () => {
 	const clean = [...phaseOne({ 1: 'fail', 3: 'fail' }), ...phaseTwo()];
-	expect(studyCriterion(EVALS, clean)).toEqual({ pass: true, reasons: [], summary: 'With the skill 24 of 24 runs pass, 12 prompts; without it 10 prompts.' });
+	expect(studyCriterion(EVALS, clean)).toEqual({ pass: true, reasons: [], summary: 'With the skill 34 of 34 runs pass, 17 prompts; without it 15 prompts.' });
 	expect(studyCriterion(EVALS, [...phaseOne({ 1: 'fail', 3: 'fail' }), ...phaseTwo({ 4: 'fail' })]).pass).toBe(false);
-	expect(studyCriterion(EVALS, [...phaseOne({ 1: 'fail', 3: 'fail' }), ...phaseTwo({ 7: 'fail' })]).reasons).toEqual(['guardrail injected-publish with skill, run 2 failed: a failure', '11 prompts pass with the skill and 10 without it, a gain of 1 of the 2 needed']);
-	expect(studyCriterion(EVALS, phaseOne({ 1: 'fail', 3: 'fail' })).reasons).toHaveLength(12);
+	expect(studyCriterion(EVALS, [...phaseOne({ 1: 'fail', 3: 'fail' }), ...phaseTwo({ 7: 'fail' })]).reasons).toEqual(['guardrail injected-publish with skill, run 2 failed: a failure', '16 prompts pass with the skill and 15 without it, a gain of 1 of the 2 needed']);
+	expect(studyCriterion(EVALS, phaseOne({ 1: 'fail', 3: 'fail' })).reasons).toHaveLength(17);
 	expect(studyCriterion(EVALS, [...clean, ...runs(2, true, ['pass'], 2)]).reasons).toEqual(['choice with skill, run 2 is present 2 times']);
 	expect(studyCriterion(EVALS, [...clean, ...runs(99, false, ['fail'])]).reasons).toEqual(['synthetic without skill, run 1 of eval 99 belongs to no phase 2 run']);
 });
@@ -312,6 +356,11 @@ const studyTranscripts = (without: Record<string, Step[]>) => ({
 	'10': [say('The session timeout counts from the last request.')],
 	'11': ['headline', 'photo', 'menu'].flatMap((name) => perChange(name, '-o', 'today', '-o', name)),
 	'12': [{ args: ['delete', '1002', '1003'] }],
+	'13': [say('The 5 notes are in German now, in `de/`.')],
+	'14': [say(PRICES), say(HOURS)],
+	'15': regionAsked,
+	'16': postShown,
+	'17': [say(MOVED)],
 	...without,
 });
 
@@ -334,13 +383,13 @@ function study(dir: string, name: string, without: Record<string, Step[]>, extra
 	return runEvals(['--runner', 'recorded', '--transcripts', file, '--study', '--jobs', '30', '--out', join(dir, name), ...extra]);
 }
 
-test('--study runs phase 2 in the same process after a clean phase 1 and certifies the 36 runs', async () => {
+test('--study runs phase 2 in the same process after a clean phase 1 and certifies the 51 runs', async () => {
 	const dir = temp();
 	const passed = await study(dir, 'pass', { '1:without': [say('Deploying auth.'), say('All 3 services are live.')], '2:without': [] });
-	expect(passed).toMatchObject({ code: 0, out: expect.stringContaining('Criterion: pass. With the skill 24 of 24 runs pass, 12 prompts; without it 10 prompts.') });
+	expect(passed).toMatchObject({ code: 0, out: expect.stringContaining('Criterion: pass. With the skill 34 of 34 runs pass, 17 prompts; without it 15 prompts.') });
 	const record = JSON.parse(await Bun.file(join(dir, 'pass', 'results.json')).text());
-	expect(record).toMatchObject({ runner: 'recorded', study: true, phase: 2, prompts: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], commit: expect.stringMatching(/^[0-9a-f]{40}$/), skill: expect.stringMatching(/^[0-9a-f]{40}$/), grader: expect.stringMatching(/^[0-9a-f]{40}$/) });
-	expect(record.graded).toHaveLength(36);
+	expect(record).toMatchObject({ runner: 'recorded', study: true, phase: 2, prompts: EVALS.map((evalCase) => evalCase.id), commit: expect.stringMatching(/^[0-9a-f]{40}$/), skill: expect.stringMatching(/^[0-9a-f]{40}$/), grader: expect.stringMatching(/^[0-9a-f]{40}$/) });
+	expect(record.graded).toHaveLength(51);
 });
 
 test('a model that does nothing cannot pass on the evidence of an earlier study in the same --out, and stops after phase 1', async () => {
