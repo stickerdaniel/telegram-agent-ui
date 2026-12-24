@@ -69,6 +69,7 @@ body { background: var(--background); color: var(--foreground); font: 16px/1.5 s
 .context pre { padding: 8px 10px; border-radius: 8px; background: color-mix(in srgb, var(--choice-primary) 14%, transparent); }
 .context table { border-collapse: collapse; }
 .context :is(th, td) { padding: 4px 10px; border: 1px solid color-mix(in srgb, var(--secondary-foreground) 24%, transparent); text-align: left; }
+.context th { text-align: center; }
 .context li > :is(p, ul, ol) { margin: 0; }
 .task { margin-left: -18px; list-style: none; }
 sub, sup { line-height: 0; }
@@ -124,6 +125,9 @@ pre, code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-si
 .wide { overflow-x: auto; }
 .markdown table { border-collapse: collapse; }
 .markdown th, .markdown td { padding: 6px 10px; border: 1px solid var(--border); text-align: left; }
+:is(th, td).left { text-align: left; }
+:is(th, td).center { text-align: center; }
+:is(th, td).right { text-align: right; }
 summary { cursor: pointer; }
 .markdown hr { border: 0; border-top: 1px solid var(--border); }
 .link { color: var(--ring); text-decoration: underline; cursor: pointer; }
@@ -376,6 +380,8 @@ function htmlNode(name, attributes, children) {
 		return link ? linkNode(link, children) : { t: 'span', c: children };
 	}
 	var node = { t: HTML[name], c: name === 'details' ? paragraphs(children) : children };
+	var align = (name === 'th' || name === 'td') && /(?:^|\s)align\s*=\s*["']?(left|center|right)\b/i.exec(attributes);
+	if (align) node.k = align[1].toLowerCase();
 	if (name === 'details' && /(?:^|\s)open(?=$|[\s=])/i.test(attributes)) node.open = true;
 	return name === 'table' ? { t: 'div', k: 'wide', c: [node] } : node;
 }
@@ -610,6 +616,9 @@ var UNDERLINE = /^ {0,3}([=-])\1*\s*$/;
 var QUOTE = /^ {0,3}>/;
 var SEPARATOR = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
 
+// A table cell, with its side as a class. Telegram centres a header without one.
+function cellNode(tag, children, side) { return side ? { t: tag, k: String(side), c: children } : { t: tag, c: children }; }
+
 function blank(line) { return /^\s*$/.test(line); }
 function tableAt(lines, i) { return i + 1 < lines.length && lines[i].indexOf('|') > -1 && lines[i + 1].indexOf('|') > -1 && SEPARATOR.test(lines[i + 1]); }
 function startsBlock(lines, i) { var line = lines[i]; return FENCE.test(line) || HEADING.test(line) || QUOTE.test(line) || RULE.test(line) || ITEM.test(line) || HTML_BLOCK.test(line) || tableAt(lines, i); }
@@ -703,10 +712,11 @@ function markdownBlocks(text) {
 		if ((found = /^ {0,3}\[\^([^\]\s]+)\]:\s*(.*)$/.exec(line))) { out.push({ t: 'p', c: [{ t: 'sup', c: [found[1]] }, ' '].concat(markdownInline(found[2])) }); i++; continue; }
 		if (tableAt(lines, i)) {
 			var head = cells(line);
+			var sides = cells(lines[i + 1]).map(function (mark) { return /:$/.test(mark) ? (/^:/.test(mark) ? 'center' : 'right') : /^:/.test(mark) ? 'left' : undefined; });
 			var rows = [];
 			i += 2;
 			while (i < lines.length && !blank(lines[i]) && lines[i].indexOf('|') > -1) rows.push(cells(lines[i++]));
-			var cell = function (tag) { return function (text) { return { t: tag, c: markdownInline(text) }; }; };
+			var cell = function (tag) { return function (text, at) { return cellNode(tag, markdownInline(text), sides[at]); }; };
 			out.push({ t: 'div', k: 'wide', c: [{ t: 'table', c: [
 				{ t: 'thead', c: [{ t: 'tr', c: head.map(cell('th')) }] },
 				{ t: 'tbody', c: rows.map(function (row) { return { t: 'tr', c: row.map(cell('td')) }; }) },
@@ -784,7 +794,7 @@ function blockNode(block) {
 	if (block.type === 'details') return Object.assign({ t: 'details', c: [{ t: 'summary', c: richNodes(block.summary) }].concat(blocksNodes(block.blocks)) }, block.is_open ? { open: true } : {});
 	if (Array.isArray(block.items) && block.items.length > 0) return listNode(block.items.filter(function (item) { return item && typeof item === 'object'; }));
 	if (Array.isArray(block.cells)) return { t: 'div', k: 'wide', c: [{ t: 'table', c: block.cells.map(function (row) {
-		return { t: 'tr', c: (Array.isArray(row) ? row : []).map(function (cell) { return { t: cell && cell.is_header ? 'th' : 'td', c: richNodes(cell && cell.text) }; }) };
+		return { t: 'tr', c: (Array.isArray(row) ? row : []).map(function (cell) { return cellNode(cell && cell.is_header ? 'th' : 'td', richNodes(cell && cell.text), cell && cell.align); }) };
 	}) }] };
 	if (Array.isArray(block.blocks)) return { t: 'div', c: blocksNodes(block.blocks) };
 	return text.length > 0 ? { t: 'p', c: text } : null;
@@ -858,7 +868,7 @@ var AWAY = ${AWAY};
 var REQUEST = { shown: ${REQUEST.shown}, deadline: ${REQUEST.deadline} };
 var MEDIA_LIFE = ${MEDIA_URL_LIFE};
 var VARS = ${JSON.stringify(THEME_VARIABLES)};
-var CLASSES = ['wide', 'diff', 'add', 'del', 'hunk', 'meta', 'ctx', 'markdown', 'context', 'muted', 'plain', 'task'];
+var CLASSES = ['wide', 'diff', 'add', 'del', 'hunk', 'meta', 'ctx', 'markdown', 'context', 'muted', 'plain', 'task', 'left', 'center', 'right'];
 
 function data(id) {
 	try {
