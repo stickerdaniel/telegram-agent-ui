@@ -488,7 +488,7 @@ const deleteCommand = command({
 		'Deletes messages that this bot sent, by their ids. It cannot be undone, and Telegram allows it for 48 hours after the send. If one of them is from somebody else or is a question that is not closed, it deletes none. Prints { deleted, missing }: missing lists the ids of messages that are gone already or that the bot cannot see.',
 	tool: 'delete_messages',
 	params: [
-		{ name: 'dryRun', type: 'boolean', description: 'Checks every message and prints the ids that would be deleted, and deletes nothing.' },
+		{ name: 'dryRun', type: 'boolean', description: 'Checks who sent each message, not its age.' },
 		{
 			name: 'messages',
 			type: 'integer',
