@@ -61,6 +61,21 @@ body { background: var(--background); color: var(--foreground); font: 16px/1.5 s
 #view { display: flex; flex-direction: column; box-sizing: border-box; height: 100%; padding: calc(var(--tg-safe-area-inset-top, 0px) + var(--tg-content-safe-area-inset-top, 0px)) calc(var(--tg-safe-area-inset-right, 0px) + var(--tg-content-safe-area-inset-right, 0px)) calc(var(--tg-safe-area-inset-bottom, 0px) + var(--tg-content-safe-area-inset-bottom, 0px)) calc(var(--tg-safe-area-inset-left, 0px) + var(--tg-content-safe-area-inset-left, 0px)); }
 .title { flex: none; margin: 12px 16px 0; font-size: 18px; line-height: 1.3; }
 .context { overflow-wrap: anywhere; }
+.context :is(p, ul, ol, blockquote, pre, table, details, h1, h2, h3, h4, h5, h6) { margin: 8px 0; }
+.context :is(ul, ol) { padding-left: 22px; }
+.context :is(h1, h2, h3, h4, h5, h6) { font-size: 17px; line-height: 22px; }
+.context blockquote { padding: 4px 10px; border-left: 3px solid var(--choice-primary); border-radius: 5px; background: color-mix(in srgb, var(--choice-primary) 14%, transparent); }
+.context .link { color: color-mix(in srgb, var(--choice-primary) 70%, var(--secondary-foreground)); text-decoration: none; }
+.context pre { padding: 8px 10px; border-radius: 8px; background: color-mix(in srgb, var(--choice-primary) 14%, transparent); }
+.context table { border-collapse: collapse; }
+.context :is(th, td) { padding: 4px 10px; border: 1px solid color-mix(in srgb, var(--secondary-foreground) 24%, transparent); text-align: left; }
+.context li > :is(p, ul, ol) { margin: 0; }
+.task { margin-left: -18px; list-style: none; }
+sub, sup { line-height: 0; }
+.context hr { border: 0; border-top: 1px solid color-mix(in srgb, var(--secondary-foreground) 24%, transparent); }
+.context mark { background: color-mix(in srgb, #f7c948 45%, transparent); color: inherit; }
+.context :is(blockquote, details, li) > :first-child { margin-top: 0; }
+.context :is(blockquote, details, li) > :last-child { margin-bottom: 0; }
 .context > :first-child { margin-top: 0; }
 .context > :last-child { margin-bottom: 0; }
 .context .plain { white-space: pre-wrap; }
@@ -105,7 +120,7 @@ body { background: var(--background); color: var(--foreground); font: 16px/1.5 s
 pre, code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 14px; }
 .markdown pre { padding: 12px; overflow-x: auto; border-radius: var(--radius); background: var(--muted); }
 .markdown :not(pre) > code { padding: 1px 5px; border-radius: 4px; background: var(--muted); }
-:is(.markdown, .context) blockquote { margin: 0; padding-left: 12px; border-left: 3px solid var(--border); color: var(--muted-foreground); }
+.markdown blockquote { margin: 0; padding-left: 12px; border-left: 3px solid var(--border); color: var(--muted-foreground); }
 .wide { overflow-x: auto; }
 .markdown table { border-collapse: collapse; }
 .markdown th, .markdown td { padding: 6px 10px; border: 1px solid var(--border); text-align: left; }
@@ -436,11 +451,11 @@ function linkAt(text, i) {
 	return { label: text.slice(i + 1, j), href: target, end: k + 1 };
 }
 
-// *em*, _em_, **strong**, __strong__ or ~~del~~ at text[i], or null.
+// *em*, _em_, **strong**, __strong__, ~~del~~, ==mark== or ||spoiler|| at text[i], or null.
 function emphasisAt(text, i) {
 	var mark = text.charAt(i);
 	var double = text.charAt(i + 1) === mark;
-	if (mark === '~' && !double) return null;
+	if ('~=|'.indexOf(mark) > -1 && !double) return null;
 	var delimiter = double ? mark + mark : mark;
 	var open = i + delimiter.length;
 	if (open >= text.length || /\s/.test(text.charAt(open))) return null;
@@ -454,7 +469,7 @@ function emphasisAt(text, i) {
 		if (!double && text.charAt(close + 1) === mark) { close++; continue; }
 		break;
 	}
-	return { tag: mark === '~' ? 'del' : double ? 'strong' : 'em', inner: text.slice(open, close), end: close + delimiter.length };
+	return { tag: { '~': 'del', '=': 'mark', '|': 'span' }[mark] || (double ? 'strong' : 'em'), inner: text.slice(open, close), end: close + delimiter.length };
 }
 
 // Inline Markdown as nodes: a string is a text node, { t, c } an element. A tag Telegram does not draw stays text.
@@ -512,6 +527,20 @@ function markdownInline(text) {
 			i = found.end;
 			continue;
 		}
+		if (ch === '[' && (found = /^\[\^([^\]\s]+)\]/.exec(rest))) {
+			push({ t: 'sup', c: [found[1]] });
+			i += found[0].length;
+			continue;
+		}
+		if (ch === '$' && (found = /^\$(?!\s)([^$\n]*[^\s$\\])\$(?!\d)/.exec(rest))) {
+			push({ t: 'code', c: [found[1]] });
+			i += found[0].length;
+			continue;
+		}
+		if ((i === 0 || !/[\w@\/.]/.test(text.charAt(i - 1))) && (found = BARE.exec(rest))) {
+			var bare = pageLink(found[1] ? found[1] : found[2] ? 'mailto:' + found[2] : 'https://t.me/' + found[3]);
+			if (bare) { push(linkNode(bare, [found[0]])); i += found[0].length; continue; }
+		}
 		if (ch === '[' && (found = linkAt(text, i))) {
 			var link = pageLink(found.href);
 			var label = markdownInline(found.label);
@@ -519,7 +548,7 @@ function markdownInline(text) {
 			i = found.end;
 			continue;
 		}
-		if ((ch === '*' || ch === '_' || ch === '~') && (found = emphasisAt(text, i))) {
+		if ('*_~=|'.indexOf(ch) > -1 && (found = emphasisAt(text, i))) {
 			push({ t: found.tag, c: markdownInline(found.inner) });
 			i = found.end;
 			continue;
@@ -531,10 +560,13 @@ function markdownInline(text) {
 	return out;
 }
 
+// An address, an e-mail or a mention that Telegram links by itself.
+var BARE = /^(?:((?:https?:\/\/|t\.me\/)[^\s<>]*[^\s<>.,:;!?'")\]*_~|])|([\w.+-]+@[\w-]+(?:\.[\w-]+)+)|@([A-Za-z]\w{2,31})(?!\w))/i;
 var ITEM = /^( {0,3})([-*+]|(\d{1,9})[.)])\s+(.*)$/;
 var RULE = /^ {0,3}([-*_])(\s*\1){2,}\s*$/;
 var FENCE = /^ {0,3}(\x60{3,}|~{3,})/;
 var HEADING = /^ {0,3}(#{1,6})\s+(.*?)(\s+#+)?\s*$/;
+var UNDERLINE = /^ {0,3}([=-])\1*\s*$/;
 var QUOTE = /^ {0,3}>/;
 var SEPARATOR = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
 
@@ -619,13 +651,17 @@ function markdownBlocks(text) {
 					if (startsBlock(lines, i)) break;
 					body.push(lines[i++]);
 				}
+				var box = /^\[([ xX])\]\s+/.exec(body[0]);
+				if (box) body[0] = (box[1] === ' ' ? '\u2610 ' : '\u2611 ') + body[0].slice(box[0].length);
 				var inner = markdownBlocks(body.join('\n'));
-				list.c.push({ t: 'li', c: inner.length === 1 && inner[0].t === 'p' ? inner[0].c : inner });
+				list.c.push(Object.assign({ t: 'li', c: inner.length === 1 && inner[0].t === 'p' ? inner[0].c : inner }, box ? { k: 'task' } : {}));
 				if (i < lines.length && blank(lines[i])) break;
 			}
 			out.push(list);
 			continue;
 		}
+		if ((found = /^ {0,3}\$\$\s*(.*?)\s*\$\$\s*$/.exec(line))) { out.push({ t: 'pre', c: [{ t: 'code', c: [found[1]] }] }); i++; continue; }
+		if ((found = /^ {0,3}\[\^([^\]\s]+)\]:\s*(.*)$/.exec(line))) { out.push({ t: 'p', c: [{ t: 'sup', c: [found[1]] }, ' '].concat(markdownInline(found[2])) }); i++; continue; }
 		if (tableAt(lines, i)) {
 			var head = cells(line);
 			var rows = [];
@@ -640,7 +676,8 @@ function markdownBlocks(text) {
 		}
 		var paragraph = [line];
 		i++;
-		while (i < lines.length && !blank(lines[i]) && !startsBlock(lines, i)) paragraph.push(lines[i++]);
+		while (i < lines.length && !blank(lines[i]) && !UNDERLINE.test(lines[i]) && (!startsBlock(lines, i) || /^ {0,3}(?!1[.)])\d+[.)]\s/.test(lines[i]))) paragraph.push(lines[i++]);
+		if (i < lines.length && (found = UNDERLINE.exec(lines[i]))) { out.push({ t: found[1] === '=' ? 'h1' : 'h2', c: markdownInline(paragraph.join('\n')) }); i++; continue; }
 		out.push({ t: 'p', c: markdownInline(paragraph.join('\n')) });
 	}
 	return out;
@@ -664,30 +701,63 @@ function galleryItems(gallery, urls) {
 	});
 }
 
-// The words of a rich text value: a string, a list, or an object with text.
-function richText(value) {
-	if (typeof value === 'string') return value;
-	if (Array.isArray(value)) return value.map(richText).join('');
-	if (value && typeof value === 'object') return richText(value.text);
-	return '';
+var RICH = { bold: 'strong', italic: 'em', underline: 'u', strikethrough: 'del', code: 'code', marked: 'mark', subscript: 'sub', superscript: 'sup' };
+
+// A rich text value as nodes: a string, a list, or an object with text.
+function richNodes(value) {
+	if (typeof value === 'string') return value.split('\n').flatMap(function (line, i) { return (i > 0 ? [{ t: 'br' }] : []).concat(line === '' ? [] : [line]); });
+	if (Array.isArray(value)) return value.flatMap(richNodes);
+	if (!value || typeof value !== 'object') return [];
+	if (value.type === 'mathematical_expression') return [{ t: 'code', c: [String(value.expression)] }];
+	var children = richNodes(value.text);
+	if (Object.prototype.hasOwnProperty.call(RICH, value.type)) return [{ t: RICH[value.type], c: children }];
+	var href = { url: value.url, email_address: 'mailto:' + value.email_address, phone_number: 'tel:' + value.phone_number, mention: 'https://t.me/' + value.username }[value.type];
+	var link = href && pageLink(String(href));
+	return link ? [linkNode(link, children)] : children;
 }
 
-// A blocks body as one paragraph of plain text per block, depth first.
-function blocksText(blocks) {
-	var out = [];
-	(Array.isArray(blocks) ? blocks : []).forEach(function (block) {
-		if (!block || typeof block !== 'object') return;
-		var parts = [];
-		if (block.summary) parts.push(richText(block.summary));
-		if (block.text) parts.push(richText(block.text));
-		if (Array.isArray(block.cells)) block.cells.forEach(function (row) {
-			parts.push((Array.isArray(row) ? row : []).map(function (cell) { return cell ? richText(cell.text) : ''; }).join(' | '));
-		});
-		if (parts.length > 0) out.push({ t: 'p', c: [parts.join('\n')] });
-		out = out.concat(blocksText(block.blocks));
-		(Array.isArray(block.items) ? block.items : []).forEach(function (item) { if (item) out = out.concat(blocksText(item.blocks)); });
-	});
-	return out;
+function plainWords(value) {
+	if (Array.isArray(value)) return value.map(plainWords).join('');
+	return typeof value === 'string' ? value : value && typeof value === 'object' ? plainWords(value.text) : '';
+}
+
+function listNode(items) {
+	var numbered = items.some(function (item) { return item.value !== undefined || item.type !== undefined || /^\d/.test(String(item.label || '')); });
+	var list = { t: numbered ? 'ol' : 'ul', c: items.map(function (item) {
+		var inner = blocksNodes(item.blocks);
+		var content = inner.length === 1 && inner[0].t === 'p' ? inner[0].c : inner;
+		if (!item.has_checkbox) return { t: 'li', c: content };
+		var box = item.is_checked ? '\u2611 ' : '\u2610 ';
+		return { t: 'li', k: 'task', c: typeof content[0] === 'string' ? [box + content[0]].concat(content.slice(1)) : [box].concat(content) };
+	}) };
+	if (numbered && items[0].value > 1) list.start = items[0].value;
+	return list;
+}
+
+function blockNode(block) {
+	var text = richNodes(block.text);
+	if (block.type === 'heading') return { t: 'h' + Math.min(6, Math.max(1, Number(block.size) || 1)), c: text };
+	if (block.type === 'pre') return { t: 'pre', c: [{ t: 'code', c: [plainWords(block.text)] }] };
+	if (block.type === 'divider') return { t: 'hr' };
+	if (block.type === 'mathematical_expression') return { t: 'pre', c: [{ t: 'code', c: [String(block.expression)] }] };
+	if (block.type === 'blockquote' || block.type === 'expandable_blockquote') return { t: 'blockquote', c: (Array.isArray(block.blocks) ? blocksNodes(block.blocks) : text).concat(creditOf(block)) };
+	if (block.type === 'pullquote') return { t: 'blockquote', c: text.concat(creditOf(block)) };
+	if (block.type === 'details') return Object.assign({ t: 'details', c: [{ t: 'summary', c: richNodes(block.summary) }].concat(blocksNodes(block.blocks)) }, block.is_open ? { open: true } : {});
+	if (Array.isArray(block.items) && block.items.length > 0) return listNode(block.items.filter(function (item) { return item && typeof item === 'object'; }));
+	if (Array.isArray(block.cells)) return { t: 'div', k: 'wide', c: [{ t: 'table', c: block.cells.map(function (row) {
+		return { t: 'tr', c: (Array.isArray(row) ? row : []).map(function (cell) { return { t: cell && cell.is_header ? 'th' : 'td', c: richNodes(cell && cell.text) }; }) };
+	}) }] };
+	if (Array.isArray(block.blocks)) return { t: 'div', c: blocksNodes(block.blocks) };
+	return text.length > 0 ? { t: 'p', c: text } : null;
+}
+
+function creditOf(block) {
+	return block.credit ? [{ t: 'em', c: richNodes(block.credit) }] : [];
+}
+
+// Telegram's blocks as nodes. A block without words, such as a photo or a map, draws nothing.
+function blocksNodes(blocks) {
+	return (Array.isArray(blocks) ? blocks : []).filter(function (block) { return block && typeof block === 'object'; }).map(blockNode).filter(function (node) { return node !== null; });
 }
 
 // The question of an old desk button as nodes: its text in paragraphs at each blank line, and each
@@ -731,12 +801,12 @@ function legacyTab(tabs, chosen) {
 	});
 }
 
-// A question's body as nodes: Markdown and HTML drawn, blocks as plain text.
+// A question's body as nodes.
 function contextNodes(body) {
 	if (!body || typeof body !== 'object') return [];
 	if (typeof body.markdown === 'string') return markdownBlocks(body.markdown);
 	if (typeof body.html === 'string') return [{ t: 'p', c: htmlNodes(body.html) }];
-	return blocksText(body.blocks);
+	return blocksNodes(body.blocks);
 }
 `;
 
@@ -749,7 +819,7 @@ var AWAY = ${AWAY};
 var REQUEST = { shown: ${REQUEST.shown}, deadline: ${REQUEST.deadline} };
 var MEDIA_LIFE = ${MEDIA_URL_LIFE};
 var VARS = ${JSON.stringify(THEME_VARIABLES)};
-var CLASSES = ['wide', 'diff', 'add', 'del', 'hunk', 'meta', 'ctx', 'markdown', 'context', 'muted', 'plain'];
+var CLASSES = ['wide', 'diff', 'add', 'del', 'hunk', 'meta', 'ctx', 'markdown', 'context', 'muted', 'plain', 'task'];
 
 function data(id) {
 	try {
