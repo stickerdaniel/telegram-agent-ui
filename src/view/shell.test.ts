@@ -226,7 +226,7 @@ test('a context draws Markdown, HTML and blocks alike', () => {
 test.each<[string, string, Node[]]>([
 	['Markdown inside an inline tag', '<u>one **two**</u><br>three', [{ t: 'p', c: [{ t: 'u', c: ['one ', { t: 'strong', c: ['two'] }] }, { t: 'br' }, 'three'] }]],
 	['a quote below a line of text, with HTML alone inside', 'Five changes.\n<blockquote expandable><b>1</b> A **big** title.<br><b>2</b> Logos</blockquote>', [{ t: 'p', c: ['Five changes.'] }, { t: 'blockquote', c: [{ t: 'strong', c: ['1'] }, ' A **big** title.', { t: 'br' }, { t: 'strong', c: ['2'] }, ' Logos'] }]],
-	['Markdown inside details', '<details open><summary>The *plan*</summary>\n\n- one\n\n</details>\nafter', [{ t: 'details', open: true, c: [{ t: 'summary', c: ['The ', { t: 'em', c: ['plan'] }] }, { t: 'ul', c: [{ t: 'li', c: ['one'] }] }] }, { t: 'p', c: ['after'] }]],
+	['Markdown inside details after a blank line', '<details open><summary>The <i>plan</i></summary>\n\n- one\n\n</details>\nafter', [{ t: 'details', open: true, c: [{ t: 'summary', c: ['The ', { t: 'em', c: ['plan'] }] }, { t: 'ul', c: [{ t: 'li', c: ['one'] }] }] }, { t: 'p', c: ['after'] }]],
 	['details inside details', '<details><summary>a</summary><details><summary>b</summary>c</details></details>', [{ t: 'details', c: [{ t: 'summary', c: ['a'] }, { t: 'details', c: [{ t: 'summary', c: ['b'] }, { t: 'p', c: ['c'] }] }] }]],
 	['a table and a list', '<table><tr><th>a</th></tr></table>\n<ul><li>one</li></ul>', [{ t: 'div', k: 'wide', c: [{ t: 'table', c: [{ t: 'tr', c: [{ t: 'th', c: ['a'] }] }] }] }, { t: 'ul', c: [{ t: 'li', c: ['one'] }] }]],
 	['a link, and one the shell may not open', '<a href="https://a.example/?a=1&amp;b=2">go</a> <a href="javascript:alert(1)">no</a>', [{ t: 'p', c: [{ t: 'a', href: 'https://a.example/?a=1&b=2', telegram: false, c: ['go'] }, ' ', { t: 'span', c: ['no'] }] }]],
@@ -236,6 +236,10 @@ test.each<[string, string, Node[]]>([
 	['addresses, e-mails and mentions as links, but no part of a word', 'https://a.example/x. d@a.example @dana a@b', [{ t: 'p', c: [{ t: 'a', href: 'https://a.example/x', telegram: false, c: ['https://a.example/x'] }, '. ', { t: 'a', href: 'mailto:d@a.example', contact: true, c: ['d@a.example'] }, ' ', { t: 'a', href: 'https://t.me/dana', telegram: true, c: ['@dana'] }, ' a@b'] }]],
 	['a number at the start of a line as text, unless a list starts', 'Design\n6. The dot', [{ t: 'p', c: ['Design\n6. The dot'] }]],
 	['an underlined line as a heading', 'Plan\n---\nnow', [{ t: 'h2', c: ['Plan'] }, { t: 'p', c: ['now'] }]],
+	['HTML alone up to the blank line after a block, and Markdown again below', '<blockquote>a</blockquote>\n**b**\n\n**c**', [{ t: 'blockquote', c: ['a'] }, { t: 'p', c: ['\n**b**'] }, { t: 'p', c: [{ t: 'strong', c: ['c'] }] }]],
+	['Markdown in a quote after a blank line', '<blockquote>a\n\n**b**</blockquote>\n**c**', [{ t: 'blockquote', c: [{ t: 'p', c: ['a'] }, { t: 'p', c: [{ t: 'strong', c: ['b'] }] }] }, { t: 'p', c: [{ t: 'strong', c: ['c'] }] }]],
+	['the line after a quote as part of it', '> a\nb\n\nc', [{ t: 'blockquote', c: [{ t: 'p', c: ['a\nb'] }] }, { t: 'p', c: ['c'] }]],
+	['no link inside a link', '[a @dana](https://a.example)', [{ t: 'p', c: [{ t: 'a', href: 'https://a.example/', telegram: false, c: ['a @dana'] }] }]],
 	['a tag in code as text', '\u0060<b>x</b>\u0060', [{ t: 'p', c: [{ t: 'code', c: ['<b>x</b>'] }] }]],
 ])('Markdown draws %s', (_, source, nodes) => {
 	expect(JSON.parse(JSON.stringify(lib.markdownBlocks(source)))).toEqual(nodes);
