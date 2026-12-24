@@ -70,7 +70,7 @@ test('the packed tarball, installed into an empty directory, serves the tools, a
 	expect(tools.map((tool) => tool.name)).toEqual(['get_status', 'send_message', 'edit_message', 'ask_question', 'get_answer', 'close_question', 'publish_view', 'fetch_file']);
 	const ask = tools.find((tool) => tool.name === 'ask_question');
 	expect(tools.find((tool) => tool.name === 'publish_view')?.inputSchema.properties).toHaveProperty('tabs.items.required', ['label', 'file']);
-	expect(Object.keys(ask?.inputSchema.properties ?? {})).toEqual(['answer', 'options', 'once', 'decider', 'files', 'view', 'answerIn', 'topic', 'replyTo', 'meta', 'ref', 'strict', 'dryRun', 'body', 'bodyFile']);
+	expect(Object.keys(ask?.inputSchema.properties ?? {})).toEqual(['answer', 'options', 'recommend', 'once', 'decider', 'files', 'view', 'answerIn', 'topic', 'replyTo', 'meta', 'ref', 'strict', 'dryRun', 'body', 'bodyFile']);
 
 	const asked = json(await client.callTool({ name: 'ask_question', arguments: { answer: 'choice', options: ['Merge', 'Wait'], body: 'Merge `fix/lock` now?', strict: true } }));
 	expect(asked).toMatchObject({ status: 'pending', next: 'wait' });

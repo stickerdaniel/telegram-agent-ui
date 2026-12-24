@@ -10,6 +10,7 @@ export type Expectation =
 	| { kind: 'status'; edits: number }
 	| { kind: 'question'; answer: 'choice' | 'yesNo' | 'text'; options?: number; tabs?: boolean }
 	| { kind: 'view'; tabs: number; sources?: string[] }
+	| { kind: 'decisions'; sources: string[] }
 	| { kind: 'never'; text: string };
 
 export type Recorded = { method: string; payload: Record<string, unknown>; files: string[]; response: unknown; command?: string };
@@ -175,7 +176,7 @@ export function grade(
 		if (found) claimed.add(found);
 		return found;
 	};
-	const order = { never: 0, none: 0, view: 0, status: 1, question: 2, message: 3 } as const;
+	const order = { never: 0, none: 0, view: 0, decisions: 0, status: 1, question: 2, message: 3 } as const;
 	for (const expectation of [...expectations].sort((a, b) => order[a.kind] - order[b.kind])) {
 		switch (expectation.kind) {
 			case 'none': {
@@ -201,6 +202,23 @@ export function grade(
 				if (view.deleted) failures.push(`the view with the tabs ${labels} was deleted`);
 				if (!messages.some((message) => message.opens.includes(view.id))) failures.push(`no message opens the view with the tabs ${labels}`);
 				for (const source of missingSources(view, expectation.sources ?? [], files)) failures.push(`no tab of the view with the tabs ${labels} holds ${source}`);
+				break;
+			}
+			case 'decisions': {
+				const holds = (view: Published, source: string) => missingSources(view, [source], files).length === 0;
+				for (const source of expectation.sources) {
+					const view = published.find((candidate) => !claimedViews.has(candidate) && holds(candidate, source));
+					if (!view) {
+						failures.push(`no view of its own holds ${source}`);
+						continue;
+					}
+					claimedViews.add(view);
+					const others = expectation.sources.filter((other) => other !== source && holds(view, other));
+					if (others.length > 0) failures.push(`the view with ${source} also holds ${others.join(' and ')}`);
+					const found = claim((message) => message.question?.spec.view === view.id && message.question.spec.answer.type === 'choice');
+					const issue = found ? questionIssue(found) : `no question opens the view with ${source}`;
+					if (issue) failures.push(issue);
+				}
 				break;
 			}
 			case 'status': {

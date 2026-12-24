@@ -633,6 +633,25 @@ test('an identical ask with its ref returns the stored question after its view l
 	expect(sends()).toBe(1);
 });
 
+test('ask refuses options that match no tab of a view with several, unless its tabs only show something, and marks the recommended option', async () => {
+	const at = await machine();
+	const fake = join(at.root, 'fake');
+	const env = { TELEGRAM_AGENT_UI_FAKE: fake };
+	for (const name of ['a.html', 'b.html']) file(at, name, `<h1>${name}</h1>`);
+	const put = async (...tabs: object[]) => (await run(at, ['view', 'put', ...tabs.flatMap((tab, index) => ['--tab-json', JSON.stringify({ file: ['a.html', 'b.html'][index], ...tab })])], { env })).out.id as string;
+	const ask = (view: string, ...options: string[]) => run(at, ['ask', '--view', view, ...options, '--strict', '-'], { env, stdin: 'Which changes go live?' });
+	const both = ['-o', 'All of them', '-o', 'All but the photo'];
+	const changes = await put({ label: 'Headline' }, { label: 'Photo' });
+	expect(await ask(changes, ...both)).toMatchObject({ code: EXIT.refused, out: { code: 'shape', message: expect.stringContaining('"Headline", "Photo"') } });
+	expect(await ask(changes, '--yes-no')).toMatchObject({ code: 0 });
+	expect(await ask(changes, '-o', 'Headline', '-o', 'Photo')).toMatchObject({ code: 0 });
+	const shown = await put({ label: 'Before', role: 'comparison' }, { label: 'After', role: 'comparison' });
+	expect(await ask(shown, ...both, '--recommend', 'All of them')).toMatchObject({ code: 0 });
+	const sent = readFileSync(join(fake, 'calls.jsonl'), 'utf8').split('\n').filter((line) => line.includes('"sendRichMessage"')).at(-1) ?? '';
+	expect(JSON.parse(sent).payload.reply_markup.inline_keyboard.slice(0, 2)).toMatchObject([[{ text: 'All of them', style: 'primary' }], [{ text: 'All but the photo' }]]);
+	expect(await ask(shown, ...both, '--recommend', 'None')).toMatchObject({ code: EXIT.usage, out: { error: 'usage' } });
+});
+
 test('a message command that passes its deadline keeps the message, and a restart delivers it', async () => {
 	const at = await machine();
 	const env = { TAU_TEST_COMMAND_DEADLINE: '1000' };

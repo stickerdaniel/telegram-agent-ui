@@ -168,6 +168,23 @@ test('a question in a group shows each option with the people who picked it, the
 	expect(g.body(asked)).toEqual(settled('Wide ships.', row(b('✓ Wide'), `${b('Dana S')}, ${b('Eli S')}`)));
 });
 
+test('the button of the recommended option is blue from the first message on, until somebody picks', async () => {
+	const g = await group();
+	named(g);
+	const byView = sentOf(await g.chat.send(choice(QUESTION, OPTIONS, { view: g.view }), { ref: 'tabs' }));
+	expect(g.buttons(byView)).toMatchObject([{ text: 'Compact' }, { text: 'Wide', style: 'primary' }, { text: defaultLabels.view }]);
+	expect(g.buttons(byView)[0]).not.toHaveProperty('style');
+	expect(g.server.calls('editMessageText')).toEqual([]);
+	const byOption = sentOf(await g.chat.send(choice(QUESTION, [{ ...OPTIONS[0]!, recommended: true }, OPTIONS[1]!], { view: g.view }), { ref: 'own' }));
+	expect(g.buttons(byOption)[0]).toMatchObject({ text: 'Compact', style: 'primary' });
+	expect(g.body(byOption)).toEqual(seats(row(`${b('Compact')} ⭐`), row(b('Wide')), row('Not yet', 'Dana, Eli')));
+	await g.tap(byView, 0, { name: 'Dana' });
+	await g.chat.flush();
+	expect(g.buttons(byView)).toMatchObject([{ text: '✓ Compact', style: 'success' }, { text: 'Wide' }, {}]);
+	expect(g.buttons(byView)[1]).not.toHaveProperty('style');
+	expect(await g.chat.send(choice(QUESTION, OPTIONS.map((option) => ({ ...option, recommended: true })), { view: g.view }))).toMatchObject({ kind: 'refused', code: 'shape' });
+});
+
 test('without a decider each choice answers, and the last choice of everybody else stays in the outputs', async () => {
 	const g = await group();
 	const asked = sentOf(await g.chat.send(choice(QUESTION, PLAIN), { ref: 'open' }));

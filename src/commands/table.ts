@@ -142,10 +142,23 @@ function viewHost(session: Session, view: string | undefined): { view?: string }
 	return { view };
 }
 
-async function tabsOf(views: ViewClient, view: string): Promise<string[]> {
+async function tabsOf(views: ViewClient, view: string): Promise<{ tabs: string[]; options?: string[] }> {
 	const found = await views.has(view).catch(() => undefined);
-	return found?.kind === 'present' ? found.tabs : [];
+	return found?.kind === 'present' ? found : { tabs: [] };
 }
+
+const named = (labels: string[]) => labels.map((label) => `"${label}"`).join(', ');
+
+/** The warning for options that match no tab of a view with several, unless every tab only shows something. */
+const optionsWarning = ({ tabs, options }: { tabs: string[]; options?: string[] }, asked: Option[]): Warning[] =>
+	tabs.length < 2 || options?.length === 0 || asked.some((option) => option.tab !== undefined)
+		? []
+		: [
+				{
+					code: 'options-not-tabs',
+					message: `no option is a tab of the view, and its tabs are ${named(tabs)}. A view holds one decision: its options carry the labels of its tabs, and a tab that only shows something has the role comparison. Ask each further decision as a question of its own, with a view of its own`,
+				},
+			];
 
 const boundTabs = (question: Question): string[] => (question.spec.answer.type === 'choice' ? question.spec.answer.options.flatMap((option) => (option.tab === option.label ? [option.label] : [])) : []);
 
@@ -364,6 +377,12 @@ const ask = command({
 			schema: { anyOf: [{ type: 'string' }, { type: 'object', properties: { label: { type: 'string' }, tab: { type: 'string' } }, required: ['label'], additionalProperties: false }] },
 			cli: { short: 'o', flag: 'option', label: 'option', text: true },
 		},
+		{
+			name: 'recommend',
+			type: 'string',
+			description: 'The label of the option you recommend. Its button is blue, and a question to several people marks it with a star. A view whose tab is recommended sets it by itself.',
+			cli: { label: 'option' },
+		},
 		{ name: 'once', type: 'boolean', description: 'Forbids a correction after the first answer.' },
 		{
 			name: 'decider',
@@ -405,15 +424,12 @@ const ask = command({
 					{ label: labels.no, value: 'no' },
 				]
 			: given.filter(isOptionInput).map((item) => (isString(item) ? { label: item } : { label: item.label, ...(item.tab !== undefined ? { tab: item.tab } : {}) }));
-		const named = entries.map((entry) => entry.label);
-		const tabs = held
-			? boundTabs(held)
-			: inView
-				? named
-				: kind === 'choice' && input.view !== undefined && !input.dryRun
-					? await tabsOf(viewsOf(session), input.view)
-					: [];
-		const options = entries.map((entry) => (entry.tab === undefined && tabs.includes(entry.label) ? { ...entry, tab: entry.label } : entry));
+		if (input.recommend !== undefined && !entries.some((entry) => entry.label === input.recommend)) return failed({ error: 'usage', message: `--recommend names one of the options, and "${input.recommend}" is none` });
+		const shown = !held && !inView && kind === 'choice' && input.view !== undefined && !input.dryRun ? await tabsOf(viewsOf(session), input.view) : undefined;
+		const tabs = held ? boundTabs(held) : inView ? entries.map((entry) => entry.label) : (shown?.tabs ?? []);
+		const options = entries.map((entry) => ({ ...entry, ...(entry.tab === undefined && tabs.includes(entry.label) ? { tab: entry.label } : {}), ...(entry.label === input.recommend ? { recommended: true as const } : {}) }));
+		const unmatched = shown ? optionsWarning(shown, options) : [];
+		if (input.strict && unmatched[0]) return failed({ error: 'refused', code: 'shape', message: `strict: ${unmatched[0].message}` });
 		const spec =
 			kind === 'text'
 				? text(body, extras)
@@ -426,7 +442,7 @@ const ask = command({
 			...(input.strict ? { strict: true } : {}),
 			...(input.dryRun ? { dryRun: true } : {}),
 		});
-		if (outcome.kind === 'ok' || outcome.kind === 'dry') report(context, outcome.warnings);
+		if (outcome.kind === 'ok' || outcome.kind === 'dry') report(context, [...unmatched, ...outcome.warnings]);
 		const next = outcome.kind === 'ok' ? await nextOf(session, outcome.ref) : 'wait';
 		return fromOutcome(outcome, (result) => (result.kind === 'dry' ? dry(result, session) : { ref: result.ref ?? null, status: result.status ?? 'pending', next }));
 	},
