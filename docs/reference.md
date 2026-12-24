@@ -117,6 +117,19 @@ telegram-agent-ui send --file shots/before.png --file shots/after.png --file rep
 # {"chat":111,"message":632,"files":[633,634,635]}
 ```
 
+`delete <message id>...` deletes messages that the bot sent, in a private chat or a group. `send` prints the ids: `message` is the text, and `files` lists its files, each a message of its own. A deletion cannot be undone, and Telegram allows it for 48 hours after the send.
+
+```sh
+telegram-agent-ui delete 633 634
+# {"deleted":[633,634],"missing":[]}
+telegram-agent-ui delete 633 634
+# {"deleted":[],"missing":[633,634]}
+```
+
+`delete` checks every id before it deletes the first message. One id of a message from somebody else (`forbidden`), of a question that is not closed (`open-question`) or of a permission hook (`shape`) keeps them all. After `close`, the message of a question can go, and `wait` still returns its answer. The check asks Telegram for an edit that Telegram always refuses, and the refusal tells the bot's messages from others. The messages and their buttons stay as they are. A message that a person sent through the bot's inline mode counts as the bot's. In a channel `delete` deletes nothing (`chat`). `--dry-run` runs the check and prints `{ dryRun: true, messages, missing }`, where `messages` lists the ids that would go.
+
+`missing` lists messages that are gone already or that the bot cannot see. When Telegram keeps a message, `delete` still deletes the others and prints `failed: [{ message, class, reason }]` beside `deleted` and `missing`. It then exits 1, or 4 when a request got no answer: run it again with the same ids. Programs call `chat.delete([633, 634], { dryRun? })`.
+
 Every command prints one JSON object on stdout and exits 0, or prints `{ error, code?, message, ref? }` and exits 1 (refused), 2 (usage), 3 (no listener), 4 (uncertain), 5 (listener stopped), 6 (no config or a rejected token) or 7 (no view host). `send`, `edit`, `close` and `info --json` complete the set. `TELEGRAM_AGENT_UI_API_URL` points every command at another Bot API server, and `TELEGRAM_AGENT_UI_FAKE=<dir>` records every call in `<dir>/calls.jsonl` instead of sending it. `telegram-agent-ui/commands` holds the command table, and `telegram-agent-ui/telegram` holds `fetchCall`, `listen`, `fetchFile` and the topic functions for a program of its own. `listen({ chat, target, origin, allow, call, store, signal, onMessage?, onUpdate? })` takes the chat id whose updates its consumers see, the users they may come from, and a name of the Bot API server behind `call`, such as its URL, which it stores with its cursor. A bot on grammY uses `telegram-agent-ui/grammy` instead: `grammyCall(bot.api)` as the transport and `bot.use(grammyHandler(chat))` in its own loop.
 
 `telegram-agent-ui/store/memory` holds `memoryStore`, a store in memory with a lock per key. `telegram-agent-ui/store/file` holds `fileStore(dir)`, one JSON file per key in a directory of mode 0700, for Node and Bun on macOS and Linux, with a lock that several processes share. `telegram-agent-ui/testing` holds `fakeCall`, a transport that records calls and answers from a script, and `faultyStore`, a store that fails one chosen call before or after it runs.
@@ -256,7 +269,7 @@ The form opens only with launch data signed by Telegram for an allowed user. The
 
 ## MCP
 
-`telegram-agent-ui mcp` serves the tools `get_status`, `send_message`, `edit_message`, `ask_question`, `get_answer`, `close_question`, `publish_view` and `fetch_file` over stdio, one per command above. `send_message` and `ask_question` take a `topic`. A tool takes its command's input and returns the command's JSON as text and as `structuredContent`, with `isError` on a failure. `ask_question` refuses without a live listener, and takes `answerIn: 'view'` for a pick inside the view, with each option a label or `{ label, tab }`, and `get_answer` waits 10 s by default, at most 50 s. A body file is an absolute path in `bodyFile`, below a root the client reports or a directory of `publishRoots`, and so is each attachment in `files` of `send_message` and `ask_question`. `publish_view` uploads files to the view host in your Cloudflare account, each tab's `file` an absolute path below those roots; the picture files of one label form a gallery tab, each with an optional `caption`.
+`telegram-agent-ui mcp` serves the tools `get_status`, `send_message`, `edit_message`, `ask_question`, `get_answer`, `close_question`, `delete_messages`, `publish_view` and `fetch_file` over stdio, one per command above. `send_message` and `ask_question` take a `topic`. A tool takes its command's input and returns the command's JSON as text and as `structuredContent`, with `isError` on a failure. `ask_question` refuses without a live listener, and takes `answerIn: 'view'` for a pick inside the view, with each option a label or `{ label, tab }`, and `get_answer` waits 10 s by default, at most 50 s. A body file is an absolute path in `bodyFile`, below a root the client reports or a directory of `publishRoots`, and so is each attachment in `files` of `send_message` and `ask_question`. `publish_view` uploads files to the view host in your Cloudflare account, each tab's `file` an absolute path below those roots; the picture files of one label form a gallery tab, each with an optional `caption`.
 
 `mcp init --client <claude|cursor|vscode|codex|opencode>` writes the entry `npx telegram-agent-ui@latest mcp` into the client's user config and installs nothing. A config that cannot take the entry with every other setting kept is refused with `client-config` and left as it was. A second run changes nothing.
 

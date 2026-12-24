@@ -88,10 +88,17 @@ export type Outcome =
 	| { kind: 'partial'; sent: Sent; ref?: string; failed: { step: number; class: 'refused' | 'uncertain'; reason: string }; warnings: Warning[] }
 	| {
 			kind: 'refused';
-			code: 'shape' | 'guard' | 'unknown-ref' | 'unconfirmed-message' | 'ref-conflict' | 'forbidden' | 'closed' | 'origin' | 'chat' | 'no-listener' | 'busy' | 'server' | 'token' | 'outside-roots' | 'secret-file' | 'publish-root' | 'view-host';
+			code: 'shape' | 'guard' | 'unknown-ref' | 'unconfirmed-message' | 'open-question' | 'ref-conflict' | 'forbidden' | 'closed' | 'origin' | 'chat' | 'no-listener' | 'busy' | 'server' | 'token' | 'outside-roots' | 'secret-file' | 'publish-root' | 'view-host';
 			reason: string;
 	  }
 	| { kind: 'uncertain'; ref?: string; reason: string };
+
+export type UndeletedMessage = { message: number; class: 'refused' | 'uncertain'; reason: string };
+export type Deletion =
+	| { kind: 'ok'; deleted: number[]; missing: number[] }
+	| { kind: 'dry'; messages: number[]; missing: number[] }
+	| { kind: 'partial'; deleted: number[]; missing: number[]; failed: UndeletedMessage[] }
+	| Extract<Outcome, { kind: 'refused' | 'uncertain' }>;
 
 export type Publishable = { path: string; type: string; size: number; stream(): ReadableStream<Uint8Array>; bytes(): Promise<Uint8Array>; close(): Promise<void> };
 export type Readable = { kind: 'ok'; files: Publishable[] } | { kind: 'refused'; code: 'outside-roots' | 'secret-file' | 'publish-root' | 'shape'; reason: string };

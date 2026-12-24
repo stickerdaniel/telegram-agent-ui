@@ -15,6 +15,7 @@ import {
 	type Call,
 	type CallClass,
 	type CallResponse,
+	type Deletion,
 	type Handled,
 	type Json,
 	type Labels,
@@ -30,6 +31,7 @@ import {
 	type Store,
 	type StoredChoice,
 	TokenRefused,
+	type UndeletedMessage,
 	type Update,
 	type User,
 	type ViewClient,
@@ -39,6 +41,7 @@ import {
 import { type VideoShape, videoShape } from '../core/video.ts';
 import { DEADLINES, dateOf, deadlineOf, messageIds, NAME_WAIT, NO_ANSWER, paced, RETRY_WINDOW, replyingTo, START_WINDOW, sleep, within } from './calls.ts';
 import { parseListener, DELIVERY_ATTEMPTS, LISTENER_KEY, listenerStatus, readRenewed, renew, spent } from './listener.ts';
+import { deleteCall, isGone, ownershipOf, probeCall } from './ownership.ts';
 
 export type Delivered = Extract<Handled, { kind: 'answered' }> & { delivery: string };
 
@@ -66,6 +69,7 @@ export type Chat = {
 	send(spec: Spec, options?: SendOptions): Promise<Outcome>;
 	edit(sent: Sent, body: Body): Promise<Outcome>;
 	close(ref: string, body?: Body): Promise<Outcome>;
+	delete(messages: number[], options?: { dryRun?: boolean }): Promise<Deletion>;
 	handle(update: Update): Promise<Handled>;
 	choose(choice: StoredChoice): Promise<Handled>;
 	pick(ref: string, options: PickOptions): Promise<Outcome>;
@@ -101,6 +105,7 @@ const recommending = (step: Step, { ref, recommended }: Question): Step => {
 	return { ...step, call: { ...step.call, payload: { ...step.call.payload, reply_markup: { inline_keyboard: markup.inline_keyboard.map((row: unknown) => (Array.isArray(row) ? row.map(mark) : row)) } } } };
 };
 const showing = (step: Step, body: Body): Step => ({ ...step, call: { ...step.call, payload: { ...step.call.payload, rich_message: body } } });
+const isMessageId = (value: unknown): value is number => isInt(value) && value > 0;
 const isRefusal = (result: CallClass | undefined) => result?.kind === 'refused' && result.code === 'server';
 const isQuestionSpec = (spec: Spec): spec is Question['spec'] => spec.answer !== undefined;
 function sameRef(ref: string, value: unknown): Question | undefined {
@@ -702,6 +707,60 @@ export function createChat(io: ChatIO): Chat {
 		});
 	}
 
+	async function channelRefusal(): Promise<Refused | undefined> {
+		if (!isGroup(chat)) return undefined;
+		const found = await told({ method: 'getChat', payload: { chat_id: chat } });
+		const type = isRecord(found) ? found.type : undefined;
+		if (type === 'group' || type === 'supergroup') return undefined;
+		if (type === 'channel') return refused('chat', `chat ${chat} is a channel, where Telegram does not tell the posts of this bot from the posts of others: nothing was deleted`);
+		return refused('server', `Telegram did not say what kind of chat ${chat} is: nothing was deleted`);
+	}
+
+	async function questionRefusal(messages: number[]): Promise<Refused | undefined> {
+		const open: string[] = [];
+		for (const key of await store.list('q:')) {
+			const question = parseQuestion(await store.get(key));
+			const sent = question && sentOf(question);
+			if (!sent || sent.chat !== chat || !messages.includes(sent.message)) continue;
+			if (isHookRef(question.ref)) return refused('shape', `message ${sent.message} belongs to a permission hook, which alone changes it: nothing was deleted`);
+			if (question.status !== 'closed') open.push(`message ${sent.message} is question ${question.ref}, which is not closed`);
+		}
+		return open.length > 0 ? refused('open-question', `${open.join(', ')}: nothing was deleted, close the question first`) : undefined;
+	}
+
+	async function remove(messages: number[], options: { dryRun?: boolean } = {}): Promise<Deletion> {
+		if (!arrayOf(isMessageId)(messages) || messages.length === 0) return refused('shape', 'delete needs one or more message ids, each a positive number');
+		const named = [...new Set(messages)];
+		const kept = (await questionRefusal(named)) ?? (await channelRefusal());
+		if (kept) return kept;
+		const found = { own: [] as number[], foreign: [] as number[], missing: [] as number[] };
+		for (const message of named) {
+			const probed = unlessToken(await requestRetrying(probeCall(chat, message)));
+			const ownership = ownershipOf(probed);
+			if (ownership) {
+				found[ownership].push(message);
+				continue;
+			}
+			const unknown = `Telegram did not say who sent message ${message}`;
+			if (probed.kind === 'uncertain') return { kind: 'uncertain', reason: `${unknown}: nothing was deleted` };
+			if (probed.kind === 'retry') return refused('busy', `the server asked to wait longer than ${RETRY_WINDOW / 1000} s: nothing was deleted`);
+			return refused('server', `${unknown}${probed.kind === 'refused' ? `, it answered "${probed.reason}"` : ''}: nothing was deleted`);
+		}
+		const { own, foreign, missing } = found;
+		if (foreign.length > 0) return refused('forbidden', `this bot did not send ${foreign.map((message) => `message ${message}`).join(', ')}: nothing was deleted`);
+		if (options.dryRun) return { kind: 'dry', messages: own, missing };
+		const deleted: number[] = [];
+		const failed: UndeletedMessage[] = [];
+		for (const message of own) {
+			const result = await requestRetrying(deleteCall(chat, message));
+			if (result.kind === 'ok') deleted.push(message);
+			else if (isGone(result)) missing.push(message);
+			else if (result.kind === 'uncertain') failed.push({ message, class: 'uncertain', reason: 'the server gave no answer' });
+			else failed.push({ message, ...failure(result) });
+		}
+		return failed.length > 0 ? { kind: 'partial', deleted, missing, failed } : { kind: 'ok', deleted, missing };
+	}
+
 	async function handle(update: Update): Promise<Handled> {
 		const at = locate(update);
 		if (!at) return { kind: 'ignored' };
@@ -892,6 +951,7 @@ export function createChat(io: ChatIO): Chat {
 		send: (spec, options) => send(spec, options),
 		edit,
 		close,
+		delete: remove,
 		handle,
 		choose,
 		pick,
