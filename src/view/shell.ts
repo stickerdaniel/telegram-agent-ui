@@ -61,6 +61,21 @@ body { background: var(--background); color: var(--foreground); font: 16px/1.5 s
 #view { display: flex; flex-direction: column; box-sizing: border-box; height: 100%; padding: calc(var(--tg-safe-area-inset-top, 0px) + var(--tg-content-safe-area-inset-top, 0px)) calc(var(--tg-safe-area-inset-right, 0px) + var(--tg-content-safe-area-inset-right, 0px)) calc(var(--tg-safe-area-inset-bottom, 0px) + var(--tg-content-safe-area-inset-bottom, 0px)) calc(var(--tg-safe-area-inset-left, 0px) + var(--tg-content-safe-area-inset-left, 0px)); }
 .title { flex: none; margin: 12px 16px 0; font-size: 18px; line-height: 1.3; }
 .context { overflow-wrap: anywhere; }
+.context :is(p, ul, ol, blockquote, pre, table, details, h1, h2, h3, h4, h5, h6) { margin: 8px 0; }
+.context :is(ul, ol) { padding-left: 22px; }
+.context :is(h1, h2, h3, h4, h5, h6) { font-size: 17px; line-height: 22px; }
+.context blockquote { padding: 4px 10px; border-left: 3px solid var(--choice-primary); border-radius: 5px; background: color-mix(in srgb, var(--choice-primary) 14%, transparent); }
+.context .link { color: color-mix(in srgb, var(--choice-primary) 70%, var(--secondary-foreground)); text-decoration: none; }
+.context pre { padding: 8px 10px; border-radius: 8px; background: color-mix(in srgb, var(--choice-primary) 14%, transparent); }
+.context table { border-collapse: collapse; }
+.context :is(th, td) { padding: 4px 10px; border: 1px solid color-mix(in srgb, var(--secondary-foreground) 24%, transparent); text-align: left; }
+.context li > :is(p, ul, ol) { margin: 0; }
+.task { margin-left: -18px; list-style: none; }
+sub, sup { line-height: 0; }
+.context hr { border: 0; border-top: 1px solid color-mix(in srgb, var(--secondary-foreground) 24%, transparent); }
+.context mark { background: color-mix(in srgb, #f7c948 45%, transparent); color: inherit; }
+.context :is(blockquote, details, li) > :first-child { margin-top: 0; }
+.context :is(blockquote, details, li) > :last-child { margin-bottom: 0; }
 .context > :first-child { margin-top: 0; }
 .context > :last-child { margin-bottom: 0; }
 .context .plain { white-space: pre-wrap; }
@@ -105,7 +120,7 @@ body { background: var(--background); color: var(--foreground); font: 16px/1.5 s
 pre, code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 14px; }
 .markdown pre { padding: 12px; overflow-x: auto; border-radius: var(--radius); background: var(--muted); }
 .markdown :not(pre) > code { padding: 1px 5px; border-radius: 4px; background: var(--muted); }
-:is(.markdown, .context) blockquote { margin: 0; padding-left: 12px; border-left: 3px solid var(--border); color: var(--muted-foreground); }
+.markdown blockquote { margin: 0; padding-left: 12px; border-left: 3px solid var(--border); color: var(--muted-foreground); }
 .wide { overflow-x: auto; }
 .markdown table { border-collapse: collapse; }
 .markdown th, .markdown td { padding: 6px 10px; border: 1px solid var(--border); text-align: left; }
@@ -551,6 +566,7 @@ var ITEM = /^( {0,3})([-*+]|(\d{1,9})[.)])\s+(.*)$/;
 var RULE = /^ {0,3}([-*_])(\s*\1){2,}\s*$/;
 var FENCE = /^ {0,3}(\x60{3,}|~{3,})/;
 var HEADING = /^ {0,3}(#{1,6})\s+(.*?)(\s+#+)?\s*$/;
+var UNDERLINE = /^ {0,3}([=-])\1*\s*$/;
 var QUOTE = /^ {0,3}>/;
 var SEPARATOR = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
 
@@ -638,7 +654,7 @@ function markdownBlocks(text) {
 				var box = /^\[([ xX])\]\s+/.exec(body[0]);
 				if (box) body[0] = (box[1] === ' ' ? '\u2610 ' : '\u2611 ') + body[0].slice(box[0].length);
 				var inner = markdownBlocks(body.join('\n'));
-				list.c.push({ t: 'li', c: inner.length === 1 && inner[0].t === 'p' ? inner[0].c : inner });
+				list.c.push(Object.assign({ t: 'li', c: inner.length === 1 && inner[0].t === 'p' ? inner[0].c : inner }, box ? { k: 'task' } : {}));
 				if (i < lines.length && blank(lines[i])) break;
 			}
 			out.push(list);
@@ -660,7 +676,8 @@ function markdownBlocks(text) {
 		}
 		var paragraph = [line];
 		i++;
-		while (i < lines.length && !blank(lines[i]) && (!startsBlock(lines, i) || /^ {0,3}(?!1[.)])\d+[.)]\s/.test(lines[i]))) paragraph.push(lines[i++]);
+		while (i < lines.length && !blank(lines[i]) && !UNDERLINE.test(lines[i]) && (!startsBlock(lines, i) || /^ {0,3}(?!1[.)])\d+[.)]\s/.test(lines[i]))) paragraph.push(lines[i++]);
+		if (i < lines.length && (found = UNDERLINE.exec(lines[i]))) { out.push({ t: found[1] === '=' ? 'h1' : 'h2', c: markdownInline(paragraph.join('\n')) }); i++; continue; }
 		out.push({ t: 'p', c: markdownInline(paragraph.join('\n')) });
 	}
 	return out;
@@ -711,7 +728,7 @@ function listNode(items) {
 		var content = inner.length === 1 && inner[0].t === 'p' ? inner[0].c : inner;
 		if (!item.has_checkbox) return { t: 'li', c: content };
 		var box = item.is_checked ? '\u2611 ' : '\u2610 ';
-		return { t: 'li', c: typeof content[0] === 'string' ? [box + content[0]].concat(content.slice(1)) : [box].concat(content) };
+		return { t: 'li', k: 'task', c: typeof content[0] === 'string' ? [box + content[0]].concat(content.slice(1)) : [box].concat(content) };
 	}) };
 	if (numbered && items[0].value > 1) list.start = items[0].value;
 	return list;
@@ -802,7 +819,7 @@ var AWAY = ${AWAY};
 var REQUEST = { shown: ${REQUEST.shown}, deadline: ${REQUEST.deadline} };
 var MEDIA_LIFE = ${MEDIA_URL_LIFE};
 var VARS = ${JSON.stringify(THEME_VARIABLES)};
-var CLASSES = ['wide', 'diff', 'add', 'del', 'hunk', 'meta', 'ctx', 'markdown', 'context', 'muted', 'plain'];
+var CLASSES = ['wide', 'diff', 'add', 'del', 'hunk', 'meta', 'ctx', 'markdown', 'context', 'muted', 'plain', 'task'];
 
 function data(id) {
 	try {

@@ -235,6 +235,7 @@ test.each<[string, string, Node[]]>([
 	['marks, spoilers, notes and formulas', '==a== ||b|| c[^1] $x^2$ for $5 and $6', [{ t: 'p', c: [{ t: 'mark', c: ['a'] }, ' ', { t: 'span', c: ['b'] }, ' c', { t: 'sup', c: ['1'] }, ' ', { t: 'code', c: ['x^2'] }, ' for $5 and $6'] }]],
 	['addresses, e-mails and mentions as links, but no part of a word', 'https://a.example/x. d@a.example @dana a@b', [{ t: 'p', c: [{ t: 'a', href: 'https://a.example/x', telegram: false, c: ['https://a.example/x'] }, '. ', { t: 'a', href: 'mailto:d@a.example', contact: true, c: ['d@a.example'] }, ' ', { t: 'a', href: 'https://t.me/dana', telegram: true, c: ['@dana'] }, ' a@b'] }]],
 	['a number at the start of a line as text, unless a list starts', 'Design\n6. The dot', [{ t: 'p', c: ['Design\n6. The dot'] }]],
+	['an underlined line as a heading', 'Plan\n---\nnow', [{ t: 'h2', c: ['Plan'] }, { t: 'p', c: ['now'] }]],
 	['a tag in code as text', '\u0060<b>x</b>\u0060', [{ t: 'p', c: [{ t: 'code', c: ['<b>x</b>'] }] }]],
 ])('Markdown draws %s', (_, source, nodes) => {
 	expect(JSON.parse(JSON.stringify(lib.markdownBlocks(source)))).toEqual(nodes);
