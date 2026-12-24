@@ -325,9 +325,11 @@ export function createChat(io: ChatIO): Chat {
 		}
 		let outcome = unlessToken(started.result);
 		let wrote = false;
-		if (outcome.kind === 'ok' || outcome.kind === 'unchanged') {
-			outcome = await writeContext(marked);
-			wrote = outcome.kind === 'ok';
+		if (outcome.kind === 'ok' || outcome.kind === 'unchanged' || outcome.kind === 'refused') {
+			const written = await writeContext(marked);
+			wrote = written.kind === 'ok';
+			const again = written.kind === 'uncertain' && marked.status !== 'closed';
+			if (outcome.kind !== 'refused' || again) outcome = written;
 		}
 		let next = wrote ? settled(apply(marked, { type: 'shown', want, outcome })) : owing(apply(marked, { type: 'shown', want, outcome }));
 		if (outcome.kind === 'uncertain') {
