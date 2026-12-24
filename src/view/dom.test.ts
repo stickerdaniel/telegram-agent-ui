@@ -398,7 +398,7 @@ test('a tap on Choose posts the choice with the launch data and no comment, show
 	await until(() => hintOf(shell.document) === labels.chosen);
 	await until(() => shell.app.calls.at(-1) === 'close');
 	const [url] = posts(shell.requests);
-	expect(url).toMatch(new RegExp(`^/api/answer\\?v=${ID}&q=ask1&n=1&c=[A-Za-z0-9_-]{22}&g=g1&t=[A-Za-z0-9_-]{43}$`));
+	expect(url).toMatch(new RegExp(`^/api/answer\\?v=${ID}&q=ask1&n=1&c=[A-Za-z0-9_-]{22}&g=g1&t=[0-9a-f]{32}$`));
 	const read = await shell.views.choices();
 	expect(read).toMatchObject({ kind: 'ok', choices: [{ index: 1, ref: 'ask1', user: { id: USER } }] });
 	const [choice] = read.kind === 'ok' ? read.choices : [];

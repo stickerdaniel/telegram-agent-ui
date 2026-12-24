@@ -79,6 +79,7 @@ const isStoredChoice = (value: unknown): value is StoredChoice =>
 	isNat(value.index) &&
 	isUser(value.user) &&
 	isNat(value.at) &&
+	(value.asked === undefined || isString(value.asked)) &&
 	(value.desk === undefined || value.desk === true) &&
 	(value.comment === undefined || isChoiceComment(value.comment));
 

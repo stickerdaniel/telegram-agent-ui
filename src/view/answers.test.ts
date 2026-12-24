@@ -105,6 +105,28 @@ test('a choice made in the view is applied with the mark on the view button and 
 	expect(w.breaches).toEqual([]);
 });
 
+test.each(['before the edit', 'after an edit Telegram refused', 'after an edit Telegram put off', 'after an edit the view host missed'])('an answer to the old text of a question, given %s, does not count for the new text', async (when) => {
+	const w = await world();
+	const sent = sentOf(await w.chat.send({ ...w.spec(), body: { markdown: 'Which layout do we keep?' } }, { ref: 'layout' }));
+	const edit = async () => void (await w.chat.edit(sent, { markdown: 'Which layout do we delete?' }));
+	if (when === 'before the edit') expect((await w.post('layout', 0, cid(1))).status).toBe(200);
+	if (when === 'after an edit Telegram refused') w.server.fail(1, 'refused');
+	if (when === 'after an edit Telegram put off') w.server.fail(1, { busy: 40 });
+	if (when === 'after an edit the view host missed') w.fail((request) => request.url.endsWith('/context/layout'));
+	await edit();
+	if (when !== 'before the edit') {
+		expect(await w.opened('layout')).toMatchObject({ context: { markdown: 'Which layout do we keep?' } });
+		expect((await w.post('layout', 0, cid(1))).status).toBe(200);
+	}
+	expect(await w.pass()).toEqual({ answered: 0, removed: 1, left: 0 });
+	expect(await w.chat.get('layout')).toMatchObject({ status: 'open', spec: { body: { markdown: 'Which layout do we delete?' } } });
+
+	await w.chat.edit(sent, { markdown: 'Which layout do we drop?' });
+	expect((await w.post('layout', 1, cid(2))).status).toBe(200);
+	expect(await w.pass()).toEqual({ answered: 1, removed: 1, left: 0 });
+	expect(await w.chat.get('layout')).toMatchObject({ status: 'answered', answer: { index: 1 } });
+});
+
 test('a pick with changes reaches onAnswer and wait with its comment, another comment on that option corrects it, and the same comment again is a repeat', async () => {
 	const w = await world();
 	await w.chat.send(w.spec(), { ref: 'layout' });

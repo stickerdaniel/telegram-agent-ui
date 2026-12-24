@@ -39,7 +39,7 @@ export type MediaEntry = { type: MediaType; size: number };
 export type ViewRecord = { v: 1; generation: string; expiresAt: number; media: MediaEntry[]; view: StoredView };
 export type ManifestRecord = { v: 1; expiresAt: number; media: MediaEntry[] };
 export type ContextRecord = { v: 1; expiresAt: number; body: Body; choice?: ChoiceBinding };
-export type ChoiceRecord = Pick<StoredChoice, 'index' | 'user' | 'at' | 'desk' | 'comment'> & { v: 1; expiresAt: number };
+export type ChoiceRecord = Pick<StoredChoice, 'index' | 'user' | 'at' | 'asked' | 'desk' | 'comment'> & { v: 1; expiresAt: number };
 
 export function sniff(bytes: Uint8Array): MediaType | undefined {
 	const starts = (offset: number, ...expected: number[]) => expected.every((byte, index) => bytes[offset + index] === byte);
@@ -217,10 +217,11 @@ export const isChoiceComment = (value: unknown): value is string => isString(val
 
 export function parseChoiceRecord(value: unknown): ChoiceRecord | undefined {
 	if (!isRecord(value) || value.v !== 1 || !isNat(value.expiresAt) || !isNat(value.index) || !isUser(value.user) || !isNat(value.at)) return undefined;
-	const { user, desk, comment } = value;
+	const { user, asked, desk, comment } = value;
+	if (asked !== undefined && !isString(asked)) return undefined;
 	if (desk !== undefined && desk !== true) return undefined;
 	if (comment !== undefined && !isChoiceComment(comment)) return undefined;
-	return { v: 1, expiresAt: value.expiresAt, index: value.index, user: { id: user.id, ...(user.name !== undefined ? { name: user.name } : {}) }, at: value.at, ...(desk ? { desk } : {}), ...(comment !== undefined ? { comment } : {}) };
+	return { v: 1, expiresAt: value.expiresAt, index: value.index, user: { id: user.id, ...(user.name !== undefined ? { name: user.name } : {}) }, at: value.at, ...(asked !== undefined ? { asked } : {}), ...(desk ? { desk } : {}), ...(comment !== undefined ? { comment } : {}) };
 }
 
 export type ViewUpload = { generation: string; expiresAt: number; media: MediaEntry[]; view: StoredView };
