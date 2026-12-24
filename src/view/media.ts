@@ -16,7 +16,7 @@ function hmacKey(secret: string): Promise<CryptoKey> {
 
 const signed = (id: string, generation: string, index: number, expires: number) => new TextEncoder().encode(`${id}:${generation}:${index}:${expires}`);
 
-const toBase64url = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes)).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
+export const toBase64url = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes)).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
 
 function fromBase64url(text: string): Uint8Array<ArrayBuffer> | undefined {
 	if (!/^[A-Za-z0-9_-]{43}$/.test(text)) return undefined;
