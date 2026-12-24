@@ -1,8 +1,10 @@
 import type { InlineKeyboardButton, InputRichBlock } from '@grammyjs/types';
+import { isRecord } from './check.ts';
 import { checkLabels } from './labels.ts';
 import { chooserOf, choicesOf, deciderOf, isGroup, isShared, nameOf, PICK_LIMITS, plainText, waitingOf } from './people.ts';
 import { checkSpec, messageBodyIssue, specWarnings } from './shape.ts';
 import { type AnswerSpec, type Attachment, type Body, type Call, type ChoiceBinding, defaultLabels, type Labels, type Question, type Sent, ShapeError, type Spec, type Step, type Vote, type Warning } from './types.ts';
+import type { VideoShape } from './video.ts';
 
 export const callbackData = (ref: string, index: number) => `q:${ref}:${index}`;
 
@@ -91,6 +93,17 @@ function filesCall(group: { file: Attachment; kind: Kind }[], base: Record<strin
 		...(kind === 'video' ? { supports_streaming: true } : {}),
 	}));
 	return { method: 'sendMediaGroup', payload: { ...base, media }, files: group.map(({ file }, index) => ({ field: `file${index}`, path: file.path })) };
+}
+
+export function withShapes(steps: Step[], shapes: ReadonlyMap<string, VideoShape>): Step[] {
+	const shapeAt = ({ files }: Call, index: number) => shapes.get(files?.[index]?.path ?? '');
+	return steps.map((step) => {
+		const { call } = step;
+		if (call.method === METHOD.video) return { ...step, call: { ...call, payload: { ...call.payload, ...shapeAt(call, 0) } } };
+		if (call.method !== 'sendMediaGroup' || !Array.isArray(call.payload.media)) return step;
+		const media = call.payload.media.map((item: unknown, index) => (isRecord(item) && item.type === 'video' ? { ...item, ...shapeAt(call, index) } : item));
+		return { ...step, call: { ...call, payload: { ...call.payload, media } } };
+	});
 }
 
 export function render(spec: Spec, at: { chat: number; topic?: number; replyTo?: number; ref?: string; viewOrigin?: string; botUsername?: string; labels?: Labels }): { steps: Step[]; warnings: Warning[] } {

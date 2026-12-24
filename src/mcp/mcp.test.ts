@@ -1,12 +1,13 @@
 import { afterEach, expect, setDefaultTimeout, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
-import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { Client } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { writeConfig } from '../commands/config.ts';
+import { CLIP } from '../fixtures.ts';
 import { fakeBotApi, GROUP, TOKEN } from '../telegram/fake-server.ts';
 
 setDefaultTimeout(240_000);
@@ -158,7 +159,7 @@ test('send_message and ask_question send files below the roots as replies to the
 	const project = join(root, 'project');
 	mkdirSync(project);
 	writeFileSync(join(project, 'shot.png'), 'png');
-	writeFileSync(join(project, 'run.mp4'), 'mp4');
+	copyFileSync(CLIP, join(project, 'run.mp4'));
 	writeFileSync(join(project, '.env'), 'TOKEN=ENV_SENTINEL');
 	writeFileSync(join(root, 'outside.png'), 'OUTSIDE_SENTINEL');
 	const client = await fake(root, project, { roots: [project] });
