@@ -98,6 +98,14 @@ test('a delete without an answer is named as uncertain', async () => {
 	expect(await chat.delete([own])).toMatchObject({ kind: 'partial', deleted: [], failed: [{ message: own, class: 'uncertain' }] });
 });
 
+test('a message that a long rate limit keeps is named as not deleted', async () => {
+	const chat = chatIn(DANA);
+	const own = await sent(chat, 'One');
+	server.fail('deleteMessage', { status: 429, retryAfter: 60 });
+	expect(await chat.delete([own])).toMatchObject({ kind: 'partial', deleted: [], missing: [], failed: [{ message: own, reason: expect.stringContaining('wait longer') }] });
+	expect(shown()).toEqual([own]);
+});
+
 test('a dry run names what would go and what is gone, and deletes nothing', async () => {
 	const chat = chatIn(DANA);
 	const [first, second] = [await sent(chat, 'One'), await sent(chat, 'Two')];
@@ -113,7 +121,17 @@ test('an answer that does not name the sender keeps every message', async () => 
 	expect(await chat.delete(ids)).toMatchObject({ kind: 'refused', code: 'server', reason: expect.stringContaining('chat not found') });
 	server.fail('editMessageReplyMarkup', { status: 502 });
 	expect(await chat.delete(ids)).toMatchObject({ kind: 'uncertain', reason: expect.stringContaining('nothing was deleted') });
+	server.fail('editMessageReplyMarkup', { status: 429, retryAfter: 60 });
+	expect(await chat.delete(ids)).toMatchObject({ kind: 'refused', code: 'busy', reason: expect.stringContaining('nothing was deleted') });
 	expect(shown()).toEqual(ids);
+});
+
+test('a group whose kind Telegram does not say keeps every message', async () => {
+	const chat = chatIn(GROUP);
+	const own = await sent(chat, 'One');
+	server.fail('getChat', { status: 502 });
+	expect(await chat.delete([own])).toMatchObject({ kind: 'refused', code: 'server', reason: expect.stringContaining('nothing was deleted') });
+	expect(shown()).toEqual([own]);
 });
 
 test('a question keeps its message until it is closed, before and after its answer', async () => {
