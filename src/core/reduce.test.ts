@@ -178,6 +178,12 @@ describe('choices made in a view', () => {
 		});
 	}
 
+	test('a choice carries the time it was made at, not the time the listener fetched it', () => {
+		const { question, handled } = reduce(views.open, { ...pick(1), at: NOW - 40_000 } as QuestionEvent, { now: NOW });
+		expect(handled).toMatchObject({ kind: 'answered', at: NOW - 40_000 });
+		expect(question).toMatchObject({ answeredAt: NOW - 40_000 });
+	});
+
 	test('a choice for a question answered in the chat, or for a ref the store lacks, is stale: unknown', () => {
 		expect(STATUSES.map((status) => outcome(reduce(states(choiceSpec)[status], pick(0), { now: NOW }).handled))).toEqual(every('unknown'));
 		expect(reduce(undefined, pick(0), { now: NOW })).toEqual({ calls: [], handled: { kind: 'stale', reason: 'unknown' } });
