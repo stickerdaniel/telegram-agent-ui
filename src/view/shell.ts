@@ -105,10 +105,11 @@ body { background: var(--background); color: var(--foreground); font: 16px/1.5 s
 pre, code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 14px; }
 .markdown pre { padding: 12px; overflow-x: auto; border-radius: var(--radius); background: var(--muted); }
 .markdown :not(pre) > code { padding: 1px 5px; border-radius: 4px; background: var(--muted); }
-.markdown blockquote { margin: 0; padding-left: 12px; border-left: 3px solid var(--border); color: var(--muted-foreground); }
+:is(.markdown, .context) blockquote { margin: 0; padding-left: 12px; border-left: 3px solid var(--border); color: var(--muted-foreground); }
 .wide { overflow-x: auto; }
 .markdown table { border-collapse: collapse; }
 .markdown th, .markdown td { padding: 6px 10px; border: 1px solid var(--border); text-align: left; }
+summary { cursor: pointer; }
 .markdown hr { border: 0; border-top: 1px solid var(--border); }
 .link { color: var(--ring); text-decoration: underline; cursor: pointer; }
 .muted { color: var(--muted-foreground); }
@@ -282,7 +283,7 @@ function resolveMedia(text, urls) {
 }
 
 // The elements the shell draws typed content with. Any other tag draws nothing.
-var TAGS = ['p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'strong', 'em', 'del', 'code', 'pre', 'blockquote', 'ul', 'ol', 'li', 'hr', 'table', 'thead', 'tbody', 'tr', 'th', 'td', 'br', 'div', 'span', 'a', 'img'];
+var TAGS = ['p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'strong', 'em', 'del', 'code', 'pre', 'blockquote', 'ul', 'ol', 'li', 'hr', 'table', 'thead', 'tbody', 'tr', 'th', 'td', 'br', 'div', 'span', 'a', 'img', 'u', 'mark', 'sub', 'sup', 'details', 'summary'];
 
 // The media indexes of a Markdown tab's map from image destination to index, each once.
 function mapIndexes(map) {
@@ -335,6 +336,81 @@ function addressText(href) {
 	return href.length > 200 ? href.slice(0, 200) + '\u2026' : href;
 }
 
+// The HTML tags Telegram draws, each with the element the shell draws for it.
+var HTML = {
+	b: 'strong', strong: 'strong', i: 'em', em: 'em', cite: 'em', u: 'u', ins: 'u', s: 'del', strike: 'del', del: 'del', code: 'code', mark: 'mark', sub: 'sub', sup: 'sup', a: 'a', br: 'br', 'tg-spoiler': 'span', 'tg-time': 'span',
+	p: 'p', footer: 'p', h1: 'h1', h2: 'h2', h3: 'h3', h4: 'h4', h5: 'h5', h6: 'h6', pre: 'pre', hr: 'hr', ul: 'ul', ol: 'ol', li: 'li', blockquote: 'blockquote', aside: 'blockquote', details: 'details', summary: 'summary', table: 'table', tr: 'tr', th: 'th', td: 'td',
+};
+var HTML_BLOCK = /^ {0,3}<(p|footer|h[1-6]|pre|hr|ul|ol|blockquote|aside|details|table)(?=[\s>\/])/i;
+var ENTITIES = { lt: '<', gt: '>', amp: '&', quot: '"', apos: "'", nbsp: '\u00a0', hellip: '\u2026', mdash: '\u2014', ndash: '\u2013', lsquo: '\u2018', rsquo: '\u2019', ldquo: '\u201c', rdquo: '\u201d' };
+function tagsIn() { return /<(\/?)([a-z][a-z0-9-]*)((?:"[^"]*"|'[^']*'|[^"'<>])*)>/gi; }
+
+function decoded(text) {
+	return text.replace(/&(?:#x([\da-f]{1,6})|#(\d{1,7})|([a-z]{2,6}));/gi, function (whole, hex, decimal, name) {
+		if (name) return Object.prototype.hasOwnProperty.call(ENTITIES, name) ? ENTITIES[name] : whole;
+		var code = hex ? parseInt(hex, 16) : Number(decimal);
+		return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : whole;
+	});
+}
+
+// The node of an HTML tag with its children. A link the shell may not open is a span.
+function htmlNode(name, attributes, children) {
+	if (name === 'a') {
+		var href = /(?:^|\s)href\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"']+))/i.exec(attributes);
+		var link = href && pageLink(decoded(href[1] || href[2] || href[3] || ''));
+		return link ? linkNode(link, children) : { t: 'span', c: children };
+	}
+	var node = { t: HTML[name], c: children };
+	if (name === 'details' && /(?:^|\s)open(?=$|[\s=])/i.test(attributes)) node.open = true;
+	return name === 'table' ? { t: 'div', k: 'wide', c: [node] } : node;
+}
+
+// HTML as nodes. A tag Telegram does not draw leaves its content.
+function htmlNodes(html) {
+	var stack = [{ c: [] }];
+	var tags = tagsIn();
+	var at = 0;
+	var found;
+	function put(node) { stack[stack.length - 1].c.push(node); }
+	function close(depth) {
+		while (stack.length > depth) {
+			var done = stack.pop();
+			put(htmlNode(done.name, done.attributes, done.c));
+		}
+	}
+	while ((found = tags.exec(html))) {
+		if (found.index > at) put(decoded(html.slice(at, found.index)));
+		at = tags.lastIndex;
+		var name = found[2].toLowerCase();
+		if (!Object.prototype.hasOwnProperty.call(HTML, name)) continue;
+		if (name === 'br' || name === 'hr') { put({ t: name }); continue; }
+		if (!found[1]) { stack.push({ name: name, attributes: found[3], c: [] }); continue; }
+		for (var depth = stack.length - 1; depth > 0; depth--) if (stack[depth].name === name) { close(depth); break; }
+	}
+	if (at < html.length) put(decoded(html.slice(at)));
+	close(1);
+	return stack[0].c;
+}
+
+// The HTML element that opens at text[i] as { name, attributes, inner, end }, or null for a tag Telegram does not draw or one that never closes.
+function elementAt(text, i) {
+	var tags = tagsIn();
+	tags.lastIndex = i;
+	var first = tags.exec(text);
+	if (!first || first.index !== i || first[1]) return null;
+	var name = first[2].toLowerCase();
+	if (!Object.prototype.hasOwnProperty.call(HTML, name)) return null;
+	var start = tags.lastIndex;
+	if (name === 'br' || name === 'hr') return { name: name, attributes: '', inner: '', end: start };
+	var found;
+	for (var depth = 1; (found = tags.exec(text));) {
+		if (found[2].toLowerCase() !== name) continue;
+		depth += found[1] ? -1 : 1;
+		if (depth === 0) return { name: name, attributes: first[3], inner: text.slice(start, found.index), end: tags.lastIndex };
+	}
+	return null;
+}
+
 // [label](target) at text[i], with nested brackets and parentheses, or null.
 function linkAt(text, i) {
 	var depth = 0;
@@ -381,7 +457,7 @@ function emphasisAt(text, i) {
 	return { tag: mark === '~' ? 'del' : double ? 'strong' : 'em', inner: text.slice(open, close), end: close + delimiter.length };
 }
 
-// Inline Markdown as nodes: a string is a text node, { t, c } an element. Raw HTML stays text.
+// Inline Markdown as nodes: a string is a text node, { t, c } an element. A tag Telegram does not draw stays text.
 function markdownInline(text) {
 	var out = [];
 	var buffer = '';
@@ -421,6 +497,16 @@ function markdownInline(text) {
 			var auto = pageLink(found[1]);
 			if (auto) { push(linkNode(auto, [found[1]])); i += found[0].length; continue; }
 		}
+		if (ch === '<' && (found = elementAt(text, i))) {
+			push(found.name === 'br' || found.name === 'hr' ? { t: found.name } : htmlNode(found.name, found.attributes, markdownInline(found.inner)));
+			i = found.end;
+			continue;
+		}
+		if (ch === '&' && (found = /^&#?\w{1,8};/.exec(rest))) {
+			buffer += decoded(found[0]);
+			i += found[0].length;
+			continue;
+		}
 		if (ch === '!' && text.charAt(i + 1) === '[' && (found = linkAt(text, i + 1))) {
 			push({ t: 'img', src: found.href, alt: found.label });
 			i = found.end;
@@ -454,7 +540,7 @@ var SEPARATOR = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
 
 function blank(line) { return /^\s*$/.test(line); }
 function tableAt(lines, i) { return i + 1 < lines.length && lines[i].indexOf('|') > -1 && lines[i + 1].indexOf('|') > -1 && SEPARATOR.test(lines[i + 1]); }
-function startsBlock(lines, i) { var line = lines[i]; return FENCE.test(line) || HEADING.test(line) || QUOTE.test(line) || RULE.test(line) || ITEM.test(line) || tableAt(lines, i); }
+function startsBlock(lines, i) { var line = lines[i]; return FENCE.test(line) || HEADING.test(line) || QUOTE.test(line) || RULE.test(line) || ITEM.test(line) || HTML_BLOCK.test(line) || tableAt(lines, i); }
 // The cells of a table row; an escaped pipe stays in its cell.
 function cells(line) {
 	var text = line.trim().replace(/^\|/, '').replace(/\|$/, '');
@@ -467,9 +553,10 @@ function cells(line) {
 	return out.map(function (cell) { return cell.trim(); });
 }
 
-// Block Markdown as nodes: headings, fenced code, quotes, lists, tables, rules and paragraphs.
-function markdownBlocks(source) {
-	var lines = String(source).replace(/\r\n?/g, '\n').split('\n').map(function (line) {
+// Block Markdown as nodes: headings, fenced code, quotes, lists, tables, rules, HTML blocks and paragraphs.
+// As in Telegram, an HTML block holds HTML, and only details holds Markdown again.
+function markdownBlocks(text) {
+	var lines = String(text).replace(/\r\n?/g, '\n').split('\n').map(function (line) {
 		return line.replace(/^\t+/, function (tabs) { return '    '.repeat(tabs.length); });
 	});
 	var out = [];
@@ -493,6 +580,19 @@ function markdownBlocks(source) {
 			continue;
 		}
 		if (RULE.test(line)) { out.push({ t: 'hr' }); i++; continue; }
+		if (HTML_BLOCK.test(line)) {
+			var source = lines.slice(i).join('\n').replace(/^ +/, '');
+			if ((found = elementAt(source, 0))) {
+				if (found.name === 'details') {
+					var titled = /^\s*<summary(?=[\s>])/i.exec(found.inner) && elementAt(found.inner, found.inner.indexOf('<'));
+					var content = markdownBlocks(titled ? found.inner.slice(titled.end) : found.inner);
+					out.push(htmlNode('details', found.attributes, titled ? [{ t: 'summary', c: markdownInline(titled.inner) }].concat(content) : content));
+				} else out = out.concat(htmlNodes(source.slice(0, found.end)));
+				lines = source.slice(found.end).split('\n');
+				i = 0;
+				continue;
+			}
+		}
 		if (QUOTE.test(line)) {
 			var quoted = [];
 			while (i < lines.length && QUOTE.test(lines[i])) quoted.push(lines[i++].replace(/^ {0,3}> ?/, ''));
@@ -631,8 +731,8 @@ function legacyTab(tabs, chosen) {
 	});
 }
 
-// A question's body as nodes: Markdown drawn, blocks as plain text, and HTML by htmlNodes.
-function contextNodes(body, htmlNodes) {
+// A question's body as nodes: Markdown and HTML drawn, blocks as plain text.
+function contextNodes(body) {
 	if (!body || typeof body !== 'object') return [];
 	if (typeof body.markdown === 'string') return markdownBlocks(body.markdown);
 	if (typeof body.html === 'string') return [{ t: 'p', c: htmlNodes(body.html) }];
@@ -1112,17 +1212,7 @@ function openLink(node) {
 	else if (node.telegram) app.openTelegramLink(node.href);
 	else app.openLink(node.href);
 }
-// HTML as its text and its links, and nothing else of it.
-function htmlNodes(html) {
-	var nodes = function (parent) {
-		return Array.from(parent.childNodes).flatMap(function (child) {
-			if (child.nodeType === 3) return [child.data];
-			var link = child.nodeName === 'A' && pageLink(child.getAttribute('href') || '');
-			return link ? [linkNode(link, nodes(child))] : nodes(child);
-		});
-	};
-	return nodes(new DOMParser().parseFromString(html, 'text/html').body);
-}
+
 // A node of the Markdown, diff and context functions as DOM: text nodes and a fixed set of
 // elements. A link carries its address for a long press, and a tap opens it through Telegram, so
 // the shell never navigates. An image shows a destination of the tab's media map as its probed URL,
@@ -1149,6 +1239,7 @@ function build(node, images) {
 		});
 	}
 	if (node.t === 'ol' && node.start) made.start = node.start;
+	if (node.open) made.open = true;
 	(node.c || []).forEach(function (child) { made.append(build(child, images)); });
 	return made;
 }
@@ -1491,7 +1582,7 @@ function draw(answer) {
 	view.replaceChildren.apply(view, parts);
 	showPicks(answer.picks);
 	if (answer.context) {
-		unfold(row, stage, contextNodes(answer.context, htmlNodes));
+		unfold(row, stage, contextNodes(answer.context));
 	} else if (legacyText) {
 		unfold(row, stage, legacyNodes(legacyText, query.getAll('l')));
 	} else if (ref) {
@@ -1504,7 +1595,7 @@ function draw(answer) {
 					say(labels.viewLoading);
 					askQuestion();
 				}));
-				unfold(row, stage, contextNodes(late.context, htmlNodes));
+				unfold(row, stage, contextNodes(late.context));
 				binding = late.choice || null;
 				showPicks(late.picks);
 				say(binding && binding.closed ? labels.closed : '');

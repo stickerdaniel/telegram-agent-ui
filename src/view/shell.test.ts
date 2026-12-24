@@ -5,7 +5,7 @@ import { createViewHandler } from './handler.ts';
 import { PLACEHOLDER_SVG } from './media.ts';
 import { LATE_KEY, SHELL_LIB, SHELL_SCRIPT } from './shell.ts';
 
-type Node = string | { t: string; c?: Node[]; k?: string; href?: string; telegram?: boolean; contact?: boolean; src?: string; alt?: string; start?: number };
+type Node = string | { t: string; c?: Node[]; k?: string; href?: string; telegram?: boolean; contact?: boolean; src?: string; alt?: string; start?: number; open?: boolean };
 type Io = { fetch: (url: string, init: RequestInit) => Promise<Response>; sleep: (ms: number) => Promise<void>; now: () => number };
 type Lib = {
 	fetchRetry(url: string, init: RequestInit, io: Io): Promise<Response>;
@@ -20,7 +20,7 @@ type Lib = {
 	safeLink(href: string): { href: string; telegram: boolean } | null;
 	markdownBlocks(text: string): Node[];
 	diffLines(text: string): Node[];
-	contextNodes(body: unknown, htmlNodes: (html: string) => Node[]): Node[];
+	contextNodes(body: unknown): Node[];
 	galleryItems(gallery: unknown, urls: (string | undefined)[]): { kind: 'image' | 'video'; index: number; src: string; caption: string }[];
 	TAGS: string[];
 	PLACEHOLDER: string;
@@ -120,7 +120,7 @@ test('a theme block wins in its own colour scheme, and a value that could leave 
 	expect(lib.resolveVars(['a', 'b', 'c'], (name) => ({ a: ' #fff ', b: '', c: 'x{y' })[name] ?? '')).toEqual({ a: '#fff' });
 });
 
-test('Markdown is drawn as text nodes: raw HTML stays text, a link opens only http, https, t.me, mailto or tel, an image only a media reference or a remote address', () => {
+test('Markdown is drawn as text nodes: a tag Telegram does not draw stays text, a link opens only http, https, t.me, mailto or tel, an image only a media reference or a remote address', () => {
 	const nodes = lib.markdownBlocks(
 		[
 			'# Title <b>bold</b>',
@@ -145,7 +145,7 @@ test('Markdown is drawn as text nodes: raw HTML stays text, a link opens only ht
 	);
 	expect(elements(nodes).every((node) => lib.TAGS.includes(node.t))).toBe(true);
 	const all = texts(nodes).join('');
-	expect(all).toContain('<b>bold</b>');
+	expect(nodes[0]).toEqual({ t: 'h1', c: ['Title ', { t: 'strong', c: ['bold'] }] });
 	expect(all).toContain('<script>alert(1)</script> and <img src=x onerror=alert(2)>');
 	expect(all).toContain('<b>code</b>');
 	const links = elements(nodes).filter((node) => node.t === 'a');
@@ -204,8 +204,23 @@ test('a gallery item is a video or an image from its URL, and has no src when it
 	expect(lib.galleryItems(undefined, [])).toEqual([]);
 });
 
-test('a context draws Markdown, HTML by its own nodes and blocks as plain text', () => {
-	expect(texts(lib.contextNodes({ markdown: 'Ship **it**?' }, () => [])).join('')).toBe('Ship it?');
-	expect(lib.contextNodes({ html: '<b>Ship</b> it?' }, (html) => [html.replace(/<[^>]+>/g, '')])).toEqual([{ t: 'p', c: ['Ship it?'] }]);
-	expect(texts(lib.contextNodes({ blocks: [{ type: 'paragraph', text: [{ type: 'bold', text: 'Ship' }, ' it?'] }] }, () => []))).toEqual(['Ship it?']);
+test('a context draws Markdown, HTML and blocks as plain text', () => {
+	expect(texts(lib.contextNodes({ markdown: 'Ship **it**?' })).join('')).toBe('Ship it?');
+	expect(lib.contextNodes({ html: '<b>Ship</b> it &amp; go?<br>Now' })).toEqual([{ t: 'p', c: [{ t: 'strong', c: ['Ship'] }, ' it & go?', { t: 'br' }, 'Now'] }]);
+	expect(texts(lib.contextNodes({ blocks: [{ type: 'paragraph', text: [{ type: 'bold', text: 'Ship' }, ' it?'] }] }))).toEqual(['Ship it?']);
+});
+
+test.each<[string, string, Node[]]>([
+	['Markdown inside an inline tag', '<u>one **two**</u><br>three', [{ t: 'p', c: [{ t: 'u', c: ['one ', { t: 'strong', c: ['two'] }] }, { t: 'br' }, 'three'] }]],
+	['a quote below a line of text, with HTML alone inside', 'Five changes.\n<blockquote expandable><b>1</b> A **big** title.<br><b>2</b> Logos</blockquote>', [{ t: 'p', c: ['Five changes.'] }, { t: 'blockquote', c: [{ t: 'strong', c: ['1'] }, ' A **big** title.', { t: 'br' }, { t: 'strong', c: ['2'] }, ' Logos'] }]],
+	['Markdown inside details', '<details open><summary>The *plan*</summary>\n\n- one\n\n</details>\nafter', [{ t: 'details', open: true, c: [{ t: 'summary', c: ['The ', { t: 'em', c: ['plan'] }] }, { t: 'ul', c: [{ t: 'li', c: ['one'] }] }] }, { t: 'p', c: ['after'] }]],
+	['details inside details', '<details><summary>a</summary><details><summary>b</summary>c</details></details>', [{ t: 'details', c: [{ t: 'summary', c: ['a'] }, { t: 'details', c: [{ t: 'summary', c: ['b'] }, { t: 'p', c: ['c'] }] }] }]],
+	['a table and a list', '<table><tr><th>a</th></tr></table>\n<ul><li>one</li></ul>', [{ t: 'div', k: 'wide', c: [{ t: 'table', c: [{ t: 'tr', c: [{ t: 'th', c: ['a'] }] }] }] }, { t: 'ul', c: [{ t: 'li', c: ['one'] }] }]],
+	['a link, and one the shell may not open', '<a href="https://a.example/?a=1&amp;b=2">go</a> <a href="javascript:alert(1)">no</a>', [{ t: 'p', c: [{ t: 'a', href: 'https://a.example/?a=1&b=2', telegram: false, c: ['go'] }, ' ', { t: 'span', c: ['no'] }] }]],
+	['entities, but none in code', 'a &lt;b&gt; &#8364; &nope; \u0060&lt;\u0060', [{ t: 'p', c: ['a <b> \u20ac &nope; ', { t: 'code', c: ['&lt;'] }] }]],
+	['a tag that never closes and one Telegram does not draw as text', 'a <b>c <video src="x">d</video>', [{ t: 'p', c: ['a <b>c <video src="x">d</video>'] }]],
+	['a tag in code as text', '\u0060<b>x</b>\u0060', [{ t: 'p', c: [{ t: 'code', c: ['<b>x</b>'] }] }]],
+])('Markdown draws %s', (_, source, nodes) => {
+	expect(JSON.parse(JSON.stringify(lib.markdownBlocks(source)))).toEqual(nodes);
+	expect(elements(nodes).every((node) => lib.TAGS.includes(node.t))).toBe(true);
 });
