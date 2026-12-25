@@ -66,7 +66,7 @@ export type QuestionEvent =
 	| { type: 'clear'; user: number };
 
 export type ChoiceBinding = { options: { index: number; label: string; tab: string }[]; once: boolean; expiresAt?: number; closed?: boolean; desk?: true };
-export type StoredChoice = { key: string; view: string; ref: string; id: string; index: number; user: User; at: number; desk?: true; comment?: string };
+export type StoredChoice = { key: string; view: string; ref: string; id: string; index: number; user: User; at: number; asked?: string; desk?: true; comment?: string };
 
 export type Handled =
 	| { kind: 'ignored' }
