@@ -1,3 +1,4 @@
+import { askedOf } from '../core/asked.ts';
 import { arrayOf, isInt, isRecord, isString, optional, sameJson } from '../core/check.ts';
 import { classify } from '../core/classify.ts';
 import { isBody, isSent } from '../core/guards.ts';
@@ -357,9 +358,11 @@ export function createChat(io: ChatIO): Chat {
 		}
 		let outcome = unlessToken(started.result);
 		let wrote = false;
-		if (outcome.kind === 'ok' || outcome.kind === 'unchanged') {
-			outcome = await writeContext(marked);
-			wrote = outcome.kind === 'ok';
+		if (outcome.kind === 'ok' || outcome.kind === 'unchanged' || outcome.kind === 'refused') {
+			const written = await writeContext(marked);
+			wrote = written.kind === 'ok';
+			const again = written.kind === 'uncertain' && marked.status !== 'closed';
+			if (outcome.kind !== 'refused' || again) outcome = written;
 		}
 		let next = wrote ? settled(apply(marked, { type: 'shown', want, outcome })) : owing(apply(marked, { type: 'shown', want, outcome }));
 		if (outcome.kind === 'uncertain') {
@@ -697,10 +700,11 @@ export function createChat(io: ChatIO): Chat {
 
 	async function choose(choice: StoredChoice): Promise<Handled> {
 		if (!isRecord(choice) || !isString(choice.ref) || !REF.test(choice.ref) || !isString(choice.view)) throw new ShapeError('the stored choice breaks its type');
-		const { ref, view, id, user, index, at, comment } = choice;
+		const { ref, view, id, user, index, at, asked, comment } = choice;
 		return store.lock(questionKey(ref), async () => {
 			const { question } = await load(ref);
 			if (question && question.spec.view !== view) return { kind: 'stale', reason: 'unknown' };
+			if (question && asked !== undefined && asked !== (await askedOf(question.spec.body, bindingOf(question)?.options))) return { kind: 'stale', reason: 'unknown' };
 			const result = reduce(question, { type: 'choice', id, user, index, at, ...(comment !== undefined ? { comment } : {}) }, { now: now(), labels });
 			const current = result.question ? await save(question, result.question) : undefined;
 			if (current) await show(current);
