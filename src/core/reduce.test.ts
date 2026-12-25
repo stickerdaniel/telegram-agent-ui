@@ -183,10 +183,10 @@ describe('choices made in a view', () => {
 		expect(reduce(undefined, pick(0), { now: NOW })).toEqual({ calls: [], handled: { kind: 'stale', reason: 'unknown' } });
 	});
 
-	test('a choice answers without a call, owes the mark on the view button and keeps its key', () => {
+	test('a choice answers without a call at the time it was made, owes the mark on the view button and keeps its key', () => {
 		const result = reduce(views.open, pick(1), { now: NOW + 5 });
 		expect(result.calls).toEqual([]);
-		expect(result.handled).toEqual({ kind: 'answered', ref: REF, seq: 1, answer: { kind: 'choice', index: 1, label: 'Wide', value: 'wide' }, by: { id: USER, name: 'Dana' }, at: NOW + 5 });
+		expect(result.handled).toEqual({ kind: 'answered', ref: REF, seq: 1, answer: { kind: 'choice', index: 1, label: 'Wide', value: 'wide' }, by: { id: USER, name: 'Dana' }, at: NOW });
 		if (!result.question) throw new Error('no question');
 		expect(result.question.applied).toEqual([`view:v${'1'.padStart(21, '0')}`]);
 		expect(result.question.shown.want).toBe(views.open.shown.want + 1);
