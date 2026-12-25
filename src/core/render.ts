@@ -41,11 +41,16 @@ export function bindingOf(question: Pick<Question, 'spec' | 'expiresAt' | 'statu
 	};
 }
 
-function answerRows(ref: string, answer: AnswerSpec, picked: number | undefined, onlyPicked: boolean): InlineKeyboardButton[][] {
+export const recommendedIn = (answer: AnswerSpec): number | undefined => {
+	const index = answer.type === 'choice' ? answer.options.findIndex((option) => option.recommended) : -1;
+	return index < 0 ? undefined : index;
+};
+
+export function answerRows(ref: string, answer: AnswerSpec, picked: number | undefined, onlyPicked: boolean, recommended = recommendedIn(answer)): InlineKeyboardButton[][] {
 	if (answer.type !== 'choice' || answer.in === 'view') return [];
 	const buttons = answer.options.flatMap((option, index): InlineKeyboardButton[] => {
 		if (onlyPicked && index !== picked) return [];
-		const style = picked === undefined ? option.style : index === picked ? 'success' : undefined;
+		const style = picked === undefined ? (option.style ?? (index === recommended ? 'primary' : undefined)) : index === picked ? 'success' : undefined;
 		const text = index === picked ? `✓ ${option.label}` : option.label;
 		return [{ text, callback_data: callbackData(ref, index), ...(style ? { style } : {}) }];
 	});
@@ -145,9 +150,10 @@ function tableRows(question: Question, labels: Labels): Row[] {
 			.map(({ index, label, picked }) => [[bold(index === settled ? `✓ ${label}` : label)], namesOf(picked)]);
 	}
 	const waiting = waitingOf(question).map(nameOf).join(', ');
+	const recommended = question.recommended ?? recommendedIn(answer);
 	return [
 		...options.flatMap(({ index, label, picked }): Row[] => [
-			[[bold(label), ...(index === question.recommended ? [{ text: ' ⭐' }] : [])], namesOf(picked)],
+			[[bold(label), ...(index === recommended ? [{ text: ' ⭐' }] : [])], namesOf(picked)],
 			...picked.flatMap((choice): Row[] => {
 				const said = plainText(choice.answer.comment ?? '', PICK_LIMITS.comment);
 				return said === '' ? [] : [[[...(picked.length > 1 ? [bold(chooserOf(choice)), { text: ': ' }] : []), { text: `“${said}”` }]]];
@@ -222,7 +228,7 @@ export function renderEdit(target: { sent: Sent; body: Body } | Question, labels
 	const shown = questionBody(question, labels, table);
 	const pickedInView = option !== undefined && inView(spec.answer) && !shown.table;
 	const rows = [
-		...(resolved || (closed && picked === undefined) ? [] : answerRows(question.ref, spec.answer, picked, closed)),
+		...(resolved || (closed && picked === undefined) ? [] : answerRows(question.ref, spec.answer, picked, closed, question.recommended)),
 		...(sent.view ? [viewRow({ chat: sent.chat, botUsername }, sent.view, labels, question.ref, option?.tab, pickedInView ? `✓ ${option.label}` : labels.view, pickedInView)] : []),
 	];
 	const issue = messageBodyIssue(shown.body);

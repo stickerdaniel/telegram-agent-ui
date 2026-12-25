@@ -37,6 +37,7 @@ Done when: a config exists, for a question the listener is alive, and for a view
 | Content a message cannot show: a diff, an HTML page, a document longer than a screen | `view put`, then `send --view <id>` with the result |
 | Screenshots and recordings to look through beside a diff or mocks, or more than 10 of them | `view put` with a gallery tab, `--tab <label> <image or mp4>...`, then `send --view <id>` |
 | A pick between 2 to 8 mocks or variants | `view put` with one tab per variant, then `ask --view <id> -o <tab label>...` |
+| Several independent changes | one `view put` and one `ask --view <id>` per change, never as tabs of one view |
 | A pick between 2 to 8 variants that the user asked to make inside the view | `view put` with one tab per variant, then `ask --view <id> --answer-in view -o <tab label>...` |
 | Nothing new: the user reads the terminal, or asked for no message | nothing |
 
@@ -56,6 +57,7 @@ The body is Markdown. These rules hold for every body.
 ### Questions → [rules/questions.md](rules/questions.md)
 
 - One question per message, as its last sentence.
+- The option you recommend carries `--recommend <option>`.
 - The question names the decision. The buttons and the reply field carry the way to answer.
 
 ### Views → [rules/views.md](rules/views.md)
@@ -77,7 +79,7 @@ telegram-agent-ui ask --yes-no --strict - <<'EOF'
 EOF
 ```
 
-- Every `ask` carries `--strict`. A refusal names the warning: rewrite the body and ask again.
+- Every `ask` carries `--strict`. A refusal names the warning: fix it and ask again.
 - A status line keeps the Sent that `send --silent` printed, and each step runs `edit '<Sent>' -` with the new line.
 - Each `--file` is one file below the project, sent as a reply to the message. 2 or more images and videos arrive as one album:
 

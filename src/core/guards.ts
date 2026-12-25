@@ -10,7 +10,7 @@ export function isBody(value: unknown): value is Body {
 }
 
 const isOption = (value: unknown): value is Option =>
-	isRecord(value) && isString(value.label) && optional(isString)(value.value) && optional(oneOf('primary', 'danger'))(value.style) && optional(isString)(value.tab);
+	isRecord(value) && isString(value.label) && optional(isString)(value.value) && optional(oneOf('primary', 'danger'))(value.style) && optional(isString)(value.tab) && (value.recommended === undefined || value.recommended === true);
 
 function isAnswerSpec(value: unknown): value is AnswerSpec {
 	if (!isRecord(value) || !optional(isBool)(value.once)) return false;

@@ -7,7 +7,7 @@ import { mentionIssue, mentionsIn, namesIn } from '../core/mentions.ts';
 import { parseQuestion } from '../core/parse.ts';
 import { choicesOf, identity, isGroup, isNamed, isShared, picksOf, votesOf } from '../core/people.ts';
 import { isFrom, locate, RECHECK_DELAY, reduce, userOf } from '../core/reduce.ts';
-import { bindingOf, inView, kindOf, questionBody, render, renderEdit } from '../core/render.ts';
+import { bindingOf, callbackData, inView, kindOf, questionBody, recommendedIn, render, renderEdit } from '../core/render.ts';
 import { isHookRef, isOrigin, LIMITS as SHAPE, REF, VIEW_ID } from '../core/shape.ts';
 import {
 	type Answer,
@@ -94,6 +94,12 @@ export const indexKey = (at: { chat: number; message: number }) => `m:${at.chat}
 const refused = (code: Refused['code'], reason: string): Refused => ({ kind: 'refused', code, reason });
 const sentOf = (question: Question): Sent | undefined => ('sent' in question ? question.sent : undefined);
 const statusOf = (question: Question) => (question.status === 'answered' || question.status === 'closed' ? question.status : 'pending');
+const recommending = (step: Step, { ref, recommended }: Question): Step => {
+	const { reply_markup: markup } = step.call.payload;
+	if (recommended === undefined || !isRecord(markup) || !Array.isArray(markup.inline_keyboard)) return step;
+	const mark = (button: unknown) => (isRecord(button) && button.callback_data === callbackData(ref, recommended) ? { style: 'primary', ...button } : button);
+	return { ...step, call: { ...step.call, payload: { ...step.call.payload, reply_markup: { inline_keyboard: markup.inline_keyboard.map((row: unknown) => (Array.isArray(row) ? row.map(mark) : row)) } } } };
+};
 const showing = (step: Step, body: Body): Step => ({ ...step, call: { ...step.call, payload: { ...step.call.payload, rich_message: body } } });
 const isRefusal = (result: CallClass | undefined) => result?.kind === 'refused' && result.code === 'server';
 const isQuestionSpec = (spec: Spec): spec is Question['spec'] => spec.answer !== undefined;
@@ -264,7 +270,7 @@ export function createChat(io: ChatIO): Chat {
 
 	function withRecommended(question: Question, tab: string | undefined): Question {
 		const { answer } = question.spec;
-		const recommended = tab !== undefined && isShared(question) && answer.type === 'choice' ? answer.options.findIndex((option) => option.tab === tab) : -1;
+		const recommended = tab !== undefined && answer.type === 'choice' && recommendedIn(answer) === undefined ? answer.options.findIndex((option) => option.tab === tab) : -1;
 		return recommended < 0 ? question : { ...question, recommended };
 	}
 
@@ -527,8 +533,9 @@ export function createChat(io: ChatIO): Chat {
 					question = await save(question, apply(question, { type: 'edit', body: question.spec.body }));
 				}
 				const { body: shown, table } = questionBody(question, labels);
-				let result = await requestRetrying(showing(body, shown).call);
-				if (table && isRefusal(result)) result = await requestRetrying(showing(body, question.spec.body).call);
+				const asking = recommending(body, question);
+				let result = await requestRetrying(showing(asking, shown).call);
+				if (table && isRefusal(result)) result = await requestRetrying(showing(asking, question.spec.body).call);
 				const message = result.kind === 'ok' ? messageIds(result.result)?.[0] : undefined;
 				if (message === undefined) {
 					if (result.kind !== 'ok' && result.kind !== 'uncertain') {

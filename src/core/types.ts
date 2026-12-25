@@ -13,7 +13,7 @@ export type Spec = {
 };
 
 export type AnswerSpec = { type: 'choice'; options: Option[]; layout?: 'rows' | 'row'; once?: boolean; in?: 'chat' | 'view'; decider?: number } | { type: 'text'; once?: boolean };
-export type Option = { label: string; value?: string; style?: 'primary' | 'danger'; tab?: string };
+export type Option = { label: string; value?: string; style?: 'primary' | 'danger'; tab?: string; recommended?: true };
 export type Attachment = { path: string; as?: 'photo' | 'video' | 'document'; caption?: string };
 
 export type Sent = { chat: number; topic?: number; message: number; files: number[]; ref?: string; view?: { id: string; origin: string } };
@@ -78,7 +78,7 @@ export type Call = { method: string; payload: Record<string, unknown>; files?: {
 export type Step = { call: Call; role: 'body' | 'files' };
 
 export type Warning = {
-	code: 'no-question-mark' | 'table-candidate' | 'answer-hint' | 'unconfirmed-message' | 'not-shown';
+	code: 'no-question-mark' | 'table-candidate' | 'answer-hint' | 'options-not-tabs' | 'unconfirmed-message' | 'not-shown';
 	message: string;
 };
 
