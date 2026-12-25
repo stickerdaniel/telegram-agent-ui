@@ -479,6 +479,34 @@ const close = command({
 	},
 });
 
+const deleteCommand = command({
+	name: 'delete',
+	description:
+		'Deletes messages that this bot sent, by their ids. It cannot be undone, and Telegram allows it for 48 hours after the send. If one of them is from somebody else or is a question that is not closed, it deletes none. Prints { deleted, missing }: missing lists the ids of messages that are gone already or that the bot cannot see.',
+	tool: 'delete_messages',
+	params: [
+		{ name: 'dryRun', type: 'boolean', description: 'Checks who sent each message, not its age.' },
+		{
+			name: 'messages',
+			type: 'integer',
+			many: true,
+			required: true,
+			description: 'The ids of the messages, as send printed them: message for the text, and files for its files, each a message of its own. close prints them for a question under sent.',
+			cli: { positional: true, label: 'message id' },
+		},
+	],
+	async run(input, context) {
+		const { chat } = await openSession(context);
+		const outcome = await chat.delete(input.messages, input.dryRun ? { dryRun: true } : {});
+		if (outcome.kind === 'refused' || outcome.kind === 'uncertain') return fromOutcome(outcome, () => ({}));
+		const { kind, ...result } = outcome;
+		if (outcome.kind !== 'partial') return done(kind === 'dry' ? { dryRun: true, ...result } : result);
+		const message = outcome.failed.map((left) => `message ${left.message} was not deleted: ${left.reason}`).join(', ');
+		if (outcome.failed.every((left) => left.class === 'refused')) return failed({ error: 'refused', code: 'server', message, ...result });
+		return failed({ error: 'uncertain', message: `${message}. Run delete again with the same ids: it skips what is gone`, ...result });
+	},
+});
+
 const pick = command({
 	name: 'pick',
 	description:
@@ -809,6 +837,7 @@ export const commands: readonly Command[] = [
 	ask,
 	wait,
 	close,
+	deleteCommand,
 	pick,
 	viewPut,
 	viewDelete,

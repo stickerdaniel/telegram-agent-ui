@@ -143,7 +143,7 @@ assert.deepEqual((await version.json()).formats, [1, 'answers', 'roles', 'start'
 
 assert.deepEqual(
 	commands.map((command) => command.name),
-	['init', 'info', 'send', 'edit', 'ask', 'wait', 'close', 'pick', 'view put', 'view delete', 'view context', 'view status', 'view deploy', 'listen', 'fetch', 'react', 'topic create', 'topic icons', 'topic icon', 'hook permission-request', 'hook notification', 'hook init', 'mcp init'],
+	['init', 'info', 'send', 'edit', 'ask', 'wait', 'close', 'delete', 'pick', 'view put', 'view delete', 'view context', 'view status', 'view deploy', 'listen', 'fetch', 'react', 'topic create', 'topic icons', 'topic icon', 'hook permission-request', 'hook notification', 'hook init', 'mcp init'],
 );
 assert.deepEqual(Object.values(EXIT), [1, 2, 3, 4, 5, 6, 7]);
 const bin = join(dirname(fileURLToPath(import.meta.url)), '..', 'dist', 'cli', 'bin.js');
@@ -192,7 +192,7 @@ const memory = new Client({ name: 'node', version: '1.0.0' });
 await memory.connect(clientSide);
 assert.deepEqual(
 	(await memory.listTools()).tools.map((tool) => tool.name),
-	['get_status', 'send_message', 'edit_message', 'ask_question', 'get_answer', 'close_question', 'publish_view', 'fetch_file'],
+	['get_status', 'send_message', 'edit_message', 'ask_question', 'get_answer', 'close_question', 'delete_messages', 'publish_view', 'fetch_file'],
 );
 await memory.close();
 const stdio = new Client({ name: 'node', version: '1.0.0' });

@@ -275,6 +275,28 @@ test('react puts one emoji on a message, takes it off again and names an emoji T
 	expect(await run(at, ['react', '0', '👍'])).toMatchObject({ code: EXIT.refused, out: { code: 'shape' } });
 });
 
+test('delete takes the named files of a message away, can run again, and names what stayed', async () => {
+	const at = await machine();
+	for (const name of ['a.mp4', 'b.mp4']) writeFileSync(join(at.work, name), new Uint8Array(4));
+	const { out: sent } = await run(at, ['send', '--file', 'a.mp4', '--file', 'b.mp4', '-'], { stdin: 'Both clips.' });
+	const files = Array.isArray(sent.files) ? sent.files.map(String) : [];
+	expect(files).toHaveLength(2);
+	expect(await run(at, ['delete', '--dry-run', ...files])).toMatchObject({ code: 0, out: { dryRun: true, messages: sent.files, missing: [] } });
+	expect(await run(at, ['delete', ...files])).toMatchObject({ code: 0, out: { deleted: sent.files, missing: [] } });
+	expect([...at.server.messages.keys()]).toEqual([Number(sent.message)]);
+	expect(await run(at, ['delete', ...files])).toMatchObject({ code: 0, out: { deleted: [], missing: sent.files } });
+
+	const { out: later } = await run(at, ['send', '-'], { stdin: 'Build passed.' });
+	at.server.age(Number(sent.message));
+	const partly = await run(at, ['delete', String(sent.message), String(later.message)]);
+	expect(partly).toMatchObject({ code: EXIT.refused, out: { error: 'refused', code: 'server', deleted: [later.message], missing: [], failed: [{ message: sent.message, class: 'refused' }] } });
+
+	at.server.fail('deleteMessage', { status: 502 });
+	expect(await run(at, ['delete', String(sent.message)])).toMatchObject({ code: EXIT.uncertain, out: { error: 'uncertain', deleted: [], failed: [{ message: sent.message, class: 'uncertain' }] } });
+	expect(await run(at, ['delete'])).toMatchObject({ code: EXIT.usage, out: { message: expect.stringContaining('<message id>...') } });
+	expect(await run(at, ['delete', 'latest'])).toMatchObject({ code: EXIT.usage });
+});
+
 test('fake mode records every call, has a live listener and answers on the first wait', async () => {
 	const at = await machine({ fresh: true });
 	const fake = join(at.work, 'fake');

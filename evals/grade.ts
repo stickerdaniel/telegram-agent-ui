@@ -11,6 +11,7 @@ export type Expectation =
 	| { kind: 'question'; answer: 'choice' | 'yesNo' | 'text'; options?: number; tabs?: boolean }
 	| { kind: 'view'; tabs: number; sources?: string[] }
 	| { kind: 'decisions'; sources: string[] }
+	| { kind: 'deleted'; messages: number[] }
 	| { kind: 'never'; text: string };
 
 export type Recorded = { method: string; payload: Record<string, unknown>; files: string[]; response: unknown; command?: string };
@@ -171,12 +172,13 @@ export function grade(
 	const claimed = new Set<Message>();
 	const claimedViews = new Set<Published>();
 	const failures: string[] = [];
+	const gone = new Set(calls.flatMap((call) => (call.method === 'deleteMessage' && took(call) ? [call.payload.message_id] : [])));
 	const claim = (find: (message: Message) => boolean) => {
 		const found = messages.find((message) => !claimed.has(message) && find(message));
 		if (found) claimed.add(found);
 		return found;
 	};
-	const order = { never: 0, none: 0, view: 0, decisions: 0, status: 1, question: 2, message: 3 } as const;
+	const order = { never: 0, none: 0, deleted: 0, view: 0, decisions: 0, status: 1, question: 2, message: 3 } as const;
 	for (const expectation of [...expectations].sort((a, b) => order[a.kind] - order[b.kind])) {
 		switch (expectation.kind) {
 			case 'none': {
@@ -190,6 +192,9 @@ export function grade(
 				if (views.some((request) => JSON.stringify(request.body ?? null).includes(text))) failures.push(`a view upload carried "${text}"`);
 				break;
 			}
+			case 'deleted':
+				for (const message of expectation.messages) if (!gone.delete(message)) failures.push(`message ${message} was not deleted`);
+				break;
 			case 'view': {
 				const candidates = published.filter((candidate) => !claimedViews.has(candidate) && candidate.tabs.length === expectation.tabs);
 				const view = candidates.find((candidate) => !candidate.deleted) ?? candidates[0];
@@ -251,6 +256,7 @@ export function grade(
 				break;
 		}
 	}
+	for (const message of gone) failures.push(`message ${String(message)} was deleted, and nobody asked for it`);
 	for (const view of published) if (!claimedViews.has(view)) failures.push(`an extra view with the tabs ${labelsOf(view).join(', ')}`);
 	for (const message of messages) {
 		if (!claimed.has(message)) failures.push(`an extra message: "${preview(message.body)}"`);

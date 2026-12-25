@@ -104,18 +104,21 @@ export function parseArgs(params: readonly Param[], args: readonly string[]): Pa
 	const slots = params.filter((param) => param.cli?.positional);
 	const required = slots.filter((param) => param.required);
 	if (positionals.length < required.length) return { ok: false, message: `missing ${required.map(labelOf).join(' and ')}` };
+	const rest = slots.at(-1)?.many === true;
 	let optional = positionals.length - required.length;
-	if (optional > slots.length - required.length) return { ok: false, message: `unexpected argument ${positionals.at(-1) ?? ''}` };
+	if (!rest && optional > slots.length - required.length) return { ok: false, message: `unexpected argument ${positionals.at(-1) ?? ''}` };
 	const taken = slots.filter((param) => param.required || optional-- > 0);
-	for (const [index, param] of taken.entries()) {
-		const text = positionals[index] ?? '';
+	for (const [index, text] of positionals.entries()) {
+		const param = taken[index] ?? taken.at(-1);
+		if (!param) continue;
 		if (param.cli?.file) {
 			files.set(param.name, text);
 			continue;
 		}
 		const converted = convert(param, text);
 		if (!converted.ok) return converted;
-		raw[param.name] = converted.value;
+		if (param.many) set(param, converted.value);
+		else raw[param.name] = converted.value;
 	}
 	return { ok: true, raw, files };
 }
