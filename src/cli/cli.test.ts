@@ -1,5 +1,5 @@
 import { afterEach, expect, setDefaultTimeout, spyOn, test } from 'bun:test';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { type Config, paths, writeConfig } from '../commands/config.ts';
@@ -10,6 +10,7 @@ import { parseQuestion } from '../core/parse.ts';
 import type { Store } from '../core/types.ts';
 import { fileStore } from '../store/file.ts';
 import { type FakeBotApi, fakeBotApi, GROUP, TOKEN } from '../telegram/fake-server.ts';
+import { CLIP } from '../fixtures.ts';
 import { MEDIA } from '../view/fixtures.ts';
 
 setDefaultTimeout(240_000);
@@ -277,7 +278,7 @@ test('react puts one emoji on a message, takes it off again and names an emoji T
 
 test('delete takes the named files of a message away, can run again, and names what stayed', async () => {
 	const at = await machine();
-	for (const name of ['a.mp4', 'b.mp4']) writeFileSync(join(at.work, name), new Uint8Array(4));
+	for (const name of ['a.mp4', 'b.mp4']) copyFileSync(CLIP, join(at.work, name));
 	const { out: sent } = await run(at, ['send', '--file', 'a.mp4', '--file', 'b.mp4', '-'], { stdin: 'Both clips.' });
 	const files = Array.isArray(sent.files) ? sent.files.map(String) : [];
 	expect(files).toHaveLength(2);
@@ -373,9 +374,10 @@ test('send and ask with --file send each file as a reply to the body, after the 
 	]);
 
 	await at.store.set('listener', { v: 1, heartbeat: Date.now() });
-	const asked = await run(at, ['ask', '--yes-no', '--file', bytes('run.mp4', 4), file(at, 'q.md', 'Ship the recording?')]);
+	copyFileSync(CLIP, join(at.work, 'run.mp4'));
+	const asked = await run(at, ['ask', '--yes-no', '--file', 'run.mp4', file(at, 'q.md', 'Ship the recording?')]);
 	expect(asked).toMatchObject({ code: 0, out: { status: 'pending' } });
-	expect(at.server.calls('sendVideo')[0]?.payload).toMatchObject({ reply_parameters: { message_id: 1005 }, supports_streaming: true });
+	expect(at.server.calls('sendVideo')[0]?.payload).toMatchObject({ reply_parameters: { message_id: 1005 }, supports_streaming: true, width: 96, height: 60 });
 	expect(await at.question(String(asked.out.ref))).toMatchObject({ status: 'open', sent: { message: 1005, files: [1006] } });
 
 	const calls = at.server.received.length;
