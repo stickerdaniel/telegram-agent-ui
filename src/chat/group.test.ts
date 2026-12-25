@@ -130,8 +130,8 @@ const OPTIONS = TABS.map((label) => ({ label, tab: label }));
 const PLAIN = TABS.map((label) => ({ label }));
 const EMPTY = '\u2060';
 const row = (option: string, people = EMPTY) => `<tr><td>${option}</td><td>${people}</td></tr>`;
-const said = (text: string) => `<tr><td colspan="2">${text}</td></tr>`;
 const b = (text: string) => `<b>${text}</b>`;
+const wants = (name: string, change: string) => `<tr><td colspan="2">${b(`${name} wants changes:`)} “${change}”</td></tr>`;
 const table = (...rows: string[]) => `<table bordered>${rows.join('')}</table>`;
 const seats = (...rows: string[]) => ({ markdown: `${QUESTION.markdown}\n\n${table(...rows)}` });
 const settled = (text: string, ...rows: string[]) => ({ markdown: `${text}\n\n${rows.length > 0 ? `${table(...rows)}\n\n` : ''}<details><summary>Question</summary>\n\n${QUESTION.markdown}\n\n</details>` });
@@ -142,14 +142,14 @@ function named(g: { server: { setMember(id: number, name: string): void } }) {
 	g.server.setMember(ELI, 'Eli');
 }
 
-test('a question in a group shows each option with the people who picked it, their comments and who has not picked yet', async () => {
+test('a question in a group shows each option with the people who picked it, the changes they want and who has not picked yet', async () => {
 	const g = await group();
 	named(g);
 	const asked = sentOf(await g.chat.send(choice(QUESTION, OPTIONS, { view: g.view, in: 'view' }), { ref: 'look' }));
 	expect(g.body(asked)).toEqual(seats(row(b('Compact')), row(WIDE), row('Not yet', 'Dana, Eli')));
 	expect(g.server.calls('editMessageText')).toEqual([]);
 	await g.pick('look', 0, 1, { userId: ELI, name: 'Eli', comment: 'A little less space below' });
-	expect(g.body(asked)).toEqual(seats(row(b('Compact'), b('Eli S')), said('“A little less space below”'), row(WIDE), row('Not yet', 'Dana')));
+	expect(g.body(asked)).toEqual(seats(row(b('Compact'), b('Eli S')), wants('Eli S', 'A little less space below'), row(WIDE), row('Not yet', 'Dana')));
 	expect(await g.opened('look')).toMatchObject({
 		picks: [
 			{ by: 'Eli S', label: 'Compact', comment: 'A little less space below' },
@@ -157,11 +157,11 @@ test('a question in a group shows each option with the people who picked it, the
 		],
 	});
 	await g.pick('look', 1, 2);
-	expect(g.body(asked)).toEqual(seats(row(b('Compact'), b('Eli S')), said('“A little less space below”'), row(WIDE, b('Dana S'))));
+	expect(g.body(asked)).toEqual(seats(row(b('Compact'), b('Eli S')), wants('Eli S', 'A little less space below'), row(WIDE, b('Dana S'))));
 	expect(g.buttons(asked)).toMatchObject([{ text: defaultLabels.view }]);
 	expect(g.buttons(asked)[0]).not.toHaveProperty('style');
 	await g.pick('look', 0, 3, { comment: 'Same here' });
-	expect(g.body(asked)).toEqual(seats(row(b('Compact'), `${b('Dana S')}, ${b('Eli S')}`), said(`${b('Dana S')}: “Same here”`), said(`${b('Eli S')}: “A little less space below”`), row(WIDE)));
+	expect(g.body(asked)).toEqual(seats(row(b('Compact'), `${b('Dana S')}, ${b('Eli S')}`), wants('Dana S', 'Same here'), wants('Eli S', 'A little less space below'), row(WIDE)));
 	await g.pick('look', 1, 4);
 	await g.pick('look', 1, 5, { userId: ELI, name: 'Eli' });
 	expect(await g.chat.close('look', { markdown: 'Wide ships.' })).toMatchObject({ kind: 'ok' });
@@ -245,7 +245,7 @@ test('with a decider the choice of anybody else is a vote that can change, and o
 	const g = await group();
 	const asked = sentOf(await g.chat.send(choice(QUESTION, OPTIONS, { view: g.view, in: 'view', decider: DANA }), { ref: 'last', meta: { session: 's1' } }));
 	expect(await g.pick('last', 0, 1, { userId: ELI, name: 'Eli', comment: 'More air' })).toBe(200);
-	expect(g.body(asked)).toEqual(seats(row(b('Compact'), b('Eli S')), said('“More air”'), row(WIDE)));
+	expect(g.body(asked)).toEqual(seats(row(b('Compact'), b('Eli S')), wants('Eli S', 'More air'), row(WIDE)));
 	const vote = { by: { id: ELI }, answer: { kind: 'choice' as const, index: 0, label: 'Compact', comment: 'More air' } };
 	const pending = await g.chat.wait('last', { seconds: 0 });
 	expect(pending).toMatchObject({ status: 'pending' });
@@ -256,7 +256,7 @@ test('with a decider the choice of anybody else is a vote that can change, and o
 
 	expect(await g.pick('last', 1, 2, { userId: ELI, name: 'Eli' })).toBe(200);
 	expect(await g.pick('last', 0, 3, { comment: 'Ship it' })).toBe(200);
-	expect(g.body(asked)).toEqual(seats(row(b('Compact'), b('Dana S')), said('“Ship it”'), row(WIDE, b('Eli S'))));
+	expect(g.body(asked)).toEqual(seats(row(b('Compact'), b('Dana S')), wants('Dana S', 'Ship it'), row(WIDE, b('Eli S'))));
 
 	const decided = { answer: { kind: 'choice', index: 0, label: 'Compact', comment: 'Ship it' }, by: { id: DANA } };
 	const waited = await g.chat.wait('last', { seconds: 0 });
@@ -350,7 +350,7 @@ test('names, labels and comments stay plain text in every form of a message and 
 		expect((await g.opened(asked.ref ?? '')).picks).toEqual([{ by: '$x$ @e *<b> tail S', label: 'a.b <i>', comment: '<b>x</b> ” | t.me' }]);
 		return g.body(asked);
 	};
-	const html = table(row(b(`a.${j}b &lt;i&gt;`), b(`$${j}x$ @${j}e *&lt;b&gt; tail S`)), said(`“&lt;b&gt;x&lt;/${j}b&gt; ” | t.${j}me”`), row(WIDE));
+	const html = table(row(b(`a.${j}b &lt;i&gt;`), b(`$${j}x$ @${j}e *&lt;b&gt; tail S`)), wants(`$${j}x$ @${j}e *&lt;b&gt; tail S`, `&lt;b&gt;x&lt;/${j}b&gt; ” | t.${j}me`), row(WIDE));
 	expect(await shown({ markdown: 'Which?' })).toEqual({ markdown: `Which?\n\n${html}` });
 	expect(await shown({ html: 'Which?' })).toEqual({ html: `Which?\n${html}` });
 	const at = { align: 'left', valign: 'middle' };
@@ -363,7 +363,7 @@ test('names, labels and comments stay plain text in every form of a message and 
 				is_bordered: true,
 				cells: [
 					[{ text: [bold(`a.${j}b <i>`)], ...at }, { text: [bold(`$${j}x$ @${j}e *<b> tail S`)], ...at }],
-					[{ text: [`“<b>x</${j}b> ” | t.${j}me”`], colspan: 2, ...at }],
+					[{ text: [bold(`$${j}x$ @${j}e *<b> tail S wants changes:`), ` “<b>x</${j}b> ” | t.${j}me”`], colspan: 2, ...at }],
 					[{ text: [bold('Wide'), ' ⭐'], ...at }, { text: j, ...at }],
 				],
 			},
@@ -389,7 +389,7 @@ test('three people, four long options and long comments make a table without a w
 
 	const viewed = sentOf(await g.chat.send(choice(QUESTION, OPTIONS, { view: g.view, in: 'view' }), { ref: 'long' }));
 	await g.pick('long', 0, 1, { comment: 'Less space. '.repeat(100) });
-	const line = /colspan="2">(.*?)</.exec(textOf(g.body(viewed)))?.[1] ?? '';
+	const line = /wants changes:<\/b> (“.*?)</.exec(textOf(g.body(viewed)))?.[1] ?? '';
 	expect(line).toEndWith('…”');
 	expect([...line.replaceAll(EMPTY, '')].length).toBeLessThanOrEqual(202);
 });
@@ -453,12 +453,12 @@ test('a choice entered for a person counts like their pick, and the table and ev
 	named(g);
 	const asked = sentOf(await g.chat.send(choice(QUESTION, PLAIN, { decider: DANA }), { ref: 'agreed' }));
 	expect(await g.chat.pick('agreed', { label: 'Compact', user: ELI, comment: ' More air ' })).toEqual({ kind: 'ok', sent: asked, ref: 'agreed', status: 'pending', warnings: [] });
-	expect(g.body(asked)).toEqual(seats(row(b('Compact'), b('Eli 💬')), said('“More air”'), row(b('Wide')), row('Not yet', 'Dana')));
+	expect(g.body(asked)).toEqual(seats(row(b('Compact'), b('Eli 💬')), wants('Eli 💬', 'More air'), row(b('Wide')), row('Not yet', 'Dana')));
 	const vote = { by: { id: ELI }, answer: { kind: 'choice' as const, index: 0, label: 'Compact', comment: 'More air', entered: true as const }, at: expect.any(Number) };
 	expect((await g.chat.wait('agreed', { seconds: 0 })).votes).toEqual([vote]);
 
 	expect(await g.chat.pick('agreed', { label: 'Compact', user: DANA, comment: 'Same' })).toMatchObject({ kind: 'ok', status: 'answered' });
-	expect(g.body(asked)).toEqual(seats(row(b('Compact'), `${b('Dana 💬')}, ${b('Eli 💬')}`), said(`${b('Dana 💬')}: “Same”`), said(`${b('Eli 💬')}: “More air”`), row(b('Wide'))));
+	expect(g.body(asked)).toEqual(seats(row(b('Compact'), `${b('Dana 💬')}, ${b('Eli 💬')}`), wants('Dana 💬', 'Same'), wants('Eli 💬', 'More air'), row(b('Wide'))));
 	expect(g.buttons(asked).map((button) => button.text)).toEqual(['✓ Compact', 'Wide']);
 	await g.chat.flush();
 	expect(g.delivered).toEqual([{ kind: 'answered', ref: 'agreed', seq: 1, answer: { kind: 'choice', index: 0, label: 'Compact', comment: 'Same', entered: true }, by: { id: DANA }, at: expect.any(Number), votes: [vote], delivery: 'agreed:1' }]);

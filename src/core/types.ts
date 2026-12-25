@@ -147,6 +147,7 @@ export type Labels = {
 	unknown: string;
 	waiting: string;
 	voted: string;
+	wantsChanges: string;
 	forbidden: string;
 	question: string;
 	ack: string;
@@ -194,6 +195,7 @@ export const defaultLabels: Readonly<Labels> = Object.freeze({
 	unknown: 'This question is unknown',
 	waiting: 'Not yet',
 	voted: 'Your vote: {option}',
+	wantsChanges: '{name} wants changes',
 	forbidden: 'You may not answer this question',
 	question: 'Question',
 	ack: '👍',

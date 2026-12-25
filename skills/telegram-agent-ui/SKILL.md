@@ -112,6 +112,8 @@ Run `telegram-agent-ui wait <ref> --seconds 50`, again while `status` is `pendin
 
 A file the user sends reaches the session as a file id, in the message the listener's message command passes on. `telegram-agent-ui fetch <file id>` downloads it and prints its local `path`, which the next step reads.
 
+When somebody in a group agrees in the chat, enter it with `telegram-agent-ui pick`. `--comment` holds only a change they want.
+
 Done when: `status` is `answered`, and `answer` holds the user's pick or text.
 
 ## 6. Act, then close
