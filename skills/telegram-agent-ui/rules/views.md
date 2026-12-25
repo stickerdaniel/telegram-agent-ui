@@ -77,7 +77,7 @@ telegram-agent-ui view put --tab Setup SETUP.md
 
 ## A page with scripts needs `--script`
 
-Every `.html` tab loads `https:` images, stylesheets, fonts and media. A `--script` page works as a normal web page. `localStorage` and `sessionStorage` start empty each load. It shows text from other sources as text.
+Every `.html` tab loads `https:` stylesheets and fonts. `view put` copies a tab's `https:` images and videos and refuses the view if one does not load. A `--script` page works as a normal web page. `localStorage` and `sessionStorage` start empty each load. It shows text from other sources as text.
 
 **Incorrect:**
 
