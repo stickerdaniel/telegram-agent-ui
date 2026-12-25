@@ -987,7 +987,7 @@ function showPicks(list) {
 	section.id = 'picks';
 	section.append.apply(section, list.map(function (pick) {
 		var line = element('p');
-		line.append(element('b', '', pick.by), ': ' + pick.label + (pick.comment ? ', \u201c' + pick.comment + '\u201d' : ''));
+		line.append(element('b', '', pick.by), ': ' + (pick.comment ? named(labels.chooseChanged, pick.label) + ', \u201c' + pick.comment + '\u201d' : pick.label));
 		return line;
 	}));
 	hint.before(section);

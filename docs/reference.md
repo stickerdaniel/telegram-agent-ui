@@ -96,10 +96,10 @@ telegram-agent-ui wait k7q2m4xa --seconds 50
 # {"status":"answered","answer":{"kind":"choice","index":0,"label":"Merge"},"by":{"id":111,"name":"Dana"},"listener":{"alive":true}}
 ```
 
-`pick <ref> -o <label>` enters a choice for someone who agreed in the chat. The question then acts as if that person picked the option: `--decider`, `--once`, the table, the view, the button mark, `wait` and `--on-answer` work the same. `-o` matches the option label exactly. `--user <id>` names one of the question's users and is optional when there is only one. `--comment <text>` takes 1 to 2000 characters. Entered choices carry `entered: true` in `answer`, `votes` and `previous`. That field clears once the person taps or picks, even the same option. Their choice runs `--on-answer` as a new one. Taps change nothing on an answered `--once` question, so the field stays. Entering a choice the person already has changes nothing.
+`pick <ref> -o <label>` enters a choice for someone who agreed in the chat. The question then acts as if that person picked the option: `--decider`, `--once`, the table, the view, the button mark, `wait` and `--on-answer` work the same. `-o` matches the option label exactly. `--user <id>` names one of the question's users and is optional when there is only one. `--comment <text>` takes the change the person wants to the option, 1 to 2000 characters. Leave out a remark that asks for no change. Entered choices carry `entered: true` in `answer`, `votes` and `previous`. That field clears once the person taps or picks, even the same option. Their choice runs `--on-answer` as a new one. Taps change nothing on an answered `--once` question, so the field stays. Entering a choice the person already has changes nothing.
 
 ```sh
-telegram-agent-ui pick k7q2m4xa -o 'Side tabs' --user 112 --comment 'cleaner'
+telegram-agent-ui pick k7q2m4xa -o 'Side tabs' --user 112 --comment 'Smaller icons'
 # {"sent":{"chat":-1001234567890,"message":632,"files":[],"ref":"k7q2m4xa"},"ref":"k7q2m4xa","status":"pending","warnings":[]}
 telegram-agent-ui pick k7q2m4xa --user 112 --clear
 ```
@@ -189,12 +189,12 @@ The view host must list the `start` and `picks` formats. `send` and `ask` refuse
 
 Group view buttons link to `https://t.me/<bot>?startapp=<start parameter>`, since Telegram opens `web_app` buttons in private chats only. The start parameter holds at most 61 characters: view id, picked tab key and question ref. Telegram asks each person to accept its Mini App terms before their first linked view opens.
 
-A question with options shows a table below its body when `users` has 2 or more people. Each option has a row listing who picked it. `⭐` marks the option the view recommends. `💬` follows the name of anyone whose choice `pick` entered, as in `Dana, Eli 💬`, in the table and view lines. It clears once that person taps or picks. Comments appear below their option, cut at 200 characters. The `Not yet` row lists who has not picked.
+A question with options shows a table below its body when `users` has 2 or more people. Each option has a row listing who picked it. `⭐` marks the option the view recommends. `💬` follows the name of anyone whose choice `pick` entered, as in `Dana, Eli 💬`, in the table and view lines. It clears once that person taps or picks. A choice with changes adds a row below its option with the person and the change, cut at 200 characters. The `Not yet` row lists who has not picked.
 
 | Option | Picked by |
 | --- | --- |
 | **Compact** | **Eli** |
-| “A little less space below” | |
+| **Eli wants changes:** “A little less space below” | |
 | **Wide** ⭐ | |
 | Not yet | Dana |
 
@@ -206,9 +206,9 @@ Each person's last choice stays in the table. Choices can change until `close`. 
 
 Names are plain text of at most 32 characters. Two people with the same Telegram name look the same in the message. Names come from `getChatMember` before the first choice, one request per person when the question is asked, with a 3 s deadline. Telegram guarantees that answer only to a group admin bot. `pick` takes the name the question already knows, else asks `getChatMember` with the same deadline, else shows the id. The `Not yet` row is omitted if any person lacks a name.
 
-The question goes out without the table if the table does not fit the message or Telegram refuses it. `labels.waiting` replaces `Not yet`. `createChat` sends the table with the question. Core `render` returns the body alone. `renderEdit` adds the table.
+The question goes out without the table if the table does not fit the message or Telegram refuses it. `labels.waiting` replaces `Not yet`, and `labels.wantsChanges` replaces `{name} wants changes`. `createChat` sends the table with the question. Core `render` returns the body alone. `renderEdit` adds the table.
 
-Views show one line per person above the buttons, like `Eli: Compact` with the comment after. Picks lag up to 60 s while Cloudflare KV holds prior state.
+Views show one line per person above the buttons, like `Dana: Wide` or `Eli: Compact with changes, “Smaller icons”`. Picks lag up to 60 s while Cloudflare KV holds prior state.
 
 ```sh
 telegram-agent-ui ask --decider 111 -o Compact -o Wide question.md

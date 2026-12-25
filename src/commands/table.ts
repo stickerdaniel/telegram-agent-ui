@@ -515,7 +515,7 @@ const pick = command({
 		{ name: 'ref', type: 'string', required: true, description: 'The ref of the question.', cli: { positional: true } },
 		{ name: 'option', type: 'string', description: 'The label of the option, exactly as ask got it.', cli: { short: 'o', label: 'label' } },
 		{ name: 'user', type: 'integer', description: 'The id of the person, one of the users who may answer the question. A question with one such user needs none.', cli: { label: 'user id' } },
-		{ name: 'comment', type: 'string', description: `What the person said about the option: 1 to ${LIMITS.comment} characters.`, cli: { label: 'text' } },
+		{ name: 'comment', type: 'string', description: `The change the person wants to the option: 1 to ${LIMITS.comment} characters. Leave out a remark that asks for no change.`, cli: { label: 'text' } },
 		{ name: 'clear', type: 'boolean', description: 'Takes the entered choice of the person out. A choice the person made stays.' },
 	],
 	async run(input, context) {
