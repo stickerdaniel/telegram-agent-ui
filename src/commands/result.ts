@@ -14,11 +14,7 @@ export type RefusedCode =
 	| 'view-host'
 	| 'unknown-view'
 	| 'too-large'
-	| 'no-topics'
-	| 'no-holder'
-	| 'unknown-secret'
-	| 'expired'
-	| 'cancelled';
+	| 'no-topics';
 
 export type Failure =
 	| { error: 'refused'; code: RefusedCode; message: string; ref?: string }

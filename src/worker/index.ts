@@ -1,9 +1,6 @@
 import { arrayOf, isInt, isNat, isRecord, isString } from '../core/check.ts';
 import { parseLabels } from '../core/labels.ts';
-import type { SecretRelays } from '../secret/host.ts';
 import { createViewHandler, parseTheme, type ViewStorage } from '../view/handler.ts';
-
-export { SecretRelay } from '../secret/relay.ts';
 
 declare class FixedLengthStream extends TransformStream<Uint8Array, Uint8Array> {
 	constructor(length: number);
@@ -16,9 +13,7 @@ type Kv = {
 	list(options: { prefix: string; cursor?: string }): Promise<{ keys: { name: string }[]; list_complete: boolean; cursor?: string }>;
 };
 
-type Relays = { idFromName(name: string): unknown; get(id: unknown): { fetch(request: Request): Promise<Response> } };
-
-export type Env = { VIEWS: Kv; SECRETS?: Relays; BOT_ID: string; ALLOWED_USERS: string; UPLOAD_KEY: string; MEDIA_KEY: string; LABELS?: string; THEME?: string; PUBLIC_KEY?: string };
+export type Env = { VIEWS: Kv; BOT_ID: string; ALLOWED_USERS: string; UPLOAD_KEY: string; MEDIA_KEY: string; LABELS?: string; THEME?: string; PUBLIC_KEY?: string };
 
 export function sliced(body: ReadableStream<Uint8Array>, start: number, end: number): ReadableStream<Uint8Array> {
 	const reader = body.getReader();
@@ -76,11 +71,6 @@ const kvStorage = (kv: Kv): ViewStorage => ({
 	},
 });
 
-const secretRelays =
-	(relays: Relays): SecretRelays =>
-	(id, request) =>
-		relays.get(relays.idFromName(id)).fetch(request);
-
 function variable<T>(env: Env, name: 'ALLOWED_USERS' | 'LABELS' | 'THEME', parse: (value: unknown) => T | undefined, fallback?: T): T | undefined {
 	const text = env[name];
 	if (!text) return fallback;
@@ -99,7 +89,6 @@ function handlerOf(env: Env) {
 		mediaKey: env.MEDIA_KEY ?? '',
 		labels: variable(env, 'LABELS', parseLabels, {}) ?? {},
 		...(theme ? { theme } : {}),
-		...(env.SECRETS ? { secretRelay: secretRelays(env.SECRETS) } : {}),
 		...(env.PUBLIC_KEY ? { publicKey: env.PUBLIC_KEY } : {}),
 	});
 }

@@ -1,11 +1,9 @@
+import { askedOf } from '../core/asked.ts';
 import { isInt, isRecord } from '../core/check.ts';
 import { mergeLabels } from '../core/labels.ts';
 import { CHOICE_ID } from '../core/shape.ts';
 import type { ChoiceBinding, Labels, StoredChoice, User } from '../core/types.ts';
-import { pageFiles } from '../secret/page.ts';
-import { SECRET_FORMAT, type SecretRelays, secretHost } from '../secret/host.ts';
 import { FRAME_PAGE, FRAME_POLICY } from './frame.ts';
-import { readCapped, sameSecret } from './http.ts';
 import { isPublicKey, verifyLaunchData } from './launch.ts';
 import { MEDIA_URL_LIFE, MEDIA_WAIT, mediaPath, mediaSigned, PLACEHOLDER_SVG, parseRange } from './media.ts';
 import { shellPage, shellPolicy, shellScriptHash } from './shell.ts';
@@ -71,7 +69,6 @@ export type ViewHandlerConfig = {
 	labels?: Partial<Labels>;
 	theme?: CssVars;
 	publicKey?: string;
-	secretRelay?: SecretRelays;
 };
 
 type Status = 400 | 401 | 403 | 404 | 409 | 410 | 413 | 415 | 416 | 429 | 500;
@@ -116,6 +113,40 @@ function bounded<T>(promise: Promise<T>, ms: number, signal: AbortSignal): Promi
 	});
 }
 
+async function sameSecret(given: string, expected: string): Promise<boolean> {
+	const digest = async (text: string) => new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)));
+	const [a, b] = await Promise.all([digest(given), digest(expected)]);
+	let difference = 0;
+	for (let i = 0; i < a.length; i++) difference |= (a[i] ?? 0) ^ (b[i] ?? 0);
+	return difference === 0;
+}
+
+async function readCapped(request: Request, limit: number): Promise<Uint8Array | undefined> {
+	const declared = Number(request.headers.get('Content-Length') ?? '0');
+	if (declared > limit) return undefined;
+	const reader = request.body?.getReader();
+	if (!reader) return new Uint8Array();
+	const chunks: Uint8Array[] = [];
+	let size = 0;
+	for (;;) {
+		const { done, value } = await reader.read();
+		if (done) break;
+		size += value.byteLength;
+		if (size > limit) {
+			await reader.cancel();
+			return undefined;
+		}
+		chunks.push(value);
+	}
+	const bytes = new Uint8Array(size);
+	let offset = 0;
+	for (const chunk of chunks) {
+		bytes.set(chunk, offset);
+		offset += chunk.byteLength;
+	}
+	return bytes;
+}
+
 const UPLOAD_LIMIT = VIEW_LIMITS.valueBytes;
 const CONTEXT_LIMIT = 256 * 1024;
 const OPTION = /^(?:[0-9]|[1-7][0-9])$/;
@@ -142,16 +173,6 @@ export function createViewHandler(config: ViewHandlerConfig): (request: Request)
 		const header = request.headers.get('Authorization') ?? '';
 		return header.startsWith('Bearer ') && (await sameSecret(header.slice(7), uploadKey));
 	};
-
-	const secret =
-		config.secretRelay &&
-		secretHost({
-			relay: config.secretRelay,
-			files: pageFiles({ labels, theme }),
-			uploader,
-			launched: async (initData) => (await verifyLaunchData(initData, { ...launch, now: Date.now() })).ok,
-		});
-	const formats = secret ? [...HOST_FORMATS, SECRET_FORMAT] : HOST_FORMATS;
 
 	async function viewOf(id: string): Promise<ViewRecord | undefined> {
 		const stored = await storage.get(keys.view(id));
@@ -213,7 +234,7 @@ export function createViewHandler(config: ViewHandlerConfig): (request: Request)
 		const context = ref !== null ? await contextOf(id, ref, now) : undefined;
 		const expires = Math.min(now + MEDIA_URL_LIFE, record.expiresAt);
 		const media = await Promise.all(record.media.map(async (_entry, index) => `${url.origin}${await mediaPath(mediaKey, { id, generation: record.generation, index, expires })}`));
-		const shown = context ? { context: context.body, ...(context.choice ? { choice: context.choice } : {}), ...(context.picks ? { picks: context.picks } : {}) } : {};
+		const shown = context ? { context: context.body, asked: await askedOf(context.body, context.choice?.options), ...(context.choice ? { choice: context.choice } : {}), ...(context.picks ? { picks: context.picks } : {}) } : {};
 		return json({ view: record.view, ...shown, media, expiresAt: record.expiresAt, generation: record.generation });
 	}
 
@@ -314,13 +335,14 @@ export function createViewHandler(config: ViewHandlerConfig): (request: Request)
 		const query = (name: string) => url.searchParams.get(name) ?? '';
 		const [id, ref, n, c] = [query('v'), query('q'), query('n'), query('c')] as const;
 		if (!isViewId(id) || !isRef(ref) || !OPTION.test(n) || !CHOICE_ID.test(c)) {
-			return refuse(400, 'the query is v=<view id>&q=<ref>&n=<option index 0 to 79>&c=<choice id of 22 base64url characters>&g=<generation of the opened view>');
+			return refuse(400, 'the query is v=<view id>&q=<ref>&n=<option index 0 to 79>&c=<choice id of 22 base64url characters>&g=<generation of the opened view>&t=<asked of the opened view>');
 		}
 		const record = await viewOf(id);
 		if (!record) return refuse(404, 'no such view');
 		const now = Date.now();
-		const binding: ChoiceBinding | undefined = (await contextOf(id, ref, now))?.choice;
-		if (!binding) return refuse(404, `question ${ref} takes no answer in this view`);
+		const context = await contextOf(id, ref, now);
+		const binding: ChoiceBinding | undefined = context?.choice;
+		if (!context || !binding) return refuse(404, `question ${ref} takes no answer in this view`);
 		const index = Number(n);
 		if (!binding.options.some((option) => option.index === index)) return refuse(400, `question ${ref} has no option ${index}`);
 		if (binding.closed === true || (binding.expiresAt !== undefined && now >= binding.expiresAt)) return refuse(410, `question ${ref} is closed`);
@@ -334,9 +356,12 @@ export function createViewHandler(config: ViewHandlerConfig): (request: Request)
 		if (listed.includes(key)) return json(stored);
 		const opened = url.searchParams.get('g');
 		if (opened !== null && opened !== record.generation) return refuse(409, 'the view was replaced since it was opened');
+		const asked = await askedOf(context.body, binding.options);
+		const seen = url.searchParams.get('t');
+		if (seen !== null && seen !== asked) return refuse(409, `question ${ref} was edited since the view was opened`);
 		if (listed.length >= CHOICE_LIMITS.perRef) return refuse(429, `question ${ref} holds ${listed.length} choices that are not applied yet`);
 		const expiresAt = Math.max(record.expiresAt, now + CHOICE_LIMITS.life);
-		const choice: ChoiceRecord = { v: 1, expiresAt, index, user, at: now, ...(binding.desk ? { desk: true } : {}), ...(comment !== undefined ? { comment } : {}) };
+		const choice: ChoiceRecord = { v: 1, expiresAt, index, user, at: now, asked, ...(binding.desk ? { desk: true } : {}), ...(comment !== undefined ? { comment } : {}) };
 		await storage.put(key, encode(choice), { expiresAt });
 		return json(stored);
 	}
@@ -349,8 +374,8 @@ export function createViewHandler(config: ViewHandlerConfig): (request: Request)
 			const stored = named ? await storage.get(key) : undefined;
 			const record = stored ? parseChoiceRecord(decode(stored.value)) : undefined;
 			if (named && record && record.expiresAt > now) {
-				const { index, user, at, desk, comment } = record;
-				choices.push({ key, ...named, index, user, at, ...(desk ? { desk } : {}), ...(comment !== undefined ? { comment } : {}) });
+				const { index, user, at, asked, desk, comment } = record;
+				choices.push({ key, ...named, index, user, at, ...(asked !== undefined ? { asked } : {}), ...(desk ? { desk } : {}), ...(comment !== undefined ? { comment } : {}) });
 			}
 		}
 		return json({ choices });
@@ -395,10 +420,9 @@ export function createViewHandler(config: ViewHandlerConfig): (request: Request)
 		const { method } = request;
 		const parts = url.pathname.split('/').slice(1);
 		const [first, second, third, fourth, fifth] = parts;
-		if (secret && first === 'secret') return secret(request, url);
 		if (method === 'GET' && url.pathname === '/') return htmlPage(shell, shellPolicy(url.origin, await shellScriptHash()));
 		if (method === 'GET' && url.pathname === '/frame') return htmlPage(FRAME_PAGE, FRAME_POLICY);
-		if (method === 'GET' && url.pathname === '/api/version') return json({ version: VERSION, formats });
+		if (method === 'GET' && url.pathname === '/api/version') return json({ version: VERSION, formats: HOST_FORMATS });
 		if (method === 'GET' && url.pathname === '/api/view') return getView(request, url);
 		if (method === 'GET' && first === 'm' && parts.length === 4) return getMedia(request, url, parts.slice(1));
 		if (method === 'POST' && url.pathname === '/api/answer') return postAnswer(request, url);

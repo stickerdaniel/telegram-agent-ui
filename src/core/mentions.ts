@@ -15,7 +15,7 @@ const CUT_TAG = String.raw`<(?=[!?]|[a-z][a-z\d+.-]*:|\/?[a-z][\w-]*(?:${ATTRIBU
 const elements = (inside: string) => String.raw`<(?<element>code|pre)(?:${GAP}+class="[\w -]*")?${GAP}*>${inside}*<\/\k<element>${GAP}*>|<a${GAP}+href=(?<quote>["'])${HTTP}\k<quote>${GAP}*>${inside}*<\/a${GAP}*>`;
 const SPAN = String.raw`(?<ticks>\x60+)(?!\x60)[\s\S]*?[^\x60]\k<ticks>(?!\x60)`;
 const AUTOLINK = String.raw`<${HTTP}>|<(?:[\w.+-]*[a-z\d])@(?:[a-z\d-]+\.)+[a-z]{2,}>`;
-const SEEN = String.raw`(?<seen><[a-z][a-z\d+.-]*:[^\s<>\x60]*>)`;
+const SEEN = String.raw`(?<seen><[a-z][a-z\d+.-]+:[^\s<>\x60\\*~[\]]*>)`;
 const TORN = String.raw`(?<torn>\\<(?=[a-z\/!?])|${CUT_TAG})`;
 const LINK = String.raw`(?<!!)\[(?:[^[\]\x60\\<]|\\[^<]|\x60[^\x60]+\x60(?!\x60))*\]\(${HTTP}\)`;
 const MATH = String.raw`(?<![\w$])\$[^\s$\x60\\<]+\$(?![\w$])`;
