@@ -14,7 +14,11 @@ export type RefusedCode =
 	| 'view-host'
 	| 'unknown-view'
 	| 'too-large'
-	| 'no-topics';
+	| 'no-topics'
+	| 'no-holder'
+	| 'unknown-secret'
+	| 'expired'
+	| 'cancelled';
 
 type Partly = Partial<Omit<Extract<Deletion, { kind: 'partial' }>, 'kind'>>;
 

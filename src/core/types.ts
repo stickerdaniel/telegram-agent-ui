@@ -16,7 +16,7 @@ export type AnswerSpec = { type: 'choice'; options: Option[]; layout?: 'rows' | 
 export type Option = { label: string; value?: string; style?: 'primary' | 'danger'; tab?: string; recommended?: true };
 export type Attachment = { path: string; as?: 'photo' | 'video' | 'document'; caption?: string };
 
-export type Sent = { chat: number; topic?: number; message: number; files: number[]; ref?: string; view?: { id: string; origin: string } };
+export type Sent = { chat: number; topic?: number; message: number; date?: number; files: number[]; ref?: string; view?: { id: string; origin: string } };
 
 export type Answer = { kind: 'choice'; index: number; label: string; value?: string; comment?: string; entered?: true } | { kind: 'text'; text: string };
 export type User = { id: number; name?: string };
@@ -184,6 +184,51 @@ export type Labels = {
 	viewMediaError: string;
 	viewMediaOld: string;
 	viewMediaGone: string;
+	secretButton: string;
+	secretAsker: string;
+	secretOnce: string;
+	secretHours: string;
+	secretMinutes: string;
+	secretReceived: string;
+	secretLoading: string;
+	secretNote: string;
+	secretOptional: string;
+	secretShow: string;
+	secretMissing: string;
+	secretTooLong: string;
+	secretLeft: string;
+	secretLastMinute: string;
+	secretSend: string;
+	secretSending: string;
+	secretAgain: string;
+	secretClose: string;
+	secretUnsent: string;
+	secretUnknown: string;
+	secretBusy: string;
+	secretRejected: string;
+	secretLarge: string;
+	secretKept: string;
+	secretDone: string;
+	secretDoneNext: string;
+	secretSent: string;
+	secretEmpty: string;
+	secretUsed: string;
+	secretUsedNext: string;
+	secretUsedAt: string;
+	secretExpired: string;
+	secretExpiredNext: string;
+	secretUnanswered: string;
+	secretNotSent: string;
+	secretOffline: string;
+	secretOfflineNext: string;
+	secretNetwork: string;
+	secretNetworkNext: string;
+	secretDenied: string;
+	secretDeniedNext: string;
+	secretOutside: string;
+	secretOutsideNext: string;
+	secretUnused: string;
+	secretCancelled: string;
 	hintWords: readonly string[];
 };
 
@@ -232,5 +277,50 @@ export const defaultLabels: Readonly<Labels> = Object.freeze({
 	viewMediaError: 'This image or video could not load.',
 	viewMediaOld: 'Open the view again from the chat to see this image or video.',
 	viewMediaGone: 'This image or video is not available. Ask for it in the chat.',
+	secretButton: 'Open form',
+	secretAsker: 'Asked by {asker}',
+	secretOnce: 'Works once, within 24 h.',
+	secretHours: '{count} h',
+	secretMinutes: '{count} min',
+	secretLoading: 'Loading',
+	secretNote: 'Only the machine that asked can read what you send. It forgets it after {time}.',
+	secretOptional: '{label} (optional)',
+	secretShow: 'Show {label}',
+	secretMissing: 'Fill this in first',
+	secretTooLong: 'At most {count} characters',
+	secretLeft: '{time} left',
+	secretLastMinute: 'Under 1 min left',
+	secretSend: 'Send',
+	secretSending: 'Sending',
+	secretAgain: 'Try again',
+	secretClose: 'Close',
+	secretUnsent: 'Not sent, the machine that asked is offline.',
+	secretUnknown: 'No answer yet. This page sends it again by itself.',
+	secretBusy: 'Not sent, another submission is on its way. Try again in a moment.',
+	secretRejected: 'Not sent, the machine that asked could not open it.',
+	secretLarge: 'Not sent, this is too long. Shorten it.',
+	secretKept: 'What you typed is still here.',
+	secretDone: 'Received',
+	secretDoneNext: 'The agent can continue.',
+	secretSent: 'Sent',
+	secretEmpty: 'Left empty',
+	secretUsed: 'This form was already used',
+	secretUsedNext: 'It works once. If that was not you, reply in the chat.',
+	secretUsedAt: 'Used at {time}',
+	secretExpired: 'This form has expired',
+	secretExpiredNext: 'Nothing was sent. Reply in the chat if the agent still needs it.',
+	secretUnanswered: 'No answer came before the end. The message in the chat says Received if it arrived.',
+	secretNotSent: 'Not sent',
+	secretOffline: 'The machine that asked is offline',
+	secretOfflineNext: 'The form opens here once it is back.',
+	secretNetwork: 'No connection',
+	secretNetworkNext: 'This page tries again by itself.',
+	secretDenied: 'This form does not open',
+	secretDeniedNext: 'Open it again from its message in the chat, or ask for a new one there.',
+	secretOutside: 'This form opens in Telegram',
+	secretOutsideNext: 'Open it from its message in the chat.',
+	secretReceived: 'Received. It is forgotten after {time}.',
+	secretUnused: 'Expired. Nothing was received.',
+	secretCancelled: 'Cancelled. Nothing was received.',
 	hintWords: Object.freeze(['tap', 'press', 'click', 'button', 'buttons', 'reply with']),
 });

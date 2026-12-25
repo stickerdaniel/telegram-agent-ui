@@ -42,9 +42,9 @@ test('the matcher finds every form of import', () => {
 	expect(imports(sample).filter(allowed).map((found) => found.specifier)).toEqual(['./a.ts', '@grammyjs/types']);
 });
 
-test('./view/handler and ./worker import nothing but their own files, the core and the view host', () => {
-	const view = ['view/handler.ts', 'view/launch.ts', 'view/media.ts', 'view/shell.ts', 'view/stored.ts', 'view/theme.ts', 'worker/index.ts'];
-	const host = ({ specifier }: { specifier: string }) => specifier.startsWith('./') || specifier.startsWith('../core/') || specifier.startsWith('../view/');
+test('./view/handler and ./worker import nothing but their own files, the core, the view host and the secret relay', () => {
+	const view = ['view/handler.ts', 'view/launch.ts', 'view/media.ts', 'view/shell.ts', 'view/stored.ts', 'view/theme.ts', 'view/http.ts', 'secret/deferred.ts', 'secret/form.ts', 'secret/host.ts', 'secret/page.ts', 'secret/relay.ts', 'secret/seal.ts', 'secret/session.ts', 'worker/index.ts'];
+	const host = ({ specifier }: { specifier: string }) => specifier.startsWith('./') || specifier.startsWith('../core/') || specifier.startsWith('../view/') || specifier.startsWith('../secret/');
 	for (const path of view) {
 		const source = readFileSync(join(root, path), 'utf8');
 		expect(imports(source).filter((found) => !host(found)).map((found) => `${path}: ${found.specifier}`)).toEqual([]);

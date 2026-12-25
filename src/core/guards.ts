@@ -37,6 +37,7 @@ export const isSent = (value: unknown): value is Sent =>
 	optional(isInt)(value.topic) &&
 	isInt(value.message) &&
 	value.message > 0 &&
+	optional(isNat)(value.date) &&
 	arrayOf(isInt)(value.files) &&
 	optional(isString)(value.ref) &&
 	optional(isView)(value.view);

@@ -122,6 +122,11 @@ export function render(spec: Spec, at: { chat: number; topic?: number; replyTo?:
 	return { steps, warnings: specWarnings(spec, labels) };
 }
 
+export type AppButton = { text: string; url: string };
+
+export const withAppButton = (steps: Step[], { text, url }: AppButton): Step[] =>
+	steps.map((step) => (step.role === 'body' ? { ...step, call: { ...step.call, payload: { ...step.call.payload, ...markup([[{ text, web_app: { url } }]]) } } } : step));
+
 const escapeHtml = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const ENTITIES: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;' };
 const escapeMarkdown = (text: string) => text.replace(/[&<>\\`*_[\]()#|~!]/g, (char) => ENTITIES[char] ?? `\\${char}`);

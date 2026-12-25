@@ -69,7 +69,7 @@ test('a first deploy creates the namespace, fills the template and keeps both se
 	const deployed = calls[3];
 	expect(deployed?.config).not.toContain('{{');
 	const toml = parse(deployed?.config ?? '');
-	expect(toml).toMatchObject({ name: 'telegram-agent-ui-222', workers_dev: true, kv_namespaces: [{ binding: 'VIEWS', id: '00000000000000000000000000000001' }] });
+	expect(toml).toMatchObject({ name: 'telegram-agent-ui-222', workers_dev: true, kv_namespaces: [{ binding: 'VIEWS', id: '00000000000000000000000000000001' }], durable_objects: { bindings: [{ name: 'SECRETS', class_name: 'SecretRelay' }] }, migrations: [{ tag: 'v1', new_sqlite_classes: ['SecretRelay'] }] });
 	expect(toml.vars).toEqual({ BOT_ID: '222', ALLOWED_USERS: '[111,112]', LABELS: '{"choose":"Wähle"}', THEME: '' });
 	expect(String(toml.main)).toBe(join(import.meta.dir, '..', 'worker', 'index.ts'));
 	expect(existsSync(String(toml.main))).toBe(true);
