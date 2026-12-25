@@ -188,6 +188,23 @@ Outputs tell people apart by `id` alone. `by` is `{"id":111}` in `wait`, in `--o
 
 Each choice runs `--on-answer` without a decider. `by` names that person and `answer` holds the latest choice. Two choices within a few seconds can share one run: `answer` holds the later one and `votes` the earlier. Only the decider's choice runs `--on-answer` with a decider.
 
+`createChat`, the CLI and MCP tools refuse any group message mentioning anyone outside `users` and the bot. Telegram turns every `@name` into a mention of the matching account. The refusal has code `shape`, exits 1 and stops before anything is sent or stored. The check covers `send`, `ask`, `edit` and `close` bodies in `markdown`, `html` and `blocks`, plus file captions. `--dry-run` reports it too. Core `render` and `renderEdit` check no mentions.
+
+| In a group | Result |
+| --- | --- |
+| `@name` matching a username of `users` or the bot (any case) | sent |
+| any other `@name`, including `@scope/package` | refused |
+| `[Dana](tg://user?id=111)`, `<a href="tg://user?id=111">Dana</a>` or a `text_mention` block for `users` or the bot | sent |
+| the same for another id | refused |
+| `@name` in inline code, a plain fenced code block or `https` link text | sent, mentions nobody |
+| `a@example.com`, or a name of 1, 2 or over 32 characters | sent, mentions nobody |
+
+The error lists each unknown name and the allowed usernames. Usernames come from `getChatMember`, one request per person with a 3 s deadline, only when text contains an `@name` other than the bot's. `getMe` gives the bot's id, plus its username when `botUsername` is missing. The message is refused with code `server` if Telegram does not identify a person or the bot.
+
+Spellings Telegram may read as mentions are refused. Writing `@name` in a plain fenced code block works when the fence starts the line and no earlier line disabled fenced blocks. The check trusts no later fenced code blocks in the message after `~~~`, a fence after a list marker such as `` 1. ```sh ``, or a fence after an HTML line in the same paragraph. Inline code such as `` `@scope/name` `` still works there. The check trusts no code for the rest of the message after a line starting with `<!--`. Other refused contexts are 4-space indented and quoted code blocks; inline code on a line starting with an HTML tag, in a paragraph after an HTML tag or comment that does not close on its line, or with an unpaired backtick up to that line in the paragraph; links with a title or parentheses in the address; image text; and bare URL paths. Captions are plain text, so code and links do not work there.
+
+`hook notification` breaks each `@name` in a group with an invisible character, so it mentions nobody.
+
 `hook permission-request` denies every request in a group and sends nothing: one person there could grant rights to another person's agent.
 
 ### In a program

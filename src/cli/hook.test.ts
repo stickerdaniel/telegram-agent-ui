@@ -402,3 +402,14 @@ test('in a group a permission is denied for both clients and nothing is sent', a
 	expect(decision(long.out)).toEqual(denied(/private chat only/));
 	expect(at.server.calls('sendRichMessage')).toEqual([]);
 });
+
+test('in a group the text of a notification mentions nobody', async () => {
+	const at = await machine();
+	await writeConfig(at.env, { ...CONFIG, chat: GROUP, users: [111, 112], apiUrl: at.server.url }, TOKEN);
+	const base = isRecord(CLAUDE_NOTIFICATION) ? CLAUDE_NOTIFICATION : {};
+	const result = await spawn(at, ['hook', 'notification', '--client', 'claude'], JSON.stringify({ ...base, notification_type: 'permission_prompt', message: 'Install @effect/ui?' })).result();
+	expect(result.code).toBe(0);
+	const body = JSON.stringify(at.server.calls('sendRichMessage')[0]?.payload.rich_message);
+	expect(body).toContain('effect');
+	expect(body).not.toContain('@effect');
+});

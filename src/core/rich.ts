@@ -16,7 +16,7 @@ const isTelegramUser = (value: unknown): value is Fields =>
 	optional(isTrue)(value.added_to_attachment_menu);
 const isDateTimeFormat = (value: unknown): value is string => isString(value) && /^(r|w?[dD]?[tT]?)$/.test(value);
 
-const WRAPS: Record<string, string | undefined> = {
+export const WRAPS: Record<string, string | undefined> = {
 	bold: undefined,
 	italic: undefined,
 	underline: undefined,
