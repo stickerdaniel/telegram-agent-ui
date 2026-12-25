@@ -5,7 +5,8 @@ import { choice, text } from './builders.ts';
 import { parseQuestion } from './parse.ts';
 import { reduce } from './reduce.ts';
 import { mergeLabels } from './labels.ts';
-import { bodyLike } from './render.ts';
+import { bodyLike, renderEdit } from './render.ts';
+import { GROUP } from '../telegram/fake-server.ts';
 import { type Body, type CallClass, defaultLabels, type Labels, type Question, type QuestionEvent, ShapeError } from './types.ts';
 
 const choiceSpec = choice({ markdown: 'Which way?' }, [{ label: 'Rebase', tab: 'Rebase' }, { label: 'Merge' }, { label: 'Close' }], { view: VIEW });
@@ -17,6 +18,9 @@ const inViewOpen = states(inViewSpec).open;
 
 const stored = (question: Question, change: Record<string, unknown>): unknown =>
 	Object.fromEntries(Object.entries({ ...structuredClone(question), ...change }).filter(([, value]) => value !== undefined));
+
+const VOTE = { by: { id: 112, name: 'Eli' }, answer: { kind: 'choice', index: 1, label: 'B' }, at: NOW } as const;
+const voting = step(step(undefined, { type: 'ask', spec: choice({ markdown: 'Which?' }, [{ label: 'A' }, { label: 'B' }], { decider: USER }), ref: REF, chat: CHAT, allow: [USER, 112] }), { type: 'sent', sent: { chat: CHAT, message: MESSAGE, files: [], ref: REF } });
 
 describe('parseQuestion', () => {
 	test('returns every question of the fixtures unchanged', () => {
@@ -74,6 +78,16 @@ describe('parseQuestion', () => {
 		['an answer in the view with a tab named twice', stored(inViewOpen, { spec: { ...inViewSpec, answer: { ...inViewSpec.answer, options: [{ label: 'A', tab: 'A' }, { label: 'B', tab: 'A' }] } } })],
 		['an open question that owes its closed binding', stored(inViewOpen, { bindingOwed: true })],
 		['a debt of the closed binding that is not true', stored(states(inViewSpec).closed, { bindingOwed: false })],
+		['a vote without a decider', stored(open, { votes: [VOTE] })],
+		['a vote of the decider', stored(voting, { votes: [{ ...VOTE, by: { id: USER } }] })],
+		['a vote of somebody who may not answer', stored(voting, { votes: [{ ...VOTE, by: { id: 113 } }] })],
+		['a vote beside the answer of the same person', stored(answered, { chat: GROUP, sent: { ...sentFor(answered), chat: GROUP }, allow: [USER, 112], votes: [{ ...VOTE, by: { id: USER } }] })],
+		['names of other people than those who may answer', stored(voting, { people: [{ id: USER, name: 'Dana' }, { id: 113, name: 'Eli' }] })],
+		['a recommended option the question lacks', stored(voting, { recommended: 7 })],
+		['two votes of one person', stored(voting, { votes: [VOTE, VOTE] })],
+		['a vote for an option the question lacks', stored(voting, { votes: [{ ...VOTE, answer: { ...VOTE.answer, index: 7 } }] })],
+		['an empty list of votes', stored(voting, { votes: [] })],
+		['a decider who may not answer', stored(voting, { allow: [112] })],
 		['an answer in a place that is neither chat nor view', stored(inViewOpen, { spec: { ...inViewSpec, answer: { ...inViewSpec.answer, in: 'thread' } } })],
 	];
 	for (const [name, value] of fixtures) {
@@ -81,6 +95,23 @@ describe('parseQuestion', () => {
 			expect(parseQuestion(value)).toBeUndefined();
 		});
 	}
+
+	test('reads an answered group question that version 0.2.0 stored, and its edit shows who chose', () => {
+		const old = parseQuestion(stored(answered, { chat: GROUP, sent: { ...sentFor(answered), chat: GROUP }, allow: [USER, 112], by: { id: USER, name: 'Dana' } }));
+		if (!old) throw new Error('the stored question does not read');
+		expect(JSON.stringify(renderEdit(old, defaultLabels, 'probe_bot').payload.rich_message)).toContain('<td><b>Dana</b></td>');
+	});
+
+	test('keeps the votes of an open and of a decided question', () => {
+		const voted = step(voting, input(tap({ button: 1, id: 'v1', user: 112 })));
+		const decided = step(voted, input(tap({ button: 0, id: 'v2' })));
+		expect([voted.status, decided.status]).toEqual(['open', 'answered']);
+		for (const question of [voted, decided]) {
+			expect(question.votes).toMatchObject([{ by: { id: 112 }, answer: { index: 1 } }]);
+			expect(parseQuestion(JSON.parse(JSON.stringify(question)))).toEqual(question);
+		}
+		expect(parseQuestion({ ...JSON.parse(JSON.stringify(decided)), by: { id: 112 } })).toBeUndefined();
+	});
 
 	test('keeps well-formed rich blocks and a resolved body of the same form', () => {
 		const body: Body = {

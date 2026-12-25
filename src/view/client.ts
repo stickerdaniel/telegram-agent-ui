@@ -2,7 +2,7 @@ import { arrayOf, isInt, isNat, isRecord, isString } from '../core/check.ts';
 import { isUser } from '../core/guards.ts';
 import { viewUrl } from '../core/render.ts';
 import { CHOICE_ID, REF, VIEW_ID } from '../core/shape.ts';
-import type { Body, ChoiceBinding, HostRefusal, PreparedView, StoredChoice, ViewClient } from '../core/types.ts';
+import type { Body, ChoiceBinding, HostRefusal, PreparedView, ShownPick, StoredChoice, ViewClient } from '../core/types.ts';
 import { isChoiceComment, optionTabs } from './stored.ts';
 
 export const VIEW_TTL = { default: 7, most: 3650 } as const;
@@ -165,8 +165,8 @@ export function viewClient(config: ViewClientConfig): ViewClient {
 			return { kind: 'ok', id, url: viewUrl({ id, origin }), expiresAt };
 		},
 
-		async context(id: string, ref: string, body: Body, choice?: ChoiceBinding) {
-			const sent = JSON.stringify(choice ? { body, choice } : body);
+		async context(id: string, ref: string, body: Body, choice?: ChoiceBinding, picks: ShownPick[] = []) {
+			const sent = JSON.stringify(choice || picks.length > 0 ? { body, ...(choice ? { choice } : {}), ...(picks.length > 0 ? { picks } : {}) } : body);
 			const response = await late(() => request('PUT', `${viewPath(id)}/context/${encodeURIComponent(ref)}`, { body: sent, type: 'application/json' }));
 			if (response.status === 404) return { kind: 'missing' };
 			if (!response.ok) return refusal(response);

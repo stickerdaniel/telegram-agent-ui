@@ -122,11 +122,11 @@ async function expectPlaceholder(response: Response) {
 	expect(await response.text()).toBe(PLACEHOLDER_SVG);
 }
 
-test('GET /api/version names this version, the view formats, answers and roles, with the headers of every answer', async () => {
+test('GET /api/version names this version, the view formats, answers, roles, start and picks, with the headers of every answer', async () => {
 	const at = host();
 	const response = await at.handle(raw('GET /api/version HTTP/1.1\nHost: views.example.com'));
 	expect(response.status).toBe(200);
-	expect(await response.json()).toEqual({ version: VERSION, formats: [1, 'answers', 'roles'] });
+	expect(await response.json()).toEqual({ version: VERSION, formats: [1, 'answers', 'roles', 'start', 'picks'] });
 	const manifest: unknown = JSON.parse(readFileSync(join(import.meta.dir, '..', '..', 'package.json'), 'utf8'));
 	expect(VERSION).toBe((manifest as { version: string }).version);
 	for (const answer of [response, await at.handle(raw('GET /nothing HTTP/1.1\nHost: views.example.com'))]) {
@@ -779,5 +779,16 @@ test('a media read the host abandons cancels the opened media stream', async () 
 		expect((await handler(new Request(ORIGIN + path))).status).toBe(status);
 		await Bun.sleep(0);
 		expect(cancelled).toBe(1);
+	}
+});
+
+test('a context carries who chose to the opened view, and a pick of another shape is refused', async () => {
+	const at = host();
+	await publish(at);
+	const picks = [{ by: 'Dana', label: 'Compact' }, { by: '<b>Eli</b>', label: 'Wide', comment: 'More air' }];
+	expect((await putContext(at, 'ask1', { body: { markdown: 'Which?' }, picks })).status).toBe(200);
+	expect(await open(at, `v=${ID}&q=ask1`)).toMatchObject({ context: { markdown: 'Which?' }, picks });
+	for (const wrong of [{}, [{ by: 'Dana' }], [{ by: 112, label: 'Wide' }], [{ by: 'Dana', label: 'Wide', counts: true }], [{ by: 'Dana', label: 'Wide', comment: 'x'.repeat(2001) }], [{ by: 'Dana', label: 'Wide', id: 111 }]]) {
+		expect((await putContext(at, 'ask1', { body: { markdown: 'Which?' }, picks: wrong })).status).toBe(400);
 	}
 });

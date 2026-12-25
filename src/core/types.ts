@@ -12,7 +12,7 @@ export type Spec = {
 	silent?: boolean;
 };
 
-export type AnswerSpec = { type: 'choice'; options: Option[]; layout?: 'rows' | 'row'; once?: boolean; in?: 'chat' | 'view' } | { type: 'text'; once?: boolean };
+export type AnswerSpec = { type: 'choice'; options: Option[]; layout?: 'rows' | 'row'; once?: boolean; in?: 'chat' | 'view'; decider?: number } | { type: 'text'; once?: boolean };
 export type Option = { label: string; value?: string; style?: 'primary' | 'danger'; tab?: string };
 export type Attachment = { path: string; as?: 'photo' | 'video' | 'document'; caption?: string };
 
@@ -20,6 +20,8 @@ export type Sent = { chat: number; topic?: number; message: number; files: numbe
 
 export type Answer = { kind: 'choice'; index: number; label: string; value?: string; comment?: string } | { kind: 'text'; text: string };
 export type User = { id: number; name?: string };
+export type Vote = { by: User; answer: Extract<Answer, { kind: 'choice' }>; at: number };
+export type ShownPick = { by: string; label: string; comment?: string };
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 
 export type Question = {
@@ -35,6 +37,9 @@ export type Question = {
 	applied: string[];
 	shown: { want: number; done: number; failures: number; retryAt?: number; recheckAt?: number; error?: string };
 	delivery: { seq: number; attempts: number; error?: string };
+	votes?: Vote[];
+	people?: User[];
+	recommended?: number;
 	meta?: Json;
 	bindingOwed?: true;
 	createdAt: number;
@@ -64,7 +69,8 @@ export type StoredChoice = { key: string; view: string; ref: string; id: string;
 export type Handled =
 	| { kind: 'ignored' }
 	| { kind: 'stale'; reason: 'unknown' | 'closed' | 'forbidden' | 'repeat' }
-	| { kind: 'answered'; ref: string; seq: number; answer: Answer; by: User; at: number; previous?: Answer; meta?: Json };
+	| { kind: 'answered'; ref: string; seq: number; answer: Answer; by: User; at: number; previous?: Answer; votes?: Vote[]; meta?: Json }
+	| ({ kind: 'vote'; ref: string } & Vote);
 
 export type Call = { method: string; payload: Record<string, unknown>; files?: { field: string; path: string }[] };
 export type Step = { call: Call; role: 'body' | 'files' };
@@ -96,7 +102,7 @@ export type HostRefusal = { kind: 'refused'; reason: string; status?: number };
 
 export type ViewClient = {
 	put(prepared: PreparedView, options?: { id?: string; ttlDays?: number }): Promise<{ kind: 'ok'; id: string; url: string; expiresAt: number } | HostRefusal | { kind: 'uncertain'; id: string; reason: string }>;
-	context(id: string, ref: string, body: Body, choice?: ChoiceBinding): Promise<{ kind: 'ok' } | { kind: 'missing' } | HostRefusal>;
+	context(id: string, ref: string, body: Body, choice?: ChoiceBinding, picks?: ShownPick[]): Promise<{ kind: 'ok' } | { kind: 'missing' } | HostRefusal>;
 	has(id: string): Promise<{ kind: 'present'; tabs: string[]; options?: string[]; recommended?: string; expiresAt: number } | { kind: 'missing' } | HostRefusal>;
 	delete(id: string): Promise<{ kind: 'ok' } | { kind: 'missing' } | HostRefusal>;
 	version(): Promise<{ kind: 'ok'; formats: string[] } | HostRefusal>;
@@ -130,6 +136,8 @@ export type Labels = {
 	repeat: string;
 	closed: string;
 	unknown: string;
+	waiting: string;
+	voted: string;
 	forbidden: string;
 	question: string;
 	ack: string;
@@ -175,6 +183,8 @@ export const defaultLabels: Readonly<Labels> = Object.freeze({
 	repeat: 'Already answered',
 	closed: 'This question is closed',
 	unknown: 'This question is unknown',
+	waiting: 'Not yet',
+	voted: 'Your vote: {option}',
 	forbidden: 'You may not answer this question',
 	question: 'Question',
 	ack: '👍',

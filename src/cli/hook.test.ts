@@ -11,7 +11,7 @@ import { parseQuestion } from '../core/parse.ts';
 import { defaultLabels } from '../core/types.ts';
 import { fileStore } from '../store/file.ts';
 import { fetchCall } from '../telegram/fetch.ts';
-import { type FakeBotApi, fakeBotApi, TOKEN } from '../telegram/fake-server.ts';
+import { type FakeBotApi, fakeBotApi, GROUP, TOKEN } from '../telegram/fake-server.ts';
 
 setDefaultTimeout(240_000);
 
@@ -387,4 +387,18 @@ test('hook notification sends one message for agent_needs_input and for permissi
 	const sent = at.server.calls('sendRichMessage');
 	expect(sent).toHaveLength(2);
 	for (const call of sent) expect(call.payload).toMatchObject({ rich_message: { blocks: [{ type: 'paragraph', text: 'Claude needs your permission' }] } });
+});
+
+test('in a group a permission is denied for both clients and nothing is sent', async () => {
+	const at = await machine();
+	await writeConfig(at.env, { ...CONFIG, chat: GROUP, users: [111, 112], apiUrl: at.server.url }, TOKEN);
+	await listener(at);
+	for (const [client, input] of [['claude', CLAUDE_INPUT], ['codex', CODEX_INPUT]] as const) {
+		const refused = await hook(at, client, input, 5).result();
+		expect(refused.code).toBe(0);
+		expect(decision(refused.out)).toEqual(denied(/private chat only/));
+	}
+	const long = await hook(at, 'claude', { ...(isRecord(CLAUDE_INPUT) ? CLAUDE_INPUT : {}), tool_input: { command: 'x'.repeat(5_000) } }, 5).result();
+	expect(decision(long.out)).toEqual(denied(/private chat only/));
+	expect(at.server.calls('sendRichMessage')).toEqual([]);
 });

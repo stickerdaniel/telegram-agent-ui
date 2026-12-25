@@ -1,14 +1,16 @@
 import type { MessageOrigin } from '@grammyjs/types';
 import { arrayOf, isInt, isNat, isRecord, isString, optional } from '../core/check.ts';
-import type { Store } from '../core/types.ts';
+import { isUser } from '../core/guards.ts';
+import { isGroup } from '../core/people.ts';
+import type { Store, User } from '../core/types.ts';
 import { readRenewed, renew, spent } from '../chat/listener.ts';
 import { filesOf } from './inbound.ts';
 
 export type InboundFile = { id: string; name?: string; bytes?: number };
 
 export type Inbound =
-	| { kind: 'message'; message: number; text?: string; caption?: string; replyTo?: number; ref?: string; files: InboundFile[] }
-	| { kind: 'forward'; message: number; replyTo?: number; ref?: string; forwarded: { origin?: MessageOrigin; text?: string; caption?: string; links: string[]; files: InboundFile[] } };
+	| { kind: 'message'; message: number; by: User | null; text?: string; caption?: string; replyTo?: number; ref?: string; files: InboundFile[] }
+	| { kind: 'forward'; message: number; by: User | null; replyTo?: number; ref?: string; forwarded: { origin?: MessageOrigin; text?: string; caption?: string; links: string[]; files: InboundFile[] } };
 
 export type StoredMessage = { v: 1; chat: number; update: number; message: Inbound; attempts: number; error?: string };
 
@@ -23,16 +25,17 @@ const copyFiles = (files: InboundFile[]) => files.map((file) => ({ ...file }));
 const wordsOf = (value: Record<string, unknown>) => ({ ...(isString(value.text) ? { text: value.text } : {}), ...(isString(value.caption) ? { caption: value.caption } : {}) });
 const contextOf = (value: Record<string, unknown>) => ({ ...(isNat(value.replyTo) ? { replyTo: value.replyTo } : {}), ...(isString(value.ref) ? { ref: value.ref } : {}) });
 
-function parseInbound(found: unknown): Inbound | undefined {
+function parseInbound(found: unknown, chat: number): Inbound | undefined {
 	if (!isRecord(found) || !isNat(found.message) || !optional(isNat)(found.replyTo) || !optional(isString)(found.ref)) return undefined;
+	const by = isUser(found.by) ? { ...found.by } : isGroup(chat) ? null : { id: chat };
 	if (found.kind === undefined && found.forwarded !== undefined) {
 		const old = found.forwarded;
 		if (!isRecord(old) || !optional(isString)(old.text) || !optional(isString)(old.caption) || !arrayOf(isFile)(found.files)) return undefined;
-		return { kind: 'forward', message: found.message, ...contextOf(found), forwarded: { ...wordsOf(old), links: [], files: copyFiles(found.files) } };
+		return { kind: 'forward', message: found.message, by, ...contextOf(found), forwarded: { ...wordsOf(old), links: [], files: copyFiles(found.files) } };
 	}
 	if (found.kind === 'message' || found.kind === undefined) {
 		if (!optional(isString)(found.text) || !optional(isString)(found.caption) || !arrayOf(isFile)(found.files)) return undefined;
-		return { kind: 'message', message: found.message, ...wordsOf(found), ...contextOf(found), files: copyFiles(found.files) };
+		return { kind: 'message', message: found.message, by, ...wordsOf(found), ...contextOf(found), files: copyFiles(found.files) };
 	}
 	const forwarded = found.forwarded;
 	if (found.kind !== 'forward' || !isRecord(forwarded) || !isOrigin(forwarded.origin) || !optional(isString)(forwarded.text) || !optional(isString)(forwarded.caption)) return undefined;
@@ -40,6 +43,7 @@ function parseInbound(found: unknown): Inbound | undefined {
 	return {
 		kind: 'forward',
 		message: found.message,
+		by,
 		...contextOf(found),
 		forwarded: { origin: structuredClone(forwarded.origin), ...wordsOf(forwarded), links: [...forwarded.links], files: copyFiles(forwarded.files) },
 	};
@@ -47,7 +51,7 @@ function parseInbound(found: unknown): Inbound | undefined {
 
 export function parseStoredMessage(value: unknown): StoredMessage | undefined {
 	if (!isRecord(value) || value.v !== 1 || !isInt(value.chat) || !isNat(value.update) || !isNat(value.attempts) || !optional(isString)(value.error)) return undefined;
-	const message = parseInbound(value.message);
+	const message = parseInbound(value.message, value.chat);
 	if (!message) return undefined;
 	return { v: 1, chat: value.chat, update: value.update, message, attempts: value.attempts, ...(value.error !== undefined ? { error: value.error } : {}) };
 }
@@ -61,16 +65,16 @@ function linksOf(text: unknown, entities: unknown): string[] {
 	});
 }
 
-export function inbound(message: unknown, ref: string | undefined): Inbound | undefined {
+export function inbound(message: unknown, by: User | null, ref: string | undefined): Inbound | undefined {
 	if (!isRecord(message) || !isNat(message.message_id)) return undefined;
 	const replyTo = isRecord(message.reply_to_message) && isNat(message.reply_to_message.message_id) ? message.reply_to_message.message_id : undefined;
 	const context = { ...(replyTo !== undefined ? { replyTo } : {}), ...(ref !== undefined ? { ref } : {}) };
 	const files = filesOf(message).map(({ id, name, bytes }) => ({ id, ...(name !== undefined ? { name } : {}), ...(bytes !== undefined ? { bytes } : {}) }));
 	const origin = message.forward_origin;
-	if (origin === undefined) return { kind: 'message', message: message.message_id, ...wordsOf(message), ...context, files };
+	if (origin === undefined) return { kind: 'message', message: message.message_id, by, ...wordsOf(message), ...context, files };
 	if (!isOrigin(origin)) return undefined;
 	const links = [...linksOf(message.text, message.entities), ...linksOf(message.caption, message.caption_entities)];
-	return { kind: 'forward', message: message.message_id, ...context, forwarded: { origin: structuredClone(origin), ...wordsOf(message), links, files } };
+	return { kind: 'forward', message: message.message_id, by, ...context, forwarded: { origin: structuredClone(origin), ...wordsOf(message), links, files } };
 }
 
 function byMessage(a: string, b: string): number {

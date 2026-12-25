@@ -1,6 +1,6 @@
 import { arrayOf, isBool, isInt, isNat, isRecord, isString, oneOf, optional, storable } from './check.ts';
 import { isBlocks } from './rich.ts';
-import type { Answer, AnswerSpec, Attachment, Body, CallClass, Option, Question, Sent, Spec, User } from './types.ts';
+import type { Answer, AnswerSpec, Attachment, Body, CallClass, Option, Question, Sent, Spec, User, Vote } from './types.ts';
 
 export function isBody(value: unknown): value is Body {
 	if (!isRecord(value) || Object.keys(value).length !== 1) return false;
@@ -15,7 +15,7 @@ const isOption = (value: unknown): value is Option =>
 function isAnswerSpec(value: unknown): value is AnswerSpec {
 	if (!isRecord(value) || !optional(isBool)(value.once)) return false;
 	if (value.type === 'text') return true;
-	return value.type === 'choice' && arrayOf(isOption)(value.options) && optional(oneOf('rows', 'row'))(value.layout) && optional(oneOf('chat', 'view'))(value.in);
+	return value.type === 'choice' && arrayOf(isOption)(value.options) && optional(oneOf('rows', 'row'))(value.layout) && optional(oneOf('chat', 'view'))(value.in) && optional(isInt)(value.decider);
 }
 
 const isAttachment = (value: unknown): value is Attachment =>
@@ -48,6 +48,8 @@ export function isAnswer(value: unknown): value is Answer {
 }
 
 export const isUser = (value: unknown): value is User => isRecord(value) && isInt(value.id) && optional(isString)(value.name);
+
+export const isVote = (value: unknown): value is Vote => isRecord(value) && isUser(value.by) && isAnswer(value.answer) && value.answer.kind === 'choice' && isNat(value.at);
 
 export const isShown = (value: unknown): value is Question['shown'] =>
 	isRecord(value) && isNat(value.want) && isNat(value.done) && isNat(value.failures) && optional(isNat)(value.retryAt) && optional(isNat)(value.recheckAt) && optional(isString)(value.error);

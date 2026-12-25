@@ -130,7 +130,7 @@ const views = viewClient({ origin: `http://127.0.0.1:${hostServer.address().port
 const put = await views.put(ready.prepared);
 assert.equal(put.kind, 'ok');
 assert.deepEqual(await views.has(put.id), { kind: 'present', tabs: ['Notes'], expiresAt: put.expiresAt });
-assert.deepEqual(await views.version(), { kind: 'ok', formats: ['1', 'answers', 'roles'] });
+assert.deepEqual(await views.version(), { kind: 'ok', formats: ['1', 'answers', 'roles', 'start', 'picks'] });
 assert.deepEqual(await views.choices(), { kind: 'ok', choices: [] });
 assert.deepEqual(await views.context(put.id, 'node4', { markdown: 'Ship it?' }), { kind: 'ok' });
 const shown = await viewHost(new Request(`https://views.example.com/api/view?v=${put.id}&q=node4`, { headers: { Authorization: `tma ${initData}` } }));
@@ -139,7 +139,7 @@ hostServer.close();
 
 const kv = { getWithMetadata: async () => ({ value: null, metadata: null }), put: async () => {}, delete: async () => {}, list: async () => ({ keys: [], list_complete: true }) };
 const version = await worker.fetch(new Request('https://views.example.com/api/version'), { VIEWS: kv, BOT_ID: '222', ALLOWED_USERS: '[111]', UPLOAD_KEY: 'upload-key-0123456789', MEDIA_KEY: 'media-key-0123456789' });
-assert.deepEqual((await version.json()).formats, [1, 'answers', 'roles']);
+assert.deepEqual((await version.json()).formats, [1, 'answers', 'roles', 'start', 'picks']);
 
 assert.deepEqual(
 	commands.map((command) => command.name),

@@ -1,6 +1,7 @@
 import { afterEach, expect, setSystemTime, test } from 'bun:test';
 import { Window } from 'happy-dom';
 import { mergeLabels } from '../core/labels.ts';
+import { groupViewUrl } from '../core/render.ts';
 import type { Labels } from '../core/types.ts';
 import { BOT, ID, launchKey, MEDIA, MEDIA_KEY, memoryStorage, ORIGIN, UPLOAD_KEY, USER } from './fixtures.ts';
 import { viewClient } from './client.ts';
@@ -40,7 +41,7 @@ const NOTES_AND_MOCK = {
 async function openShell(
 	path: string,
 	hidden = (key: string, read: number) => key === `c:${ID}:ask1` && read === 1,
-	options: { binding?: unknown; body?: unknown; expiresAt?: number; initData?: string; diff?: boolean; client?: { platform: string; version: string }; published?: { media: { type: string; bytes: Uint8Array<ArrayBuffer> }[]; tabs: unknown[] }; labels?: Partial<Labels> } = {},
+	options: { binding?: unknown; picks?: unknown; body?: unknown; expiresAt?: number; initData?: string; diff?: boolean; client?: { platform: string; version: string }; published?: { media: { type: string; bytes: Uint8Array<ArrayBuffer> }[]; tabs: unknown[] }; labels?: Partial<Labels> } = {},
 ) {
 	const published = options.published ?? NOTES_AND_MOCK;
 	const memory = memoryStorage({ hidden });
@@ -53,7 +54,7 @@ async function openShell(
 	const media = published.media.map(({ type, bytes }) => ({ type, size: bytes.byteLength }));
 	expect((await upload(`/api/view/${ID}`, JSON.stringify({ generation: 'g1', expiresAt, media, view }))).status).toBe(200);
 	const body = options.body ?? { markdown: 'Ship **it**?' };
-	expect((await upload(`/api/view/${ID}/context/ask1`, JSON.stringify(options.binding ? { body, choice: options.binding } : body))).status).toBe(200);
+	expect((await upload(`/api/view/${ID}/context/ask1`, JSON.stringify(options.binding || options.picks ? { body, choice: options.binding, picks: options.picks } : body))).status).toBe(200);
 
 	const window = new Window({ url: `${ORIGIN}${path}#tgWebAppData=x`, settings: { disableIframePageLoading: true, disableJavaScriptFileLoading: true, disableCSSFileLoading: true } });
 	windows.push(window);
@@ -87,7 +88,7 @@ async function openShell(
 		const scripted = url.startsWith('/api/answer') ? answers.shift() : undefined;
 		if (scripted !== undefined) return Response.json({ error: 'scripted' }, { status: scripted });
 		const response = await handle(new Request(new URL(url, ORIGIN).href, init));
-		if (!lost) return response;
+		if (!lost || !url.startsWith('/api/answer')) return response;
 		lost = false;
 		throw new TypeError('Load failed');
 	};
@@ -392,6 +393,26 @@ test('on a bound tab the view shows Choose and with changes for its option; an u
 	expect(hintOf(plain.document)).toBeNull();
 });
 
+test('a start parameter names the view, the tab and the question, and v in the address wins over it', async () => {
+	for (const label of ['Entwürfe: größer 🧭', 'Mock']) {
+		const published = { media: [], tabs: ['Notes', label].map((name) => ({ label: name, content: { markdown: name } })) };
+		const binding = { ...BINDING, options: [{ index: 0, label: 'Keep notes', tab: 'Notes' }, { index: 1, label: 'Use mock', tab: label }] };
+		const start = new URL(groupViewUrl('probe_bot', ID, 'ask1', label)).searchParams.get('startapp') ?? '';
+		const shell = await openShell('/', () => false, { published, binding, initData: await launch({ start }) });
+		(await button(shell.document, 'Choose Use mock')).click();
+		await until(() => hintOf(shell.document) === labels.chosen);
+		expect(shell.requests[0]).toBe(`/api/view?v=${ID}&q=ask1`);
+	}
+	const message = await openShell('/', () => false, { initData: await launch({ start: ID }) });
+	await until(() => message.document.querySelector('#tabs'));
+	expect(message.requests[0]).toBe(`/api/view?v=${ID}`);
+	const addressed = await openShell(`/?v=${ID}`, () => false, { initData: await launch({ start: `${'B'.repeat(22)}-------ask1` }) });
+	await until(() => addressed.document.querySelector('#tabs'));
+	expect(addressed.requests[0]).toBe(`/api/view?v=${ID}`);
+	const other = await openShell('/', () => false, { initData: await launch({ start: 'probe-0123456789abcdef-' }) });
+	expect(other.document.getElementById('view')?.textContent).toBe(labels.viewOutside);
+});
+
 test('a tap on Choose posts the choice with the launch data and no comment, shows labels.chosen and closes', async () => {
 	const shell = await openShell(`/?v=${ID}&q=ask1&t=Mock`, () => false, { binding: BINDING });
 	(await button(shell.document, 'Choose Use mock')).click();
@@ -426,6 +447,20 @@ test('with changes takes a comment that Cancel drops and the submit stores trimm
 	await until(() => shell.app.calls.at(-1) === 'close');
 	expect(await shell.views.choices()).toMatchObject({ kind: 'ok', choices: [{ index: 1, ref: 'ask1', comment: 'Darker header, no logo' }] });
 	expect(posts(shell.requests)).toHaveLength(1);
+});
+
+test('the view shows who chose above its buttons, as text alone, also when the question shows late', async () => {
+	const picks = [{ by: 'Dana', label: 'Use mock' }, { by: '<img src=x>**Eli**', label: 'Keep notes', comment: '<b>Shorter</b>\n[list](https://example.com)' }];
+	const lines = ['Dana: Use mock', '<img src=x>**Eli**: Keep notes, “<b>Shorter</b>\n[list](https://example.com)”'];
+	for (const hidden of [() => false, undefined]) {
+		const shell = await openShell(`/?v=${ID}&q=ask1`, hidden, { binding: BINDING, picks });
+		const section = await until(() => shell.document.querySelector('#picks'));
+		expect([...section.children].map((line) => line.textContent)).toEqual(lines);
+		expect(section.querySelectorAll('img, a')).toHaveLength(0);
+	}
+	const plain = await openShell(`/?v=${ID}&q=ask1`, () => false, { binding: BINDING });
+	await button(plain.document, 'Choose Keep notes');
+	expect(plain.document.querySelector('#picks')).toBeNull();
 });
 
 test('labels with {option} place the option name, and a label without it puts the name after it', async () => {
@@ -558,11 +593,11 @@ test.each([
 	}
 });
 
-test('a question stored again without a change takes the answer of an open tab, also when the question showed late', async () => {
+test('a question stored again with the pick of somebody else takes the answer of an open tab, also when the question showed late', async () => {
 	for (const hidden of [() => false, undefined]) {
 		const shell = await openShell(`/?v=${ID}&q=ask1&t=Mock`, hidden, { binding: BINDING });
 		await button(shell.document, 'Choose Use mock');
-		expect(await shell.views.context(ID, 'ask1', { markdown: 'Ship **it**?' }, { ...BINDING, expiresAt: Date.now() + 60_000 })).toMatchObject({ kind: 'ok' });
+		expect(await shell.views.context(ID, 'ask1', { markdown: 'Ship **it**?' }, { ...BINDING, expiresAt: Date.now() + 60_000 }, [{ by: 'Eli', label: 'Keep notes' }])).toMatchObject({ kind: 'ok' });
 		(await button(shell.document, 'Choose Use mock')).click();
 		await until(() => hintOf(shell.document) !== null);
 		expect(hintOf(shell.document)).toBe(labels.chosen);

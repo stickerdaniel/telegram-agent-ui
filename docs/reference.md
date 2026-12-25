@@ -68,7 +68,7 @@ telegram-agent-ui init
 telegram-agent-ui listen --on-answer 'my-router' --meta-key session
 ```
 
-Only updates of the configured chat from a user of the config's `users` reach a command; any other update is counted, and `info` shows the count as `updates.refused`. A tap of another user on a question still gets the toast `You may not answer this question`, and a question keeps the users it was asked with. A message for `--on-message` is `{ kind: 'message', message, text?, caption?, replyTo?, ref?, files }`, or for a forward `{ kind: 'forward', message, replyTo?, ref?, forwarded: { origin, text?, caption?, links, files } }`: a forward's words, links and files sit under `forwarded` alone, and a forward never answers a question.
+Only updates of the configured chat from a user of the config's `users` reach a command; any other update is counted, and `info` shows the count as `updates.refused`. A tap of another user on a question still gets the toast `You may not answer this question`, and a question keeps the users it was asked with. A message for `--on-message` is `{ kind: 'message', message, by, text?, caption?, replyTo?, ref?, files }`, or for a forward `{ kind: 'forward', message, by, replyTo?, ref?, forwarded: { origin, text?, caption?, links, files } }`: a forward's words, links and files sit under `forwarded` alone, and a forward never answers a question. `by` is the sender, `{ id, name? }` as in an answer; for a forward it is the person who forwarded. An item that an older version stored in a group has `by: null`: its sender is unknown.
 
 `--on-update` is for a program that keeps its own reading of Telegram. Its command gets every update of the chat as Telegram sent it, `{ key, epoch, updateId, update, handled }`, where `handled` says what the listener did with it: an answer, a repeat, a stale tap, `ignored`, or `{ error }` for a shape it could not read. With it the listener also asks for edits and reactions. Each update is stored before the listener moves on, so the command gets it at least once under one `key`: `up:m:<chat>:<message id>` for a message, `up:c:<callback query id>` for a tap, and `up:u:<epoch>:<update id>` for an edit or a reaction. The epoch rises whenever the update ids start over: after 6 days without an update, and when the Bot API URL changes. Taps run in a lane of their own, up to 4 commands at once with a 10 s deadline, so a hanging command never holds a tap back; everything else runs one command at a time with a 30 s deadline, in the order of the update ids. A command that fails is retried after 30 s, doubling to 10 minutes, without holding back the updates after it; `info` lists it after 5 failures. An exit 0 means that the program stored the update.
 
@@ -134,11 +134,63 @@ telegram-agent-ui view put \
 
 The view puts A, B, C before the options in order, colours the letter of the recommended one and opens there; a comparison shows its label alone. Every tab has a role or none has. A question answered in such a view has its options in the order of the view, and `--replace` keeps that order while the question is open. The view host must list the format `roles`: an older one needs `view deploy` first. A view without roles shows its labels as they are.
 
-`ask --answer-in view` moves the pick into the view: each option binds the tab of its label, the message carries the view button alone, and the bottom of the view shows `Choose` with the option of the open tab and `with changes`, which takes a comment of up to 2000 characters. The answer carries that comment as `comment`. The view host stores the pick, and the listener applies it within about 3 s, plus up to 60 s while Cloudflare KV shows a new key. After the pick the view button turns green and reads `✓` and the option. Before the message goes out, the view host must list the format `answers`, show every bound tab and store the question with its options; otherwise `ask` sends nothing and exits 7. Such a question closes when its view expires. Once it is closed, by `close` or by its expiry, the view hides these buttons and takes no pick. Telegram's own control at the top closes a view.
+`ask --answer-in view` moves the pick into the view: each option binds the tab of its label, the message carries the view button alone, and the bottom of the view shows `Choose` with the option of the open tab and `with changes`, which takes a comment of up to 2000 characters. The answer carries that comment as `comment`. The view host stores the pick, and the listener applies it within about 3 s, plus up to 60 s while Cloudflare KV shows a new key. The view button turns green and reads `✓` and the option after a pick, but stays unchanged in a group of 2 or more `users` because the message shows the picks. Before the message goes out, the view host must list the format `answers`, show every bound tab and store the question with its options; otherwise `ask` sends nothing and exits 7. Such a question closes when its view expires. Once it is closed, by `close` or by its expiry, the view hides these buttons and takes no pick. Telegram's own control at the top closes a view.
 
 A view lives 7 days, `--ttl <days>` up to 3650. `--replace <id>` publishes under an earlier view's id, so its sent buttons open the new view, and warns for each earlier tab label that is missing. A tab that an open question answered in the view binds stays: a replacement without it is refused, and so is one that expires before such a question. `--raw` shows each page tab as its file has it, without the theme's colours, font and body margin. `--script` runs each page tab as a normal web page with scripts. `--dry-run` prints the files and the roots and uploads nothing. `view delete <id>` removes a view. `view context <id> --ref <ref> <file.md>` puts a Markdown question of up to 32,768 characters above the tabs of the view for a message that opens the view with that ref, except for an open question answered in that view, and `view status <id>` prints its tab labels, its options with the recommended one, and its expiry, or `missing: true`.
 
 A view opens only with launch data signed by Telegram for an allowed user within the last 24 hours. A view stays open until its own expiry. A view takes answers for 24 hours after opening. It asks the user to reopen it from the chat after that. The host refuses answers from open tabs once the publisher replaces the view (`--replace`) or edits the question (`edit`). Each tab asks the user to reopen it. An answer given to the text before an `edit` is dropped, and the question stays open. An answer given before a `--replace` counts, on Cloudflare KV also one given up to 60 s after it. When Telegram refuses an `edit`, the message keeps its old text and the view shows the new one. A typed comment for an option stays when the tab changes, sending fails, or the view expires. A `Try again` button appears on no network, a 20-second timeout, or a host error. This covers loads, images, videos, and answers. The view shows no button and says why when it is deleted or an image or video fails after one retry while the host responds. An image or video address lasts 24 hours after the view opens. Each page runs in a sandboxed frame of its own origin. It cannot read launch data or press answer buttons. HTML pages load `https:` images, stylesheets, fonts and media. Markdown tabs load `https:` images. Pages without `--script` run no code. `view put` refuses `<script>`, `on...` or `javascript:` in them and names `--script`. `--script` pages work as normal web pages. They run `<script>`, modules, `https:` and runtime scripts, `on...` handlers and `javascript:` addresses. `fetch`, `alert`, `confirm`, copying and fullscreen work. `localStorage` and `sessionStorage` work, starting empty each load. Reloads restore the page. Theme changes keep the page, typed text and scroll position. `--raw` pages ignore the theme. `--script` pages can send content to any host. They hold author code and show outside text as text. A pill, a tap in the outer quarter of a page, or a left or right key jumps to the next tab at once and wraps when a view has several tabs. A left or right key scrolls a focused wide block, such as a table or code, and jumps to the next tab once the block is at its end. A swipe moves through the tabs. A tap on a link, a control or a selection stays with the page. Links, `window.open` and GET forms open through Telegram. `mailto:` and `tel:` open the phone's app, or copy or show the address. `<a download>` links, even from scripts, open the system share sheet for `data:` or `blob:` files on iPhone and iPad, or save them on computers. A line below the page shows addresses that cannot open. Page scripts handle POST forms, or that line says they cannot be sent. Every page follows the shown page's vertical position as a share of its main scroll range. `telegram-agent-ui/view/handler` holds `createViewHandler`, the host as a function from a `Request` to a `Response` over a storage of `get`, `put`, `delete` and `list`, for any runtime with the Fetch API; `telegram-agent-ui/worker` is that function on Cloudflare KV.
+
+### In a group
+
+`chat` in the config takes the group id. `users` lists the people whose taps, replies and picks count. `createChat` takes the bot's username as `botUsername` for group view links.
+
+Set the bot's main Mini App once in @BotFather: `/mybots`, the bot, `Bot Settings`, `Configure Mini App`, `Enable Mini App`, then the view host origin. Group view buttons do not open the view without it. `info` prints `miniApp` under `viewHost` in a group, and `view deploy` prints it at the top level: `true`, `false`, or `null` if Telegram does not answer. `next` says what remains, also after the view host moves to another origin.
+
+```sh
+telegram-agent-ui info
+# {..., "viewHost":{"origin":"https://telegram-agent-ui-222.<you>.workers.dev","miniApp":false,"next":"Views open from the group once a person sets the Mini App in @BotFather: ..."}}
+```
+
+The view host must list the `start` and `picks` formats. `send` and `ask` refuse `--view` in a group and exit 7 with an older view host. The view host uses `users` from its last `view deploy`.
+
+`ask --decider <user id>` names one of `users` whose choice answers the question. Each choice answers without a decider. Library `choice` and `yesNo` and MCP `ask_question` take `decider`. Text questions take none.
+
+Group view buttons link to `https://t.me/<bot>?startapp=<start parameter>`, since Telegram opens `web_app` buttons in private chats only. The start parameter holds at most 61 characters: view id, picked tab key and question ref. Telegram asks each person to accept its Mini App terms before their first linked view opens.
+
+A question with options shows a table below its body when `users` has 2 or more people. Each option has a row listing who picked it. `⭐` marks the option the view recommends. Comments appear below their option, cut at 200 characters. The `Not yet` row lists who has not picked.
+
+| Option | Picked by |
+| --- | --- |
+| **Compact** | **Eli** |
+| “A little less space below” | |
+| **Wide** ⭐ | |
+| Not yet | Dana |
+
+Each person's last choice stays in the table. Choices can change until `close`. `--once` ends the question on the first answer. Votes on a decider's question answer nothing.
+
+`ask` exits 3 for any question with options in a group of 2 or more `users`, with or without a decider, while an older `listen` runs. That version keeps one choice for everyone. Restart `listen` to fix it.
+
+`close` puts the result text first, then the picked options with their people, then the folded question. `✓` marks the decider's option. It marks the option every picker chose when no decider is set. No option gets `✓` when picks differ. The result text names the outcome.
+
+Names are plain text of at most 32 characters. Two people with the same Telegram name look the same in the message. Names come from `getChatMember` before the first choice, one request per person when the question is asked, with a 3 s deadline. Telegram guarantees that answer only to a group admin bot. The `Not yet` row is omitted if any person lacks a name.
+
+The question goes out without the table if the table does not fit the message or Telegram refuses it. `labels.waiting` replaces `Not yet`. `createChat` sends the table with the question. Core `render` returns the body alone. `renderEdit` adds the table.
+
+Views show one line per person above the buttons, like `Eli: Compact` with the comment after. Picks lag up to 60 s while Cloudflare KV holds prior state.
+
+```sh
+telegram-agent-ui ask --decider 111 -o Compact -o Wide question.md
+telegram-agent-ui wait k7q2m4xa
+# {"status":"answered","answer":{"kind":"choice","index":1,"label":"Wide"},"by":{"id":111},"votes":[{"by":{"id":112},"answer":{"kind":"choice","index":0,"label":"Compact","comment":"More air"},"at":1794908513000}],"listener":{"alive":true}}
+```
+
+Outputs tell people apart by `id` alone. `by` is `{"id":111}` in `wait`, in `--on-answer` and `--on-message` items, and in `handled` of `--on-update`. `update` holds the name as Telegram sent it. `votes` lists the last choice of everyone except `by`, in `wait` (also while `pending` with a decider) and in `--on-answer` items. A non-decider's comment appears beside `by.id` in `votes` and in `handled` of `--on-update`, never in `answer`.
+
+Each choice runs `--on-answer` without a decider. `by` names that person and `answer` holds the latest choice. Two choices within a few seconds can share one run: `answer` holds the later one and `votes` the earlier. Only the decider's choice runs `--on-answer` with a decider.
+
+`hook permission-request` denies every request in a group and sends nothing: one person there could grant rights to another person's agent.
+
+### In a program
 
 `telegram-agent-ui/view` holds the publisher's side: `prepareView(input, { roots })` reads and checks a view without a request, and `viewClient({ origin, uploadKey })` publishes it. `createChat({ ..., viewOrigin, views: viewClient(...) })` stores each question's body for its view and refuses an option's `tab` that the view lacks. `listen({ ..., views })` applies the picks made in views. `telegram-agent-ui/files` holds `readPublishable(paths, { roots })`, which opens each file once, checks it on its handle and reads it from that handle.
 
