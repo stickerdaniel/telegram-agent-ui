@@ -68,13 +68,6 @@ screenshots on Telegram.
 Delete the screenshots you sent me on Telegram.
 ```
 
-`secret ask` opens a one-time form for a password or token. `secret run` passes the value to a command without showing it to the chat or the agent ([Secrets](docs/reference.md#secrets)):
-
-```text
-Ask me on Telegram for the staging registry token,
-then log in and push the image.
-```
-
 ## Approve tool calls on Telegram
 
 `hook init` writes the hook into Claude Code or Codex settings. The hook sends permission prompts to Telegram: tool name and input with `Allow` and `Deny`. Oversized calls get a Telegram note without buttons: Claude Code asks in the terminal and Codex denies them. Unanswered prompts are denied after 570 s, before the harness cancels the hook at 600 s.

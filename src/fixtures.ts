@@ -1,3 +1,4 @@
+import { join } from 'node:path';
 import type { Update } from '@grammyjs/types';
 import send from '../facts/records/01-send-rich-with-keyboard.json';
 import unchanged from '../facts/records/02-edit-unchanged.json';
@@ -13,6 +14,7 @@ export const REF = 'probe001';
 export const MESSAGE = 632;
 export const ORIGIN = 'https://views.example.com';
 export const VIEW = 'AAAAAAAAAAAAAAAAAAAAAA';
+export const CLIP = join(import.meta.dir, 'core', 'testdata', 'plain.mp4');
 
 const [recordedTap, recordedReply] = human as Update[];
 if (!recordedTap?.callback_query?.message || !recordedReply?.message?.reply_to_message) throw new Error('facts/records/09-human-updates.json lost its tap or reply');
