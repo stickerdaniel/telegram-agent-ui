@@ -146,7 +146,7 @@ assert.equal((await relaying(new Request('https://views.example.com/secret/state
 
 assert.deepEqual(
 	commands.map((command) => command.name),
-	['init', 'info', 'send', 'edit', 'ask', 'wait', 'close', 'pick', 'view put', 'view delete', 'view context', 'view status', 'view deploy', 'listen', 'fetch', 'react', 'topic create', 'topic icons', 'topic icon', 'secret ask', 'secret wait', 'secret forget', 'hook permission-request', 'hook notification', 'hook init', 'mcp init'],
+	['init', 'info', 'send', 'edit', 'ask', 'wait', 'close', 'delete', 'pick', 'view put', 'view delete', 'view context', 'view status', 'view deploy', 'listen', 'fetch', 'react', 'topic create', 'topic icons', 'topic icon', 'secret ask', 'secret wait', 'secret forget', 'hook permission-request', 'hook notification', 'hook init', 'mcp init'],
 );
 assert.deepEqual(Object.values(EXIT), [1, 2, 3, 4, 5, 6, 7]);
 const bin = join(dirname(fileURLToPath(import.meta.url)), '..', 'dist', 'cli', 'bin.js');
@@ -183,7 +183,7 @@ writeFileSync(
 const holdEnv = { ...process.env, NODE_OPTIONS: [process.env.NODE_OPTIONS, `--import=${pathToFileURL(hold).href}`].filter(Boolean).join(' ') };
 const owner = spawnSync(process.execPath, ['--input-type=module', '-e', `import { runShell } from ${JSON.stringify(shell)}; void runShell(${JSON.stringify(`echo started > ${startedFile}; sleep 59`)}, {}, ${deadline}); process.kill(process.pid, 'SIGKILL');`], { env: holdEnv, timeout: 30_000 });
 assert.equal(owner.signal, 'SIGKILL');
-const alive = () => spawnSync('pgrep', ['-f', `supervise.js ${deadline}`]).status === 0;
+const alive = () => spawnSync('pgrep', ['-f', `supervise.js ${deadline}`], { env: { ...process.env, LC_ALL: 'C' } }).status === 0;
 for (const until = Date.now() + 60_000; alive() && !existsSync(startedFile) && Date.now() < until; ) await new Promise((resolve) => setTimeout(resolve, 50));
 assert.equal(alive(), false);
 assert.equal(existsSync(heldFile), true);
@@ -195,7 +195,7 @@ const memory = new Client({ name: 'node', version: '1.0.0' });
 await memory.connect(clientSide);
 assert.deepEqual(
 	(await memory.listTools()).tools.map((tool) => tool.name),
-	['get_status', 'send_message', 'edit_message', 'ask_question', 'get_answer', 'close_question', 'publish_view', 'fetch_file'],
+	['get_status', 'send_message', 'edit_message', 'ask_question', 'get_answer', 'close_question', 'delete_messages', 'publish_view', 'fetch_file'],
 );
 await memory.close();
 const stdio = new Client({ name: 'node', version: '1.0.0' });

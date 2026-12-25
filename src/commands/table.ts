@@ -142,10 +142,23 @@ function viewHost(session: Session, view: string | undefined): { view?: string }
 	return { view };
 }
 
-async function tabsOf(views: ViewClient, view: string): Promise<string[]> {
+async function tabsOf(views: ViewClient, view: string): Promise<{ tabs: string[]; options?: string[] }> {
 	const found = await views.has(view).catch(() => undefined);
-	return found?.kind === 'present' ? found.tabs : [];
+	return found?.kind === 'present' ? found : { tabs: [] };
 }
+
+const named = (labels: string[]) => labels.map((label) => `"${label}"`).join(', ');
+
+/** The warning for options that match no tab of a view with several, unless every tab only shows something. */
+const optionsWarning = ({ tabs, options }: { tabs: string[]; options?: string[] }, asked: Option[]): Warning[] =>
+	tabs.length < 2 || options?.length === 0 || asked.some((option) => option.tab !== undefined)
+		? []
+		: [
+				{
+					code: 'options-not-tabs',
+					message: `no option is a tab of the view, and its tabs are ${named(tabs)}. A view holds one decision: its options carry the labels of its tabs, and a tab that only shows something has the role comparison. Ask each further decision as a question of its own, with a view of its own`,
+				},
+			];
 
 const boundTabs = (question: Question): string[] => (question.spec.answer.type === 'choice' ? question.spec.answer.options.flatMap((option) => (option.tab === option.label ? [option.label] : [])) : []);
 
@@ -364,6 +377,12 @@ const ask = command({
 			schema: { anyOf: [{ type: 'string' }, { type: 'object', properties: { label: { type: 'string' }, tab: { type: 'string' } }, required: ['label'], additionalProperties: false }] },
 			cli: { short: 'o', flag: 'option', label: 'option', text: true },
 		},
+		{
+			name: 'recommend',
+			type: 'string',
+			description: 'The label of the option you recommend. Its button is blue, and a question to several people marks it with a star. A view whose tab is recommended sets it by itself.',
+			cli: { label: 'option' },
+		},
 		{ name: 'once', type: 'boolean', description: 'Forbids a correction after the first answer.' },
 		{
 			name: 'decider',
@@ -405,15 +424,12 @@ const ask = command({
 					{ label: labels.no, value: 'no' },
 				]
 			: given.filter(isOptionInput).map((item) => (isString(item) ? { label: item } : { label: item.label, ...(item.tab !== undefined ? { tab: item.tab } : {}) }));
-		const named = entries.map((entry) => entry.label);
-		const tabs = held
-			? boundTabs(held)
-			: inView
-				? named
-				: kind === 'choice' && input.view !== undefined && !input.dryRun
-					? await tabsOf(viewsOf(session), input.view)
-					: [];
-		const options = entries.map((entry) => (entry.tab === undefined && tabs.includes(entry.label) ? { ...entry, tab: entry.label } : entry));
+		if (input.recommend !== undefined && !entries.some((entry) => entry.label === input.recommend)) return failed({ error: 'usage', message: `--recommend names one of the options, and "${input.recommend}" is none` });
+		const shown = !held && !inView && kind === 'choice' && input.view !== undefined && !input.dryRun ? await tabsOf(viewsOf(session), input.view) : undefined;
+		const tabs = held ? boundTabs(held) : inView ? entries.map((entry) => entry.label) : (shown?.tabs ?? []);
+		const options = entries.map((entry) => ({ ...entry, ...(entry.tab === undefined && tabs.includes(entry.label) ? { tab: entry.label } : {}), ...(entry.label === input.recommend ? { recommended: true as const } : {}) }));
+		const unmatched = shown ? optionsWarning(shown, options) : [];
+		if (input.strict && unmatched[0]) return failed({ error: 'refused', code: 'shape', message: `strict: ${unmatched[0].message}` });
 		const spec =
 			kind === 'text'
 				? text(body, extras)
@@ -426,7 +442,7 @@ const ask = command({
 			...(input.strict ? { strict: true } : {}),
 			...(input.dryRun ? { dryRun: true } : {}),
 		});
-		if (outcome.kind === 'ok' || outcome.kind === 'dry') report(context, outcome.warnings);
+		if (outcome.kind === 'ok' || outcome.kind === 'dry') report(context, [...unmatched, ...outcome.warnings]);
 		const next = outcome.kind === 'ok' ? await nextOf(session, outcome.ref) : 'wait';
 		return fromOutcome(outcome, (result) => (result.kind === 'dry' ? dry(result, session) : { ref: result.ref ?? null, status: result.status ?? 'pending', next }));
 	},
@@ -466,6 +482,34 @@ const close = command({
 	},
 });
 
+const deleteCommand = command({
+	name: 'delete',
+	description:
+		'Deletes messages that this bot sent, by their ids. It cannot be undone, and Telegram allows it for 48 hours after the send. If one of them is from somebody else or is a question that is not closed, it deletes none. Prints { deleted, missing }: missing lists the ids of messages that are gone already or that the bot cannot see.',
+	tool: 'delete_messages',
+	params: [
+		{ name: 'dryRun', type: 'boolean', description: 'Checks who sent each message, not its age.' },
+		{
+			name: 'messages',
+			type: 'integer',
+			many: true,
+			required: true,
+			description: 'The ids of the messages, as send printed them: message for the text, and files for its files, each a message of its own. close prints them for a question under sent.',
+			cli: { positional: true, label: 'message id' },
+		},
+	],
+	async run(input, context) {
+		const { chat } = await openSession(context);
+		const outcome = await chat.delete(input.messages, input.dryRun ? { dryRun: true } : {});
+		if (outcome.kind === 'refused' || outcome.kind === 'uncertain') return fromOutcome(outcome, () => ({}));
+		const { kind, ...result } = outcome;
+		if (outcome.kind !== 'partial') return done(kind === 'dry' ? { dryRun: true, ...result } : result);
+		const message = outcome.failed.map((left) => `message ${left.message} was not deleted: ${left.reason}`).join(', ');
+		if (outcome.failed.every((left) => left.class === 'refused')) return failed({ error: 'refused', code: 'server', message, ...result });
+		return failed({ error: 'uncertain', message: `${message}. Run delete again with the same ids: it skips what is gone`, ...result });
+	},
+});
+
 const pick = command({
 	name: 'pick',
 	description:
@@ -474,7 +518,7 @@ const pick = command({
 		{ name: 'ref', type: 'string', required: true, description: 'The ref of the question.', cli: { positional: true } },
 		{ name: 'option', type: 'string', description: 'The label of the option, exactly as ask got it.', cli: { short: 'o', label: 'label' } },
 		{ name: 'user', type: 'integer', description: 'The id of the person, one of the users who may answer the question. A question with one such user needs none.', cli: { label: 'user id' } },
-		{ name: 'comment', type: 'string', description: `What the person said about the option: 1 to ${LIMITS.comment} characters.`, cli: { label: 'text' } },
+		{ name: 'comment', type: 'string', description: `The change the person wants to the option: 1 to ${LIMITS.comment} characters. Leave out a remark that asks for no change.`, cli: { label: 'text' } },
 		{ name: 'clear', type: 'boolean', description: 'Takes the entered choice of the person out. A choice the person made stays.' },
 	],
 	async run(input, context) {
@@ -831,6 +875,7 @@ export const commands: readonly Command[] = [
 	ask,
 	wait,
 	close,
+	deleteCommand,
 	pick,
 	viewPut,
 	viewDelete,

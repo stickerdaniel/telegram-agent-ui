@@ -145,6 +145,8 @@ const HIDDEN: Body[] = [
 	{ markdown: `\`x\n_@${'a'.repeat(32)}_` },
 	{ markdown: '````md\n```\n@Fadi\n```\n```\n`@Fadi`' },
 	{ markdown: '<-@Fadi.example>' },
+	{ markdown: String.raw`\<owner:@j\_smith\>` },
+	{ markdown: String.raw`\<owner:@dana\_x\>` },
 	{ markdown: '.<pre\n\nm</pre> <b\nx="`"> @Fadi ` z' },
 	{ markdown: '<!x\n\n`@Fadi`' },
 	{ markdown: 'a <https://example.com/`> @Fadi ` z' },

@@ -61,6 +61,22 @@ body { background: var(--background); color: var(--foreground); font: 16px/1.5 s
 #view { display: flex; flex-direction: column; box-sizing: border-box; height: 100%; padding: calc(var(--tg-safe-area-inset-top, 0px) + var(--tg-content-safe-area-inset-top, 0px)) calc(var(--tg-safe-area-inset-right, 0px) + var(--tg-content-safe-area-inset-right, 0px)) calc(var(--tg-safe-area-inset-bottom, 0px) + var(--tg-content-safe-area-inset-bottom, 0px)) calc(var(--tg-safe-area-inset-left, 0px) + var(--tg-content-safe-area-inset-left, 0px)); }
 .title { flex: none; margin: 12px 16px 0; font-size: 18px; line-height: 1.3; }
 .context { overflow-wrap: anywhere; }
+.context :is(p, ul, ol, blockquote, pre, table, details, h1, h2, h3, h4, h5, h6) { margin: 8px 0; }
+.context :is(ul, ol) { padding-left: 22px; }
+.context :is(h1, h2, h3, h4, h5, h6) { font-size: 17px; line-height: 22px; }
+.context blockquote { padding: 4px 10px; border-left: 3px solid var(--choice-primary); border-radius: 5px; background: color-mix(in srgb, var(--choice-primary) 14%, transparent); }
+.context .link { color: color-mix(in srgb, var(--choice-primary) 70%, var(--secondary-foreground)); text-decoration: none; }
+.context pre { padding: 8px 10px; border-radius: 8px; background: color-mix(in srgb, var(--choice-primary) 14%, transparent); }
+.context table { border-collapse: collapse; }
+.context :is(th, td) { padding: 4px 10px; border: 1px solid color-mix(in srgb, var(--secondary-foreground) 24%, transparent); text-align: left; }
+.context th { text-align: center; }
+.context li > :is(p, ul, ol) { margin: 0; }
+.task { margin-left: -18px; list-style: none; }
+sub, sup { line-height: 0; }
+.context hr { border: 0; border-top: 1px solid color-mix(in srgb, var(--secondary-foreground) 24%, transparent); }
+.context mark { background: color-mix(in srgb, #f7c948 45%, transparent); color: inherit; }
+.context :is(blockquote, details, li) > :first-child { margin-top: 0; }
+.context :is(blockquote, details, li) > :last-child { margin-bottom: 0; }
 .context > :first-child { margin-top: 0; }
 .context > :last-child { margin-bottom: 0; }
 .context .plain { white-space: pre-wrap; }
@@ -109,6 +125,10 @@ pre, code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-si
 .wide { overflow-x: auto; }
 .markdown table { border-collapse: collapse; }
 .markdown th, .markdown td { padding: 6px 10px; border: 1px solid var(--border); text-align: left; }
+:is(th, td).left { text-align: left; }
+:is(th, td).center { text-align: center; }
+:is(th, td).right { text-align: right; }
+summary { cursor: pointer; }
 .markdown hr { border: 0; border-top: 1px solid var(--border); }
 .link { color: var(--ring); text-decoration: underline; cursor: pointer; }
 .muted { color: var(--muted-foreground); }
@@ -282,7 +302,7 @@ function resolveMedia(text, urls) {
 }
 
 // The elements the shell draws typed content with. Any other tag draws nothing.
-var TAGS = ['p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'strong', 'em', 'del', 'code', 'pre', 'blockquote', 'ul', 'ol', 'li', 'hr', 'table', 'thead', 'tbody', 'tr', 'th', 'td', 'br', 'div', 'span', 'a', 'img'];
+var TAGS = ['p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'strong', 'em', 'del', 'code', 'pre', 'blockquote', 'ul', 'ol', 'li', 'hr', 'table', 'thead', 'tbody', 'tr', 'th', 'td', 'br', 'div', 'span', 'a', 'img', 'u', 'mark', 'sub', 'sup', 'details', 'summary'];
 
 // The media indexes of a Markdown tab's map from image destination to index, each once.
 function mapIndexes(map) {
@@ -335,6 +355,105 @@ function addressText(href) {
 	return href.length > 200 ? href.slice(0, 200) + '\u2026' : href;
 }
 
+// The HTML tags Telegram draws, each with the element the shell draws for it.
+var HTML = {
+	b: 'strong', strong: 'strong', i: 'em', em: 'em', cite: 'em', u: 'u', ins: 'u', s: 'del', strike: 'del', del: 'del', code: 'code', mark: 'mark', sub: 'sub', sup: 'sup', a: 'a', br: 'br', 'tg-spoiler': 'span', 'tg-time': 'span',
+	p: 'p', footer: 'p', h1: 'h1', h2: 'h2', h3: 'h3', h4: 'h4', h5: 'h5', h6: 'h6', pre: 'pre', hr: 'hr', ul: 'ul', ol: 'ol', li: 'li', blockquote: 'blockquote', aside: 'blockquote', details: 'details', summary: 'summary', table: 'table', tr: 'tr', th: 'th', td: 'td',
+};
+var HTML_BLOCK = /^ {0,3}<(p|footer|h[1-6]|pre|hr|ul|ol|blockquote|aside|details|table)(?=[\s>\/])/i;
+var ENTITIES = { lt: '<', gt: '>', amp: '&', quot: '"', apos: "'", nbsp: '\u00a0', hellip: '\u2026', mdash: '\u2014', ndash: '\u2013', lsquo: '\u2018', rsquo: '\u2019', ldquo: '\u201c', rdquo: '\u201d' };
+function tagsIn() { return /<(\/?)([a-z][a-z0-9-]*)((?:"[^"]*"|'[^']*'|[^"'<>])*)>/gi; }
+
+function decoded(text) {
+	return text.replace(/&(?:#x([\da-f]{1,6})|#(\d{1,7})|([a-z]{2,6}));/gi, function (whole, hex, decimal, name) {
+		if (name) return Object.prototype.hasOwnProperty.call(ENTITIES, name) ? ENTITIES[name] : whole;
+		var code = hex ? parseInt(hex, 16) : Number(decimal);
+		return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : whole;
+	});
+}
+
+// The node of an HTML tag with its children. A link the shell may not open is a span.
+function htmlNode(name, attributes, children) {
+	if (name === 'a') {
+		var href = /(?:^|\s)href\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"']+))/i.exec(attributes);
+		var link = href && pageLink(decoded(href[1] || href[2] || href[3] || ''));
+		return link ? linkNode(link, children) : { t: 'span', c: children };
+	}
+	var node = { t: HTML[name], c: name === 'details' ? paragraphs(children) : children };
+	var align = (name === 'th' || name === 'td') && /(?:^|\s)align\s*=\s*["']?(left|center|right)\b/i.exec(attributes);
+	if (align) node.k = align[1].toLowerCase();
+	if (name === 'details' && /(?:^|\s)open(?=$|[\s=])/i.test(attributes)) node.open = true;
+	return name === 'table' ? { t: 'div', k: 'wide', c: [node] } : node;
+}
+
+// HTML as nodes. A tag Telegram does not draw leaves its content.
+function htmlNodes(html) {
+	var stack = [{ c: [] }];
+	var tags = tagsIn();
+	var at = 0;
+	var found;
+	function put(node) { stack[stack.length - 1].c.push(node); }
+	function write(text) {
+		var plain = stack.some(function (open) { return open.name === 'a' || open.name === 'code' || open.name === 'pre'; });
+		(plain ? [text] : linked(text)).forEach(put);
+	}
+	function close(depth) {
+		while (stack.length > depth) {
+			var done = stack.pop();
+			put(htmlNode(done.name, done.attributes, done.c));
+		}
+	}
+	while ((found = tags.exec(html))) {
+		if (found.index > at) write(decoded(html.slice(at, found.index)));
+		at = tags.lastIndex;
+		var name = found[2].toLowerCase();
+		if (!Object.prototype.hasOwnProperty.call(HTML, name)) continue;
+		if (name === 'br' || name === 'hr') { put({ t: name }); continue; }
+		if (!found[1]) { stack.push({ name: name, attributes: found[3], c: [] }); continue; }
+		for (var depth = stack.length - 1; depth > 0; depth--) if (stack[depth].name === name) { close(depth); break; }
+	}
+	if (at < html.length) write(decoded(html.slice(at)));
+	close(1);
+	return stack[0].c;
+}
+
+var INLINE = ['strong', 'em', 'u', 'del', 'code', 'mark', 'sub', 'sup', 'a', 'br', 'span', 'img'];
+
+// Nodes with each run of text and inline elements between two blocks as a paragraph.
+function paragraphs(nodes) {
+	var out = [];
+	var run = [];
+	function end() {
+		if (run.some(function (node) { return typeof node !== 'string' || !blank(node); })) out.push({ t: 'p', c: run });
+		run = [];
+	}
+	nodes.forEach(function (node) {
+		if (typeof node === 'string' || INLINE.indexOf(node.t) > -1) run.push(node);
+		else { end(); out.push(node); }
+	});
+	end();
+	return out;
+}
+
+// The HTML element that opens at text[i] as { name, attributes, inner, start, end }, or null for a tag Telegram does not draw or one that never closes.
+function elementAt(text, i) {
+	var tags = tagsIn();
+	tags.lastIndex = i;
+	var first = tags.exec(text);
+	if (!first || first.index !== i || first[1]) return null;
+	var name = first[2].toLowerCase();
+	if (!Object.prototype.hasOwnProperty.call(HTML, name)) return null;
+	var start = tags.lastIndex;
+	if (name === 'br' || name === 'hr') return { name: name, attributes: '', inner: '', start: start, end: start };
+	var found;
+	for (var depth = 1; (found = tags.exec(text));) {
+		if (found[2].toLowerCase() !== name) continue;
+		depth += found[1] ? -1 : 1;
+		if (depth === 0) return { name: name, attributes: first[3], inner: text.slice(start, found.index), start: start, end: tags.lastIndex };
+	}
+	return null;
+}
+
 // [label](target) at text[i], with nested brackets and parentheses, or null.
 function linkAt(text, i) {
 	var depth = 0;
@@ -360,11 +479,11 @@ function linkAt(text, i) {
 	return { label: text.slice(i + 1, j), href: target, end: k + 1 };
 }
 
-// *em*, _em_, **strong**, __strong__ or ~~del~~ at text[i], or null.
+// *em*, _em_, **strong**, __strong__, ~~del~~, ==mark== or ||spoiler|| at text[i], or null.
 function emphasisAt(text, i) {
 	var mark = text.charAt(i);
 	var double = text.charAt(i + 1) === mark;
-	if (mark === '~' && !double) return null;
+	if ('~=|'.indexOf(mark) > -1 && !double) return null;
 	var delimiter = double ? mark + mark : mark;
 	var open = i + delimiter.length;
 	if (open >= text.length || /\s/.test(text.charAt(open))) return null;
@@ -378,11 +497,33 @@ function emphasisAt(text, i) {
 		if (!double && text.charAt(close + 1) === mark) { close++; continue; }
 		break;
 	}
-	return { tag: mark === '~' ? 'del' : double ? 'strong' : 'em', inner: text.slice(open, close), end: close + delimiter.length };
+	return { tag: { '~': 'del', '=': 'mark', '|': 'span' }[mark] || (double ? 'strong' : 'em'), inner: text.slice(open, close), end: close + delimiter.length };
 }
 
-// Inline Markdown as nodes: a string is a text node, { t, c } an element. Raw HTML stays text.
-function markdownInline(text) {
+// An address, an e-mail or a mention that Telegram links by itself.
+var BARE = /^(?:((?:https?:\/\/|t\.me\/)[^\s<>]*[^\s<>.,:;!?'")\]*_~|])|([\w.+-]+@[\w-]+(?:\.[\w-]+)+)|@([A-Za-z]\w{2,31})(?!\w))/i;
+function bareAt(text, i) {
+	var found = (i === 0 || !/[\w@\/.]/.test(text.charAt(i - 1))) && BARE.exec(text.slice(i, i + 2048));
+	var link = found && pageLink(found[1] ? found[1] : found[2] ? 'mailto:' + found[2] : 'https://t.me/' + found[3]);
+	return link ? { node: linkNode(link, [found[0]]), end: i + found[0].length } : null;
+}
+
+// Text with its addresses, e-mails and mentions as links.
+function linked(text) {
+	var out = [];
+	var at = 0;
+	for (var i = 0, found; i < text.length; i++) {
+		if (!(found = bareAt(text, i))) continue;
+		if (i > at) out.push(text.slice(at, i));
+		out.push(found.node);
+		at = found.end;
+		i = at - 1;
+	}
+	return at < text.length ? out.concat(text.slice(at)) : out;
+}
+
+// Inline Markdown as nodes: a string is a text node, { t, c } an element. A tag Telegram does not draw stays text.
+function markdownInline(text, inLink) {
 	var out = [];
 	var buffer = '';
 	var i = 0;
@@ -421,20 +562,42 @@ function markdownInline(text) {
 			var auto = pageLink(found[1]);
 			if (auto) { push(linkNode(auto, [found[1]])); i += found[0].length; continue; }
 		}
+		if (ch === '<' && (found = elementAt(text, i))) {
+			push(found.name === 'br' || found.name === 'hr' ? { t: found.name } : htmlNode(found.name, found.attributes, markdownInline(found.inner, inLink || found.name === 'a')));
+			i = found.end;
+			continue;
+		}
+		if (ch === '&' && (found = /^&#?\w{1,8};/.exec(rest))) {
+			buffer += decoded(found[0]);
+			i += found[0].length;
+			continue;
+		}
 		if (ch === '!' && text.charAt(i + 1) === '[' && (found = linkAt(text, i + 1))) {
 			push({ t: 'img', src: found.href, alt: found.label });
 			i = found.end;
 			continue;
 		}
+		if (ch === '[' && (found = /^\[\^([^\]\s]+)\]/.exec(rest))) {
+			push({ t: 'sup', c: [found[1]] });
+			i += found[0].length;
+			continue;
+		}
+		if (ch === '$' && (found = /^\$(?!\s)([^$\n]*[^\s$\\])\$(?!\d)/.exec(rest))) {
+			push({ t: 'code', c: [found[1]] });
+			i += found[0].length;
+			continue;
+		}
+		if (!inLink && (found = bareAt(text, i))) { push(found.node); i = found.end; continue; }
+		if (ch === '<' && (found = /^<\/([a-z][a-z0-9-]*)\s*>/i.exec(rest)) && Object.prototype.hasOwnProperty.call(HTML, found[1].toLowerCase())) { i += found[0].length; continue; }
 		if (ch === '[' && (found = linkAt(text, i))) {
 			var link = pageLink(found.href);
-			var label = markdownInline(found.label);
+			var label = markdownInline(found.label, true);
 			push(link ? linkNode(link, label) : { t: 'span', c: label });
 			i = found.end;
 			continue;
 		}
-		if ((ch === '*' || ch === '_' || ch === '~') && (found = emphasisAt(text, i))) {
-			push({ t: found.tag, c: markdownInline(found.inner) });
+		if ('*_~=|'.indexOf(ch) > -1 && (found = emphasisAt(text, i))) {
+			push({ t: found.tag, c: markdownInline(found.inner, inLink) });
 			i = found.end;
 			continue;
 		}
@@ -449,12 +612,16 @@ var ITEM = /^( {0,3})([-*+]|(\d{1,9})[.)])\s+(.*)$/;
 var RULE = /^ {0,3}([-*_])(\s*\1){2,}\s*$/;
 var FENCE = /^ {0,3}(\x60{3,}|~{3,})/;
 var HEADING = /^ {0,3}(#{1,6})\s+(.*?)(\s+#+)?\s*$/;
+var UNDERLINE = /^ {0,3}([=-])\1*\s*$/;
 var QUOTE = /^ {0,3}>/;
 var SEPARATOR = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
 
+// A table cell, with its side as a class. Telegram centres a header without one.
+function cellNode(tag, children, side) { return side ? { t: tag, k: String(side), c: children } : { t: tag, c: children }; }
+
 function blank(line) { return /^\s*$/.test(line); }
 function tableAt(lines, i) { return i + 1 < lines.length && lines[i].indexOf('|') > -1 && lines[i + 1].indexOf('|') > -1 && SEPARATOR.test(lines[i + 1]); }
-function startsBlock(lines, i) { var line = lines[i]; return FENCE.test(line) || HEADING.test(line) || QUOTE.test(line) || RULE.test(line) || ITEM.test(line) || tableAt(lines, i); }
+function startsBlock(lines, i) { var line = lines[i]; return FENCE.test(line) || HEADING.test(line) || QUOTE.test(line) || RULE.test(line) || ITEM.test(line) || HTML_BLOCK.test(line) || tableAt(lines, i); }
 // The cells of a table row; an escaped pipe stays in its cell.
 function cells(line) {
 	var text = line.trim().replace(/^\|/, '').replace(/\|$/, '');
@@ -467,9 +634,10 @@ function cells(line) {
 	return out.map(function (cell) { return cell.trim(); });
 }
 
-// Block Markdown as nodes: headings, fenced code, quotes, lists, tables, rules and paragraphs.
-function markdownBlocks(source) {
-	var lines = String(source).replace(/\r\n?/g, '\n').split('\n').map(function (line) {
+// Block Markdown as nodes: headings, fenced code, quotes, lists, tables, rules, HTML blocks and paragraphs.
+// As in Telegram, an HTML block is HTML alone up to the next blank line, and Markdown again after it.
+function markdownBlocks(text) {
+	var lines = String(text).replace(/\r\n?/g, '\n').split('\n').map(function (line) {
 		return line.replace(/^\t+/, function (tabs) { return '    '.repeat(tabs.length); });
 	});
 	var out = [];
@@ -493,9 +661,21 @@ function markdownBlocks(source) {
 			continue;
 		}
 		if (RULE.test(line)) { out.push({ t: 'hr' }); i++; continue; }
+		if (HTML_BLOCK.test(line)) {
+			var source = lines.slice(i).join('\n').replace(/^ +/, '');
+			if ((found = elementAt(source, 0))) {
+				var gap = source.search(/\n[ \t]*(\n|$)/);
+				if (gap < 0) gap = source.length;
+				if (found.end > gap) out.push(htmlNode(found.name, found.attributes, paragraphs(htmlNodes(source.slice(found.start, gap))).concat(markdownBlocks(source.slice(gap, found.start + found.inner.length)))));
+				else out = out.concat(paragraphs(htmlNodes(source.slice(0, gap))));
+				lines = source.slice(Math.max(found.end, gap)).split('\n');
+				i = 0;
+				continue;
+			}
+		}
 		if (QUOTE.test(line)) {
 			var quoted = [];
-			while (i < lines.length && QUOTE.test(lines[i])) quoted.push(lines[i++].replace(/^ {0,3}> ?/, ''));
+			while (i < lines.length && (QUOTE.test(lines[i]) || (!blank(lines[i]) && !blank(quoted[quoted.length - 1]) && !startsBlock(lines, i)))) quoted.push(lines[i++].replace(/^ {0,3}> ?/, ''));
 			out.push({ t: 'blockquote', c: markdownBlocks(quoted.join('\n')) });
 			continue;
 		}
@@ -519,19 +699,24 @@ function markdownBlocks(source) {
 					if (startsBlock(lines, i)) break;
 					body.push(lines[i++]);
 				}
+				var box = /^\[([ xX])\]\s+/.exec(body[0]);
+				if (box) body[0] = (box[1] === ' ' ? '\u2610 ' : '\u2611 ') + body[0].slice(box[0].length);
 				var inner = markdownBlocks(body.join('\n'));
-				list.c.push({ t: 'li', c: inner.length === 1 && inner[0].t === 'p' ? inner[0].c : inner });
+				list.c.push(Object.assign({ t: 'li', c: inner.length === 1 && inner[0].t === 'p' ? inner[0].c : inner }, box ? { k: 'task' } : {}));
 				if (i < lines.length && blank(lines[i])) break;
 			}
 			out.push(list);
 			continue;
 		}
+		if ((found = /^ {0,3}\$\$\s*(.*?)\s*\$\$\s*$/.exec(line))) { out.push({ t: 'pre', c: [{ t: 'code', c: [found[1]] }] }); i++; continue; }
+		if ((found = /^ {0,3}\[\^([^\]\s]+)\]:\s*(.*)$/.exec(line))) { out.push({ t: 'p', c: [{ t: 'sup', c: [found[1]] }, ' '].concat(markdownInline(found[2])) }); i++; continue; }
 		if (tableAt(lines, i)) {
 			var head = cells(line);
+			var sides = cells(lines[i + 1]).map(function (mark) { return /:$/.test(mark) ? (/^:/.test(mark) ? 'center' : 'right') : /^:/.test(mark) ? 'left' : undefined; });
 			var rows = [];
 			i += 2;
 			while (i < lines.length && !blank(lines[i]) && lines[i].indexOf('|') > -1) rows.push(cells(lines[i++]));
-			var cell = function (tag) { return function (text) { return { t: tag, c: markdownInline(text) }; }; };
+			var cell = function (tag) { return function (text, at) { return cellNode(tag, markdownInline(text), sides[at]); }; };
 			out.push({ t: 'div', k: 'wide', c: [{ t: 'table', c: [
 				{ t: 'thead', c: [{ t: 'tr', c: head.map(cell('th')) }] },
 				{ t: 'tbody', c: rows.map(function (row) { return { t: 'tr', c: row.map(cell('td')) }; }) },
@@ -540,7 +725,8 @@ function markdownBlocks(source) {
 		}
 		var paragraph = [line];
 		i++;
-		while (i < lines.length && !blank(lines[i]) && !startsBlock(lines, i)) paragraph.push(lines[i++]);
+		while (i < lines.length && !blank(lines[i]) && !UNDERLINE.test(lines[i]) && (!startsBlock(lines, i) || /^ {0,3}(?!1[.)])\d+[.)]\s/.test(lines[i]))) paragraph.push(lines[i++]);
+		if (i < lines.length && (found = UNDERLINE.exec(lines[i]))) { out.push({ t: found[1] === '=' ? 'h1' : 'h2', c: markdownInline(paragraph.join('\n')) }); i++; continue; }
 		out.push({ t: 'p', c: markdownInline(paragraph.join('\n')) });
 	}
 	return out;
@@ -564,30 +750,63 @@ function galleryItems(gallery, urls) {
 	});
 }
 
-// The words of a rich text value: a string, a list, or an object with text.
-function richText(value) {
-	if (typeof value === 'string') return value;
-	if (Array.isArray(value)) return value.map(richText).join('');
-	if (value && typeof value === 'object') return richText(value.text);
-	return '';
+var RICH = { bold: 'strong', italic: 'em', underline: 'u', strikethrough: 'del', code: 'code', marked: 'mark', subscript: 'sub', superscript: 'sup' };
+
+// A rich text value as nodes: a string, a list, or an object with text.
+function richNodes(value) {
+	if (typeof value === 'string') return value.split('\n').flatMap(function (line, i) { return (i > 0 ? [{ t: 'br' }] : []).concat(line === '' ? [] : [line]); });
+	if (Array.isArray(value)) return value.flatMap(richNodes);
+	if (!value || typeof value !== 'object') return [];
+	if (value.type === 'mathematical_expression') return [{ t: 'code', c: [String(value.expression)] }];
+	var children = richNodes(value.text);
+	if (Object.prototype.hasOwnProperty.call(RICH, value.type)) return [{ t: RICH[value.type], c: children }];
+	var href = { url: value.url, email_address: 'mailto:' + value.email_address, phone_number: 'tel:' + value.phone_number, mention: 'https://t.me/' + value.username }[value.type];
+	var link = href && pageLink(String(href));
+	return link ? [linkNode(link, children)] : children;
 }
 
-// A blocks body as one paragraph of plain text per block, depth first.
-function blocksText(blocks) {
-	var out = [];
-	(Array.isArray(blocks) ? blocks : []).forEach(function (block) {
-		if (!block || typeof block !== 'object') return;
-		var parts = [];
-		if (block.summary) parts.push(richText(block.summary));
-		if (block.text) parts.push(richText(block.text));
-		if (Array.isArray(block.cells)) block.cells.forEach(function (row) {
-			parts.push((Array.isArray(row) ? row : []).map(function (cell) { return cell ? richText(cell.text) : ''; }).join(' | '));
-		});
-		if (parts.length > 0) out.push({ t: 'p', c: [parts.join('\n')] });
-		out = out.concat(blocksText(block.blocks));
-		(Array.isArray(block.items) ? block.items : []).forEach(function (item) { if (item) out = out.concat(blocksText(item.blocks)); });
-	});
-	return out;
+function plainWords(value) {
+	if (Array.isArray(value)) return value.map(plainWords).join('');
+	return typeof value === 'string' ? value : value && typeof value === 'object' ? plainWords(value.text) : '';
+}
+
+function listNode(items) {
+	var numbered = items.some(function (item) { return item.value !== undefined || item.type !== undefined || /^\d/.test(String(item.label || '')); });
+	var list = { t: numbered ? 'ol' : 'ul', c: items.map(function (item) {
+		var inner = blocksNodes(item.blocks);
+		var content = inner.length === 1 && inner[0].t === 'p' ? inner[0].c : inner;
+		if (!item.has_checkbox) return { t: 'li', c: content };
+		var box = item.is_checked ? '\u2611 ' : '\u2610 ';
+		return { t: 'li', k: 'task', c: typeof content[0] === 'string' ? [box + content[0]].concat(content.slice(1)) : [box].concat(content) };
+	}) };
+	if (numbered && items[0].value > 1) list.start = items[0].value;
+	return list;
+}
+
+function blockNode(block) {
+	var text = richNodes(block.text);
+	if (block.type === 'heading') return { t: 'h' + Math.min(6, Math.max(1, Number(block.size) || 1)), c: text };
+	if (block.type === 'pre') return { t: 'pre', c: [{ t: 'code', c: [plainWords(block.text)] }] };
+	if (block.type === 'divider') return { t: 'hr' };
+	if (block.type === 'mathematical_expression') return { t: 'pre', c: [{ t: 'code', c: [String(block.expression)] }] };
+	if (block.type === 'blockquote' || block.type === 'expandable_blockquote') return { t: 'blockquote', c: (Array.isArray(block.blocks) ? blocksNodes(block.blocks) : text).concat(creditOf(block)) };
+	if (block.type === 'pullquote') return { t: 'blockquote', c: text.concat(creditOf(block)) };
+	if (block.type === 'details') return Object.assign({ t: 'details', c: [{ t: 'summary', c: richNodes(block.summary) }].concat(blocksNodes(block.blocks)) }, block.is_open ? { open: true } : {});
+	if (Array.isArray(block.items) && block.items.length > 0) return listNode(block.items.filter(function (item) { return item && typeof item === 'object'; }));
+	if (Array.isArray(block.cells)) return { t: 'div', k: 'wide', c: [{ t: 'table', c: block.cells.map(function (row) {
+		return { t: 'tr', c: (Array.isArray(row) ? row : []).map(function (cell) { return cellNode(cell && cell.is_header ? 'th' : 'td', richNodes(cell && cell.text), cell && cell.align); }) };
+	}) }] };
+	if (Array.isArray(block.blocks)) return { t: 'div', c: blocksNodes(block.blocks) };
+	return text.length > 0 ? { t: 'p', c: text } : null;
+}
+
+function creditOf(block) {
+	return block.credit ? [{ t: 'em', c: richNodes(block.credit) }] : [];
+}
+
+// Telegram's blocks as nodes. A block without words, such as a photo or a map, draws nothing.
+function blocksNodes(blocks) {
+	return (Array.isArray(blocks) ? blocks : []).filter(function (block) { return block && typeof block === 'object'; }).map(blockNode).filter(function (node) { return node !== null; });
 }
 
 // The question of an old desk button as nodes: its text in paragraphs at each blank line, and each
@@ -631,12 +850,12 @@ function legacyTab(tabs, chosen) {
 	});
 }
 
-// A question's body as nodes: Markdown drawn, blocks as plain text, and HTML by htmlNodes.
-function contextNodes(body, htmlNodes) {
+// A question's body as nodes.
+function contextNodes(body) {
 	if (!body || typeof body !== 'object') return [];
 	if (typeof body.markdown === 'string') return markdownBlocks(body.markdown);
-	if (typeof body.html === 'string') return [{ t: 'p', c: htmlNodes(body.html) }];
-	return blocksText(body.blocks);
+	if (typeof body.html === 'string') return paragraphs(htmlNodes(body.html));
+	return blocksNodes(body.blocks);
 }
 `;
 
@@ -649,7 +868,7 @@ var AWAY = ${AWAY};
 var REQUEST = { shown: ${REQUEST.shown}, deadline: ${REQUEST.deadline} };
 var MEDIA_LIFE = ${MEDIA_URL_LIFE};
 var VARS = ${JSON.stringify(THEME_VARIABLES)};
-var CLASSES = ['wide', 'diff', 'add', 'del', 'hunk', 'meta', 'ctx', 'markdown', 'context', 'muted', 'plain'];
+var CLASSES = ['wide', 'diff', 'add', 'del', 'hunk', 'meta', 'ctx', 'markdown', 'context', 'muted', 'plain', 'task', 'left', 'center', 'right'];
 
 function data(id) {
 	try {
@@ -694,11 +913,12 @@ var mediaUntil = 0;
 var probes = {};
 // What each Try again button of a failed load runs, by the place it stands at.
 var failures = new Map();
-// The generation the host served, the tabs, their letters and the open one, the binding of the question once visible, and the state of a choice:
+// The generation the host served, its mark of the question shown, the tabs, their letters and the open one, the binding of the question once visible, and the state of a choice:
 // sending while the host has not answered, done once it stored one, refused with the reason once the
 // question takes no more, unsent while the last tap has no answer, and the option, comment and
 // choice id of that tap, which the same choice sends again.
 var generation = '';
+var asked = '';
 var tabs = [];
 var letters = [];
 var current = 0;
@@ -767,7 +987,7 @@ function showPicks(list) {
 	section.id = 'picks';
 	section.append.apply(section, list.map(function (pick) {
 		var line = element('p');
-		line.append(element('b', '', pick.by), ': ' + pick.label + (pick.comment ? ', \u201c' + pick.comment + '\u201d' : ''));
+		line.append(element('b', '', pick.by), ': ' + (pick.comment ? named(labels.chooseChanged, pick.label) + ', \u201c' + pick.comment + '\u201d' : pick.label));
 		return line;
 	}));
 	hint.before(section);
@@ -812,7 +1032,7 @@ function choose(option, comment) {
 	sending = true;
 	forget();
 	bottom();
-	var url = '/api/answer?v=' + encodeURIComponent(viewId) + '&q=' + encodeURIComponent(ref) + '&n=' + option.index + '&c=' + pending.id + '&g=' + generation;
+	var url = '/api/answer?v=' + encodeURIComponent(viewId) + '&q=' + encodeURIComponent(ref) + '&n=' + option.index + '&c=' + pending.id + '&g=' + generation + '&t=' + asked;
 	io.fetch(url, { method: 'POST', headers: { Authorization: 'tma ' + initData }, body: comment }).then(function (response) {
 		sending = false;
 		if (response.ok) {
@@ -1112,17 +1332,7 @@ function openLink(node) {
 	else if (node.telegram) app.openTelegramLink(node.href);
 	else app.openLink(node.href);
 }
-// HTML as its text and its links, and nothing else of it.
-function htmlNodes(html) {
-	var nodes = function (parent) {
-		return Array.from(parent.childNodes).flatMap(function (child) {
-			if (child.nodeType === 3) return [child.data];
-			var link = child.nodeName === 'A' && pageLink(child.getAttribute('href') || '');
-			return link ? [linkNode(link, nodes(child))] : nodes(child);
-		});
-	};
-	return nodes(new DOMParser().parseFromString(html, 'text/html').body);
-}
+
 // A node of the Markdown, diff and context functions as DOM: text nodes and a fixed set of
 // elements. A link carries its address for a long press, and a tap opens it through Telegram, so
 // the shell never navigates. An image shows a destination of the tab's media map as its probed URL,
@@ -1149,6 +1359,7 @@ function build(node, images) {
 		});
 	}
 	if (node.t === 'ol' && node.start) made.start = node.start;
+	if (node.open) made.open = true;
 	(node.c || []).forEach(function (child) { made.append(build(child, images)); });
 	return made;
 }
@@ -1402,6 +1613,7 @@ function draw(answer) {
 	arm();
 	media = answer.media;
 	generation = answer.generation;
+	asked = answer.asked;
 	mediaUntil = Date.now() + MEDIA_LIFE;
 	tabs = answer.view.tabs;
 	binding = answer.choice || null;
@@ -1491,7 +1703,7 @@ function draw(answer) {
 	view.replaceChildren.apply(view, parts);
 	showPicks(answer.picks);
 	if (answer.context) {
-		unfold(row, stage, contextNodes(answer.context, htmlNodes));
+		unfold(row, stage, contextNodes(answer.context));
 	} else if (legacyText) {
 		unfold(row, stage, legacyNodes(legacyText, query.getAll('l')));
 	} else if (ref) {
@@ -1504,8 +1716,9 @@ function draw(answer) {
 					say(labels.viewLoading);
 					askQuestion();
 				}));
-				unfold(row, stage, contextNodes(late.context, htmlNodes));
+				unfold(row, stage, contextNodes(late.context));
 				binding = late.choice || null;
+				asked = late.asked;
 				showPicks(late.picks);
 				say(binding && binding.closed ? labels.closed : '');
 				bottom();

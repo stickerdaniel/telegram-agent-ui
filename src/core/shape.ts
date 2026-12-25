@@ -119,6 +119,7 @@ export function specIssue(spec: Spec): string | undefined {
 		if (options.length < LIMITS.options[0] || options.length > LIMITS.options[1]) return `a choice needs ${LIMITS.options[0]} to ${LIMITS.options[1]} options, it has ${options.length}`;
 		const long = options.find((option) => option.label.length < 1 || option.label.length > LIMITS.label);
 		if (long) return `an option label needs 1 to ${LIMITS.label} characters: "${long.label}"`;
+		if (options.filter((option) => option.recommended).length > 1) return 'a choice recommends one option at most';
 		if (options.some((option) => option.tab !== undefined) && spec.view === undefined) return 'an option names a tab, and the spec has no view';
 		if (spec.answer.in === 'view') {
 			if (spec.view === undefined) return 'a question answered in its view needs a view';

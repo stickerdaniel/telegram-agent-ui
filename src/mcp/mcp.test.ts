@@ -67,10 +67,10 @@ test('the packed tarball, installed into an empty directory, serves the tools, a
 	const env = { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: root, TELEGRAM_AGENT_UI_FAKE: join(root, 'fake') };
 	const client = await connect({ command: 'node', args: [bin, 'mcp'], cwd: consumer, env });
 	const { tools } = await client.listTools();
-	expect(tools.map((tool) => tool.name)).toEqual(['get_status', 'send_message', 'edit_message', 'ask_question', 'get_answer', 'close_question', 'publish_view', 'fetch_file']);
+	expect(tools.map((tool) => tool.name)).toEqual(['get_status', 'send_message', 'edit_message', 'ask_question', 'get_answer', 'close_question', 'delete_messages', 'publish_view', 'fetch_file']);
 	const ask = tools.find((tool) => tool.name === 'ask_question');
 	expect(tools.find((tool) => tool.name === 'publish_view')?.inputSchema.properties).toHaveProperty('tabs.items.required', ['label', 'file']);
-	expect(Object.keys(ask?.inputSchema.properties ?? {})).toEqual(['answer', 'options', 'once', 'decider', 'files', 'view', 'answerIn', 'topic', 'replyTo', 'meta', 'ref', 'strict', 'dryRun', 'body', 'bodyFile']);
+	expect(Object.keys(ask?.inputSchema.properties ?? {})).toEqual(['answer', 'options', 'recommend', 'once', 'decider', 'files', 'view', 'answerIn', 'topic', 'replyTo', 'meta', 'ref', 'strict', 'dryRun', 'body', 'bodyFile']);
 
 	const asked = json(await client.callTool({ name: 'ask_question', arguments: { answer: 'choice', options: ['Merge', 'Wait'], body: 'Merge `fix/lock` now?', strict: true } }));
 	expect(asked).toMatchObject({ status: 'pending', next: 'wait' });
@@ -78,6 +78,18 @@ test('the packed tarball, installed into an empty directory, serves the tools, a
 	expect(answered).toMatchObject({ status: 'answered', answer: { kind: 'choice', index: 0, label: 'Merge' }, listener: { alive: true } });
 	const methods = readFileSync(join(root, 'fake', 'calls.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line).method);
 	expect(methods).toEqual(['sendRichMessage', 'answerCallbackQuery', 'editMessageText']);
+});
+
+test('delete_messages deletes a sent message and leaves an open question', async () => {
+	const root = temp('tau-mcp-');
+	const client = await fake(root, root);
+	const sent = json(await client.callTool({ name: 'send_message', arguments: { body: 'Build passed.' } }));
+	const asked = json(await client.callTool({ name: 'ask_question', arguments: { answer: 'yesNo', body: 'Deploy now?' } }));
+	const question = Number(sent.message) + 1;
+	const refused = await client.callTool({ name: 'delete_messages', arguments: { messages: [sent.message, question] } });
+	expect(refused.isError).toBe(true);
+	expect(json(refused)).toMatchObject({ error: 'refused', code: 'open-question', message: expect.stringContaining(String(asked.ref)) });
+	expect(json(await client.callTool({ name: 'delete_messages', arguments: { messages: [sent.message] } }))).toEqual({ deleted: [sent.message], missing: [] });
 });
 
 test('ask_question without a live listener is an isError result, and nothing is sent', async () => {

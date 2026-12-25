@@ -13,7 +13,7 @@ export type Spec = {
 };
 
 export type AnswerSpec = { type: 'choice'; options: Option[]; layout?: 'rows' | 'row'; once?: boolean; in?: 'chat' | 'view'; decider?: number } | { type: 'text'; once?: boolean };
-export type Option = { label: string; value?: string; style?: 'primary' | 'danger'; tab?: string };
+export type Option = { label: string; value?: string; style?: 'primary' | 'danger'; tab?: string; recommended?: true };
 export type Attachment = { path: string; as?: 'photo' | 'video' | 'document'; caption?: string };
 
 export type Sent = { chat: number; topic?: number; message: number; date?: number; files: number[]; ref?: string; view?: { id: string; origin: string } };
@@ -66,7 +66,7 @@ export type QuestionEvent =
 	| { type: 'clear'; user: number };
 
 export type ChoiceBinding = { options: { index: number; label: string; tab: string }[]; once: boolean; expiresAt?: number; closed?: boolean; desk?: true };
-export type StoredChoice = { key: string; view: string; ref: string; id: string; index: number; user: User; at: number; desk?: true; comment?: string };
+export type StoredChoice = { key: string; view: string; ref: string; id: string; index: number; user: User; at: number; asked?: string; desk?: true; comment?: string };
 
 export type Handled =
 	| { kind: 'ignored' }
@@ -78,7 +78,7 @@ export type Call = { method: string; payload: Record<string, unknown>; files?: {
 export type Step = { call: Call; role: 'body' | 'files' };
 
 export type Warning = {
-	code: 'no-question-mark' | 'table-candidate' | 'answer-hint' | 'unconfirmed-message' | 'not-shown';
+	code: 'no-question-mark' | 'table-candidate' | 'answer-hint' | 'options-not-tabs' | 'unconfirmed-message' | 'not-shown';
 	message: string;
 };
 
@@ -88,10 +88,17 @@ export type Outcome =
 	| { kind: 'partial'; sent: Sent; ref?: string; failed: { step: number; class: 'refused' | 'uncertain'; reason: string }; warnings: Warning[] }
 	| {
 			kind: 'refused';
-			code: 'shape' | 'guard' | 'unknown-ref' | 'unconfirmed-message' | 'ref-conflict' | 'forbidden' | 'closed' | 'origin' | 'chat' | 'no-listener' | 'busy' | 'server' | 'token' | 'outside-roots' | 'secret-file' | 'publish-root' | 'view-host';
+			code: 'shape' | 'guard' | 'unknown-ref' | 'unconfirmed-message' | 'open-question' | 'ref-conflict' | 'forbidden' | 'closed' | 'origin' | 'chat' | 'no-listener' | 'busy' | 'server' | 'token' | 'outside-roots' | 'secret-file' | 'publish-root' | 'view-host';
 			reason: string;
 	  }
 	| { kind: 'uncertain'; ref?: string; reason: string };
+
+export type UndeletedMessage = { message: number; class: 'refused' | 'uncertain'; reason: string };
+export type Deletion =
+	| { kind: 'ok'; deleted: number[]; missing: number[] }
+	| { kind: 'dry'; messages: number[]; missing: number[] }
+	| { kind: 'partial'; deleted: number[]; missing: number[]; failed: UndeletedMessage[] }
+	| Extract<Outcome, { kind: 'refused' | 'uncertain' }>;
 
 export type Publishable = { path: string; type: string; size: number; stream(): ReadableStream<Uint8Array>; bytes(): Promise<Uint8Array>; close(): Promise<void> };
 export type Readable = { kind: 'ok'; files: Publishable[] } | { kind: 'refused'; code: 'outside-roots' | 'secret-file' | 'publish-root' | 'shape'; reason: string };
@@ -140,6 +147,7 @@ export type Labels = {
 	unknown: string;
 	waiting: string;
 	voted: string;
+	wantsChanges: string;
 	forbidden: string;
 	question: string;
 	ack: string;
@@ -232,6 +240,7 @@ export const defaultLabels: Readonly<Labels> = Object.freeze({
 	unknown: 'This question is unknown',
 	waiting: 'Not yet',
 	voted: 'Your vote: {option}',
+	wantsChanges: '{name} wants changes',
 	forbidden: 'You may not answer this question',
 	question: 'Question',
 	ack: '👍',

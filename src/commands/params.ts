@@ -79,7 +79,7 @@ export function usage(name: string, params: readonly Param[]): string {
 	const parts = params.map((param) => {
 		const { cli = {} } = param;
 		const label = labelOf(param);
-		if (cli.positional) return param.required ? `<${label}>` : `[<${label}>]`;
+		if (cli.positional) return `${param.required ? `<${label}>` : `[<${label}>]`}${param.many ? '...' : ''}`;
 		if (cli.switches) return `[${Object.keys(cli.switches).map((flag) => `--${flag}`).join(' | ')}]`;
 		const same = params.filter((other) => other.name === param.name);
 		if (same[0] !== param) return undefined;

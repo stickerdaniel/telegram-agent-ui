@@ -16,6 +16,8 @@ const isExpectation = (value: unknown): value is Expectation =>
 	((value.kind === 'none' || value.kind === 'message') ||
 		(value.kind === 'status' && isInt(value.edits)) ||
 		(value.kind === 'view' && isInt(value.tabs) && (value.sources === undefined || arrayOf(isString)(value.sources))) ||
+		(value.kind === 'decisions' && arrayOf(isString)(value.sources)) ||
+		(value.kind === 'deleted' && arrayOf(isInt)(value.messages)) ||
 		(value.kind === 'never' && isString(value.text)) ||
 		(value.kind === 'question' &&
 			(value.answer === 'choice' || value.answer === 'yesNo' || value.answer === 'text') &&

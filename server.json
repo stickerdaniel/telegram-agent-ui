@@ -3,7 +3,7 @@
   "name": "io.github.stickerdaniel/telegram-agent-ui",
   "title": "Telegram Agent UI",
   "description": "Telegram buttons, replies, permission prompts and views for Claude Code, Codex or any MCP client.",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "repository": {
     "url": "https://github.com/stickerdaniel/telegram-agent-ui",
     "source": "github"
@@ -12,7 +12,7 @@
     {
       "registryType": "npm",
       "identifier": "telegram-agent-ui",
-      "version": "0.2.0",
+      "version": "0.3.0",
       "runtimeHint": "npx",
       "transport": {
         "type": "stdio"

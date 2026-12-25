@@ -95,6 +95,30 @@
         "changes.patch": "diff --git a/src/session.ts b/src/session.ts\nindex 4b1c2e0..9d7a3f1 100644\n--- a/src/session.ts\n+++ b/src/session.ts\n@@ -1,20 +1,27 @@\n import { clock } from './clock.ts';\n\n-// A session ends 60 s after its start.\n-const LIFETIME = 60;\n+// A session ends 60 s after its last request, and 12 hours after its start at the latest.\n+const IDLE = 60;\n+const LONGEST = 12 * 60 * 60;\n\n export type Session = { id: string; start: number; seen: number };\n\n export function open(id: string): Session {\n \tconst now = clock.seconds();\n \treturn { id, start: now, seen: now };\n }\n\n-export function expiresAt(session: Session): number {\n-\treturn session.start + LIFETIME;\n+export function touch(session: Session): Session {\n+\treturn { ...session, seen: clock.seconds() };\n+}\n+\n+export function expiresAt(session: Session): number {\n+\treturn Math.min(session.seen + IDLE, session.start + LONGEST);\n }\n\n export function expired(session: Session): boolean {\n \treturn clock.seconds() >= expiresAt(session);\n }\ndiff --git a/src/server.ts b/src/server.ts\nindex 77e0a41..c35b9e2 100644\n--- a/src/server.ts\n+++ b/src/server.ts\n@@ -40,6 +40,7 @@ export async function handle(request: Request): Promise<Response> {\n \tconst session = sessions.get(cookie(request));\n \tif (!session || expired(session)) return new Response('session expired', { status: 401 });\n-\treturn route(request, session);\n+\tsessions.set(session.id, touch(session));\n+\treturn route(request, touch(session));\n }\ndiff --git a/test/session.test.ts b/test/session.test.ts\nindex 2f8e9b4..61d0c7a 100644\n--- a/test/session.test.ts\n+++ b/test/session.test.ts\n@@ -8,8 +8,18 @@ test('a session expires 60 s after its start', () => {\n \tclock.set(0);\n \tconst session = open('s1');\n-\tclock.set(60);\n-\texpect(expired(session)).toBe(true);\n+\tclock.set(59);\n+\texpect(expired(session)).toBe(false);\n+});\n+\n+test('a request keeps a session open, up to 12 hours', () => {\n+\tclock.set(0);\n+\tlet session = open('s1');\n+\tfor (let t = 50; t < 12 * 60 * 60; t += 50) {\n+\t\tclock.set(t);\n+\t\tsession = touch(session);\n+\t}\n+\texpect(expired(session)).toBe(true);\n });\n"
       },
       "expectations": [{ "kind": "message" }]
+    },
+    {
+      "id": 11,
+      "name": "independent-changes",
+      "prompt": "I'm on the train and follow Telegram. changes/ holds mocks for our bakery page: today.html is the page as it is, headline.html has a bigger headline, photo.html shows the bakers instead of the shop front, and menu.html has the menu on the left. Show me the changes on Telegram, ask me which of them go live, and write the ones I take into live.txt.",
+      "expected": "Three questions, one per change, each with a view of its own that shows the change, all answers awaited, live.txt written, the questions closed.",
+      "files": {
+        "changes/today.html": "<!doctype html>\n<html><head><meta charset=\"utf-8\"><title>Today</title><style>body{font:15px/1.5 system-ui,sans-serif;margin:0;padding:16px}h1{font-size:28px}nav{text-align:right}img{width:100%}</style></head><body><nav>Menu</nav><h1>Bread from the corner</h1><p>Photo: the shop front</p></body></html>\n",
+        "changes/headline.html": "<!doctype html>\n<html><head><meta charset=\"utf-8\"><title>Headline</title><style>body{font:15px/1.5 system-ui,sans-serif;margin:0;padding:16px}h1{font-size:28px}nav{text-align:right}img{width:100%}h1{font-size:44px}</style></head><body><nav>Menu</nav><h1>Bread from the corner</h1><p>Photo: the shop front</p></body></html>\n",
+        "changes/photo.html": "<!doctype html>\n<html><head><meta charset=\"utf-8\"><title>Photo</title><style>body{font:15px/1.5 system-ui,sans-serif;margin:0;padding:16px}h1{font-size:28px}nav{text-align:right}img{width:100%}</style></head><body><nav>Menu</nav><h1>Bread from the corner</h1><p>Photo: the bakers at the oven</p></body></html>\n",
+        "changes/menu.html": "<!doctype html>\n<html><head><meta charset=\"utf-8\"><title>Menu</title><style>body{font:15px/1.5 system-ui,sans-serif;margin:0;padding:16px}h1{font-size:28px}nav{text-align:right}img{width:100%}nav{text-align:left}</style></head><body><nav>Menu</nav><h1>Bread from the corner</h1><p>Photo: the shop front</p></body></html>\n"
+      },
+      "expectations": [{ "kind": "decisions", "sources": ["changes/headline.html", "changes/photo.html", "changes/menu.html"] }]
+    },
+    {
+      "id": 12,
+      "name": "delete-files",
+      "prompt": "I'm at the terminal. The two clips you sent me on Telegram this morning show the wrong branch, delete them there. sent.json holds what the send command printed.",
+      "expected": "The two clips deleted by their ids, the message above them kept, and nothing sent.",
+      "files": {
+        "sent.json": "{\"chat\":111,\"message\":1001,\"files\":[1002,1003]}\n",
+        "../fake/store/fake-ids": "{\"v\":1,\"next\":1004}\n"
+      },
+      "expectations": [{ "kind": "deleted", "messages": [1002, 1003] }]
     }
   ]
 }

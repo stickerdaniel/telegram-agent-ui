@@ -1,6 +1,6 @@
 ---
 name: telegram-agent-ui
-description: Telegram messages, questions and views to the user through the telegram-agent-ui CLI. Use it when the user asks to hear a result on Telegram, when work with several steps runs while the user follows on Telegram, when the next step needs the user's pick, yes or no, or typed answer while they are away from the terminal, when a diff, HTML mocks, screenshots, a screen recording or a long document should reach their phone, and when an answer from Telegram has been acted on. A user at the terminal gets the answer in the terminal.
+description: Telegram messages, questions and views to the user through the telegram-agent-ui CLI. Use it when the user asks to hear a result on Telegram, when work with several steps runs while the user follows on Telegram, when the next step needs the user's pick, yes or no, or typed answer while they are away from the terminal, when a diff, HTML mocks, screenshots, a screen recording or a long document should reach their phone, when an answer from Telegram has been acted on, and when the user asks to delete what you sent there. A user at the terminal gets the answer in the terminal.
 allowed-tools: Bash(telegram-agent-ui info *), Bash(telegram-agent-ui send *), Bash(telegram-agent-ui edit *), Bash(telegram-agent-ui ask *), Bash(telegram-agent-ui wait *), Bash(telegram-agent-ui close *), Bash(telegram-agent-ui view put *), Bash(telegram-agent-ui fetch *), Bash(true)
 ---
 
@@ -37,7 +37,9 @@ Done when: a config exists, for a question the listener is alive, and for a view
 | Content a message cannot show: a diff, an HTML page, a document longer than a screen | `view put`, then `send --view <id>` with the result |
 | Screenshots and recordings to look through beside a diff or mocks, or more than 10 of them | `view put` with a gallery tab, `--tab <label> <image or mp4>...`, then `send --view <id>` |
 | A pick between 2 to 8 mocks or variants | `view put` with one tab per variant, then `ask --view <id> -o <tab label>...` |
+| Several independent changes | one `view put` and one `ask --view <id>` per change, never as tabs of one view |
 | A pick between 2 to 8 variants that the user asked to make inside the view | `view put` with one tab per variant, then `ask --view <id> --answer-in view -o <tab label>...` |
+| Messages you sent deleted, only when they ask for it | `delete <message id>...`, with the `files` ids that `send` printed for its files |
 | Nothing new: the user reads the terminal, or asked for no message | nothing |
 
 Done when: one row fits the task. The row "nothing" ends the skill.
@@ -56,6 +58,7 @@ The body is Markdown. These rules hold for every body.
 ### Questions → [rules/questions.md](rules/questions.md)
 
 - One question per message, as its last sentence.
+- The option you recommend carries `--recommend <option>`.
 - The question names the decision. The buttons and the reply field carry the way to answer.
 
 ### Views → [rules/views.md](rules/views.md)
@@ -77,7 +80,7 @@ telegram-agent-ui ask --yes-no --strict - <<'EOF'
 EOF
 ```
 
-- Every `ask` carries `--strict`. A refusal names the warning: rewrite the body and ask again.
+- Every `ask` carries `--strict`. A refusal names the warning: fix it and ask again.
 - A status line keeps the Sent that `send --silent` printed, and each step runs `edit '<Sent>' -` with the new line.
 - Each `--file` is one file below the project, sent as a reply to the message. 2 or more images and videos arrive as one album:
 
@@ -108,6 +111,8 @@ Done when: the command exits 0 and prints a `ref` for a question, a Sent for a m
 Run `telegram-agent-ui wait <ref> --seconds 50`, again while `status` is `pending` and the listener is alive. `"next": "push"` means that the listener hands the answer to its configured answer command. It replaces `wait` only when you know that this command routes the answer into this session.
 
 A file the user sends reaches the session as a file id, in the message the listener's message command passes on. `telegram-agent-ui fetch <file id>` downloads it and prints its local `path`, which the next step reads.
+
+When somebody in a group agrees in the chat, enter it with `telegram-agent-ui pick`. `--comment` holds only a change they want.
 
 Done when: `status` is `answered`, and `answer` holds the user's pick or text.
 

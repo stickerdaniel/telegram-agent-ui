@@ -67,7 +67,7 @@ function close(question: Question, resolved: Body | undefined): Question {
 
 function expire(question: Question, now: number, labels: Labels): Question {
 	if (question.status === 'closed' || question.expiresAt === undefined || now < question.expiresAt) return question;
-	return close(question, bodyLike(question.spec.body, labels.expired));
+	return close(question, question.status === 'answered' ? undefined : bodyLike(question.spec.body, labels.expired));
 }
 
 function answered(question: Extract<Question, { status: 'open' | 'answered' }>, answer: Answer, by: User, now: number, key: string): Extract<Question, { status: 'answered' }> {
@@ -183,7 +183,7 @@ function reply(question: Question, message: Message, now: number, labels: Labels
 	return { question: next, calls: [reaction], handled: handledAnswer(next) };
 }
 
-function choose(question: Question, event: Extract<QuestionEvent, { type: 'choice' }>, now: number): Result {
+function choose(question: Question, event: Extract<QuestionEvent, { type: 'choice' }>): Result {
 	const { answer } = question.spec;
 	const option = answer.type === 'choice' && (answer.in === 'view' || event.entered) ? answer.options[event.index] : undefined;
 	if (!option) return stale(question, 'unknown', []);
@@ -195,7 +195,7 @@ function choose(question: Question, event: Extract<QuestionEvent, { type: 'choic
 	if ((question.status === 'answered' && answer.once) || (last?.kind === 'choice' && last.index === event.index && last.comment === event.comment && (event.entered || !last.entered))) return stale(question, 'repeat', []);
 	const picked: Choice = { kind: 'choice', index: event.index, label: option.label, ...(option.value !== undefined ? { value: option.value } : {}), ...(event.comment !== undefined ? { comment: event.comment } : {}), ...(event.entered ? { entered: true } : {}) };
 	const user: User = { id: event.user.id, ...(event.user.name !== undefined ? { name: event.user.name } : {}) };
-	return { ...take(question, picked, user, now, key), calls: [] };
+	return { ...take(question, picked, user, event.at, key), calls: [] };
 }
 
 function orphan(update: Update, labels: Labels): Result {
@@ -387,7 +387,7 @@ export function reduce(question: Question | undefined, event: QuestionEvent, ctx
 		case 'delivered':
 			return { question: delivered(current, event), calls: [] };
 		case 'choice':
-			return choose(current, event, ctx.now);
+			return choose(current, event);
 		case 'clear':
 			return { question: clear(current, event.user), calls: [] };
 	}

@@ -183,10 +183,10 @@ describe('choices made in a view', () => {
 		expect(reduce(undefined, pick(0), { now: NOW })).toEqual({ calls: [], handled: { kind: 'stale', reason: 'unknown' } });
 	});
 
-	test('a choice answers without a call, owes the mark on the view button and keeps its key', () => {
+	test('a choice answers without a call at the time it was made, owes the mark on the view button and keeps its key', () => {
 		const result = reduce(views.open, pick(1), { now: NOW + 5 });
 		expect(result.calls).toEqual([]);
-		expect(result.handled).toEqual({ kind: 'answered', ref: REF, seq: 1, answer: { kind: 'choice', index: 1, label: 'Wide', value: 'wide' }, by: { id: USER, name: 'Dana' }, at: NOW + 5 });
+		expect(result.handled).toEqual({ kind: 'answered', ref: REF, seq: 1, answer: { kind: 'choice', index: 1, label: 'Wide', value: 'wide' }, by: { id: USER, name: 'Dana' }, at: NOW });
 		if (!result.question) throw new Error('no question');
 		expect(result.question.applied).toEqual([`view:v${'1'.padStart(21, '0')}`]);
 		expect(result.question.shown.want).toBe(views.open.shown.want + 1);
@@ -272,6 +272,16 @@ describe('expiry', () => {
 			expect(result.question).toMatchObject({ status: 'closed', resolved: { markdown: defaultLabels.expired } });
 		});
 	}
+
+	test('a tap past expiresAt on an answered question is stale, and the message keeps its question with the mark on the answer', () => {
+		const answered = step(open(), input(tap({ button: 0 })), expiresAt - 1);
+		const { question } = reduce(answered, input(tap({ button: 1, id: 't2' })), { now: expiresAt });
+		if (!question) throw new Error('no question');
+		expect(question).toMatchObject({ status: 'closed', answer: { index: 0 } });
+		const { payload } = renderEdit(question);
+		expect(payload.rich_message).toEqual(choiceSpec.body);
+		expect(JSON.stringify(payload.reply_markup)).toContain('✓ ');
+	});
 
 	test('a text reply past expiresAt is ignored', () => {
 		const question = asked(textSpec, { expiresAt });

@@ -275,6 +275,28 @@ test('react puts one emoji on a message, takes it off again and names an emoji T
 	expect(await run(at, ['react', '0', '👍'])).toMatchObject({ code: EXIT.refused, out: { code: 'shape' } });
 });
 
+test('delete takes the named files of a message away, can run again, and names what stayed', async () => {
+	const at = await machine();
+	for (const name of ['a.mp4', 'b.mp4']) writeFileSync(join(at.work, name), new Uint8Array(4));
+	const { out: sent } = await run(at, ['send', '--file', 'a.mp4', '--file', 'b.mp4', '-'], { stdin: 'Both clips.' });
+	const files = Array.isArray(sent.files) ? sent.files.map(String) : [];
+	expect(files).toHaveLength(2);
+	expect(await run(at, ['delete', '--dry-run', ...files])).toMatchObject({ code: 0, out: { dryRun: true, messages: sent.files, missing: [] } });
+	expect(await run(at, ['delete', ...files])).toMatchObject({ code: 0, out: { deleted: sent.files, missing: [] } });
+	expect([...at.server.messages.keys()]).toEqual([Number(sent.message)]);
+	expect(await run(at, ['delete', ...files])).toMatchObject({ code: 0, out: { deleted: [], missing: sent.files } });
+
+	const { out: later } = await run(at, ['send', '-'], { stdin: 'Build passed.' });
+	at.server.age(Number(sent.message));
+	const partly = await run(at, ['delete', String(sent.message), String(later.message)]);
+	expect(partly).toMatchObject({ code: EXIT.refused, out: { error: 'refused', code: 'server', deleted: [later.message], missing: [], failed: [{ message: sent.message, class: 'refused' }] } });
+
+	at.server.fail('deleteMessage', { status: 502 });
+	expect(await run(at, ['delete', String(sent.message)])).toMatchObject({ code: EXIT.uncertain, out: { error: 'uncertain', deleted: [], failed: [{ message: sent.message, class: 'uncertain' }] } });
+	expect(await run(at, ['delete'])).toMatchObject({ code: EXIT.usage, out: { message: expect.stringContaining('<message id>...') } });
+	expect(await run(at, ['delete', 'latest'])).toMatchObject({ code: EXIT.usage });
+});
+
 test('fake mode records every call, has a live listener and answers on the first wait', async () => {
 	const at = await machine({ fresh: true });
 	const fake = join(at.work, 'fake');
@@ -631,6 +653,25 @@ test('an identical ask with its ref returns the stored question after its view l
 	expect(sends()).toBe(1);
 	expect(await ask('Which one should stay now?')).toMatchObject({ code: EXIT.refused, out: { code: 'ref-conflict' } });
 	expect(sends()).toBe(1);
+});
+
+test('ask refuses options that match no tab of a view with several, unless its tabs only show something, and marks the recommended option', async () => {
+	const at = await machine();
+	const fake = join(at.root, 'fake');
+	const env = { TELEGRAM_AGENT_UI_FAKE: fake };
+	for (const name of ['a.html', 'b.html']) file(at, name, `<h1>${name}</h1>`);
+	const put = async (...tabs: object[]) => (await run(at, ['view', 'put', ...tabs.flatMap((tab, index) => ['--tab-json', JSON.stringify({ file: ['a.html', 'b.html'][index], ...tab })])], { env })).out.id as string;
+	const ask = (view: string, ...options: string[]) => run(at, ['ask', '--view', view, ...options, '--strict', '-'], { env, stdin: 'Which changes go live?' });
+	const both = ['-o', 'All of them', '-o', 'All but the photo'];
+	const changes = await put({ label: 'Headline' }, { label: 'Photo' });
+	expect(await ask(changes, ...both)).toMatchObject({ code: EXIT.refused, out: { code: 'shape', message: expect.stringContaining('"Headline", "Photo"') } });
+	expect(await ask(changes, '--yes-no')).toMatchObject({ code: 0 });
+	expect(await ask(changes, '-o', 'Headline', '-o', 'Photo')).toMatchObject({ code: 0 });
+	const shown = await put({ label: 'Before', role: 'comparison' }, { label: 'After', role: 'comparison' });
+	expect(await ask(shown, ...both, '--recommend', 'All of them')).toMatchObject({ code: 0 });
+	const sent = readFileSync(join(fake, 'calls.jsonl'), 'utf8').split('\n').filter((line) => line.includes('"sendRichMessage"')).at(-1) ?? '';
+	expect(JSON.parse(sent).payload.reply_markup.inline_keyboard.slice(0, 2)).toMatchObject([[{ text: 'All of them', style: 'primary' }], [{ text: 'All but the photo' }]]);
+	expect(await ask(shown, ...both, '--recommend', 'None')).toMatchObject({ code: EXIT.usage, out: { error: 'usage' } });
 });
 
 test('a message command that passes its deadline keeps the message, and a restart delivers it', async () => {
