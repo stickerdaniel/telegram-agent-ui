@@ -45,6 +45,7 @@ describe('parseQuestion', () => {
 		['a choice answer whose index names no option', stored(answered, { answer: { kind: 'choice', index: 3, label: 'x' } })],
 		['a previous of the other kind', stored(corrected, { previous: { kind: 'text', text: 'x' } })],
 		['a closed question with an answer and no sent', stored(closedAnswered, { sent: undefined })],
+		['a choice with a mark other than true', stored(answered, { answer: { kind: 'choice', index: 0, label: 'Rebase', entered: 'yes' } })],
 		['seq above 0 while open', stored(open, { seq: 1 })],
 		['seq 0 once answered', stored(answered, { seq: 0, delivery: { seq: 0, attempts: 0 } })],
 		['a closed question with seq 1 and no answer', stored(closedAnswered, { answer: undefined, by: undefined, answeredAt: undefined })],
@@ -171,10 +172,11 @@ describe('every state reduce produces passes parseQuestion', () => {
 		},
 		{
 			arbitrary: fc
-				.record({ index: fc.nat(3), id: fc.constantFrom('v1', 'v2', 'v3', 'v4').map((id) => id.padEnd(22, '0')), user })
-				.map(({ index, id, user }): Make => () => ok({ type: 'choice', id, user: { id: user }, index, at: NOW })),
+				.record({ index: fc.nat(3), id: fc.constantFrom('v1', 'v2', 'v3', 'v4').map((id) => id.padEnd(22, '0')), user, entered: fc.boolean() })
+				.map(({ index, id, user, entered }): Make => () => ok({ type: 'choice', id, user: { id: user }, index, at: NOW, ...(entered ? { entered } : {}) })),
 			weight: 6,
 		},
+		{ arbitrary: user.map((user): Make => () => ok({ type: 'clear', user })), weight: 2 },
 		{ arbitrary: fc.constantFrom(...bodies).map((body): Make => () => ok({ type: 'edit', body })), weight: 1 },
 		{ arbitrary: fc.boolean().map((withBody): Make => (question) => ok(withBody ? { type: 'close', body: bodyLike(question.spec.body, 'Done.') } : { type: 'close' })), weight: 1 },
 		{ arbitrary: fc.record({ ahead: fc.nat(2), outcome: fc.constantFrom(...outcomes) }).map(({ ahead, outcome }): Make => (question) => ok({ type: 'shown', want: Math.max(0, question.shown.want - ahead), outcome })), weight: 2 },
@@ -197,6 +199,7 @@ describe('every state reduce produces passes parseQuestion', () => {
 					() => ({ event: { type: 'edit', body: { blocks: [{ type: 'paragraph', text: 5 as unknown as string }] } }, valid: false }),
 					() => ({ event: { type: 'delivered', seq: 0 }, valid: false, now: NOW + 0.5 }),
 					() => ({ event: { type: 'choice', id: 'short', user: { id: USER }, index: 0, at: NOW }, valid: false }),
+					() => ({ event: { type: 'clear', user: 0.5 }, valid: false }),
 				),
 			weight: 1,
 		},
@@ -238,6 +241,49 @@ describe('every state reduce produces passes parseQuestion', () => {
 					}
 				},
 			),
+			{ numRuns: 300 },
+		);
+	}, 120_000);
+
+	test('over random choices, entered choices, their removals and deliveries of three people, with the last choice as the answer and one delivery for each', () => {
+		const people = [USER, 112, 113];
+		const spec = choice({ markdown: 'Which?' }, [{ label: 'A' }, { label: 'B' }, { label: 'C' }]);
+		const move = fc.oneof(
+			{ arbitrary: fc.record({ kind: fc.constant('choice' as const), user: fc.constantFrom(...people), index: fc.nat(2), entered: fc.boolean() }), weight: 4 },
+			{ arbitrary: fc.record({ kind: fc.constant('clear' as const), user: fc.constantFrom(...people) }), weight: 3 },
+			{ arbitrary: fc.constant({ kind: 'delivered' as const }), weight: 2 },
+		);
+		fc.assert(
+			fc.property(fc.array(move, { maxLength: 30 }), (moves) => {
+				let question = step(step(undefined, { type: 'ask', spec, ref: REF, chat: GROUP, allow: people }), { type: 'sent', sent: { chat: GROUP, message: MESSAGE, files: [], ref: REF } });
+				let expected: { user: number; index: number; entered: boolean; told: boolean }[] = [];
+				const told = new Set<number>();
+				for (const [n, made] of moves.entries()) {
+					if (made.kind === 'delivered') {
+						if (question.delivery.seq < question.seq) {
+							expect(told).not.toContain(question.seq);
+							told.add(question.seq);
+							expected = expected.map((each) => ({ ...each, told: true }));
+						}
+						question = step(question, { type: 'delivered', seq: question.seq });
+					} else {
+						const { user } = made;
+						const held = expected.find((each) => each.user === user);
+						if (made.kind === 'clear') {
+							question = step(question, { type: 'clear', user });
+							if (held?.entered) expected = expected.filter((each) => each !== held);
+						} else {
+							const { index, entered } = made;
+							question = step(question, entered ? { type: 'choice', id: `e${n}`.padEnd(22, '0'), user: { id: user }, index, at: NOW, entered } : input(tap({ button: index, id: `t${n}`, user, chat: GROUP })));
+							if (held?.index !== index || (held.entered && !entered)) expected = [...expected.filter((each) => each !== held), { user, index, entered, told: false }];
+						}
+					}
+					expect(parseQuestion(JSON.parse(JSON.stringify(question)))).toStrictEqual(question);
+					const answer = question.status === 'answered' && question.answer.kind === 'choice' ? [{ by: question.by, answer: question.answer }] : [];
+					expect([...(question.votes ?? []), ...answer].map(({ by, answer }) => [by.id, answer.index, answer.entered === true])).toEqual(expected.map(({ user, index, entered }) => [user, index, entered]));
+					expect(question.delivery.seq < question.seq).toBe(expected.at(-1)?.told === false);
+				}
+			}),
 			{ numRuns: 300 },
 		);
 	}, 120_000);

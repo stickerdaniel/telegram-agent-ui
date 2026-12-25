@@ -5,10 +5,10 @@ import { isBody, isSent } from '../core/guards.ts';
 import { mergeLabels } from '../core/labels.ts';
 import { mentionIssue, mentionsIn, namesIn } from '../core/mentions.ts';
 import { parseQuestion } from '../core/parse.ts';
-import { identity, isGroup, isNamed, isShared, picksOf, votesOf } from '../core/people.ts';
+import { choicesOf, identity, isGroup, isNamed, isShared, picksOf, votesOf } from '../core/people.ts';
 import { isFrom, locate, RECHECK_DELAY, reduce, userOf } from '../core/reduce.ts';
 import { bindingOf, inView, kindOf, questionBody, render, renderEdit } from '../core/render.ts';
-import { isOrigin, REF, VIEW_ID } from '../core/shape.ts';
+import { isHookRef, isOrigin, LIMITS as SHAPE, REF, VIEW_ID } from '../core/shape.ts';
 import {
 	type Answer,
 	type Attachment,
@@ -59,6 +59,7 @@ export type ChatIO = {
 };
 
 export type SendOptions = { ref?: string; topic?: number; replyTo?: number; meta?: Json; expiresAt?: number; strict?: boolean; dryRun?: boolean; needsListener?: boolean };
+export type PickOptions = { label: string; user?: number; comment?: string };
 export type Waited = { status: 'pending' | 'answered' | 'closed'; answer?: Answer; by?: User; votes?: Vote[]; listener: { alive: boolean; stopped?: string } };
 
 export type Chat = {
@@ -67,6 +68,8 @@ export type Chat = {
 	close(ref: string, body?: Body): Promise<Outcome>;
 	handle(update: Update): Promise<Handled>;
 	choose(choice: StoredChoice): Promise<Handled>;
+	pick(ref: string, options: PickOptions): Promise<Outcome>;
+	unpick(ref: string, options?: { user?: number }): Promise<Outcome>;
 	wait(ref: string, options?: { seconds?: number }): Promise<Waited>;
 	flush(options?: { restart?: boolean }): Promise<void>;
 	get(ref: string): Promise<Question | undefined>;
@@ -109,8 +112,8 @@ function shapeRefusal(error: unknown): Refused {
 	throw error;
 }
 
-function newRef(): string {
-	return [...crypto.getRandomValues(new Uint8Array(8))].map((byte) => REF_ALPHABET.charAt(byte % 32)).join('');
+function randomId(length: number): string {
+	return [...crypto.getRandomValues(new Uint8Array(length))].map((byte) => REF_ALPHABET.charAt(byte % 32)).join('');
 }
 
 async function closeAll(files: Publishable[]): Promise<void> {
@@ -138,6 +141,8 @@ export function createChat(io: ChatIO): Chat {
 	const viewOf = (spec: Spec) => (spec.view !== undefined && io.viewOrigin !== undefined ? { view: { id: spec.view, origin: io.viewOrigin } } : {});
 
 	const apply = (question: Question, event: QuestionEvent): Question => reduce(question, event, { now: now(), labels }).question ?? question;
+
+	const expired = (question: Question) => question.expiresAt !== undefined && now() >= question.expiresAt;
 
 	const questionOf = async (ref: string) => sameRef(ref, await store.get(questionKey(ref)));
 
@@ -225,16 +230,16 @@ export function createChat(io: ChatIO): Chat {
 		return isRecord(member) && isFrom(member.user) && member.user.id === id ? member.user : undefined;
 	}
 
+	async function namedOf(id: number): Promise<User | undefined> {
+		const member = await memberOf(id);
+		const user = member && userOf(member);
+		return user && isNamed(user) ? user : undefined;
+	}
+
 	async function withPeople(question: Question): Promise<Question> {
 		if (!isShared(question) || question.spec.answer.type !== 'choice') return question;
-		const people = await Promise.all(
-			question.allow.map(async (id): Promise<User[]> => {
-				const member = await memberOf(id);
-				const user = member && userOf(member);
-				return user && isNamed(user) ? [user] : [];
-			}),
-		);
-		return people.every((found) => found.length > 0) ? { ...question, people: people.flat() } : question;
+		const people = (await Promise.all(question.allow.map(namedOf))).filter((user) => user !== undefined);
+		return people.length === question.allow.length ? { ...question, people } : question;
 	}
 
 	async function mentionRefusal(body: Body, attach: Attachment[] = []): Promise<Refused | undefined> {
@@ -387,10 +392,9 @@ export function createChat(io: ChatIO): Chat {
 		const { views } = io;
 		const view = question.spec.view;
 		const binding = bindingOf(question);
-		const over = () => question.expiresAt !== undefined && now() >= question.expiresAt;
-		if (!views || view === undefined || !binding || question.viewOrigin !== io.viewOrigin || over()) return save(question, settled(question));
+		if (!views || view === undefined || !binding || question.viewOrigin !== io.viewOrigin || expired(question)) return save(question, settled(question));
 		const answer = await hosted(() => views.context(view, question.ref, question.spec.body, binding, picksOf(question, labels)));
-		return answer?.kind === 'ok' || over() ? save(question, settled(question)) : question;
+		return answer?.kind === 'ok' || expired(question) ? save(question, settled(question)) : question;
 	}
 
 	function stateWarnings(question: Question): Warning[] {
@@ -574,7 +578,7 @@ export function createChat(io: ChatIO): Chat {
 		if (replyTo !== undefined && !(isInt(replyTo) && replyTo > 0)) return refused('shape', 'replyTo is no message id');
 		const asks = isQuestionSpec(spec);
 		if (!asks && (options.ref !== undefined || meta !== undefined || expiresAt !== undefined)) return refused('shape', 'ref, meta and expiresAt belong to a question, and the spec has no answer');
-		const ref = asks ? (options.ref ?? newRef()) : undefined;
+		const ref = asks ? (options.ref ?? randomId(8)) : undefined;
 		let rendered: { steps: Step[]; warnings: Warning[] };
 		try {
 			rendered = render(spec, { chat, ...(topic !== undefined ? { topic } : {}), ...(replyTo !== undefined ? { replyTo } : {}), ...(ref !== undefined ? { ref } : {}), ...origin, ...(io.botUsername !== undefined ? { botUsername: io.botUsername } : {}), labels });
@@ -712,6 +716,54 @@ export function createChat(io: ChatIO): Chat {
 		});
 	}
 
+	async function seated(ref: string, user: number | undefined, change: (question: Question, id: number) => Outcome | Promise<Outcome>): Promise<Outcome> {
+		if (!isString(ref) || !REF.test(ref)) return refused('shape', `the ref "${String(ref)}" is not 1 to 32 characters of [A-Za-z0-9_-]`);
+		return store.lock(questionKey(ref), async () => {
+			const { question } = await load(ref);
+			if (!question) return refused('unknown-ref', `no question ${ref} is stored`);
+			const { allow } = question;
+			if (isHookRef(ref)) return refused('shape', `the ref ${ref} belongs to a permission hook, which takes only the tap of the user`);
+			if (question.spec.answer.type === 'text') return refused('shape', `question ${ref} takes a text answer, which has no option to pick`);
+			if (question.status === 'closed' || expired(question)) return refused('closed', `question ${ref} is closed`);
+			if (!sentOf(question)) return refused('unconfirmed-message', `no message of question ${ref} is known yet`);
+			const id = user ?? (allow.length === 1 ? allow[0] : undefined);
+			if (id === undefined) return refused('shape', `name the user, since ${allow.length} may answer question ${ref}: ${allow.join(', ')}`);
+			return allow.includes(id) ? change(question, id) : refused('forbidden', `user ${id} is none of the users who may answer question ${ref}: ${allow.join(', ')}`);
+		});
+	}
+
+	async function personOf(question: Question, id: number): Promise<User> {
+		const known = [...choicesOf(question).map(({ by }) => by), ...(question.people ?? [])].find((user) => user.id === id && isNamed(user));
+		return known ?? (await namedOf(id)) ?? { id };
+	}
+
+	async function pick(ref: string, options: PickOptions): Promise<Outcome> {
+		if (!isRecord(options) || !isString(options.label) || !optional(isString)(options.comment)) return refused('shape', 'pick needs the label of an option, and a comment is a string');
+		const { label } = options;
+		const comment = options.comment?.trim();
+		if (comment !== undefined && (comment === '' || comment.length > SHAPE.comment)) return refused('shape', `a comment has 1 to ${SHAPE.comment} characters`);
+		return seated(ref, options.user, async (question, id) => {
+			const { answer } = question.spec;
+			const offered = answer.type === 'choice' ? answer.options.map((option) => option.label) : [];
+			const index = offered.indexOf(label);
+			if (index < 0) return refused('shape', `question ${ref} has no option "${label}", its options are ${offered.map((option) => `"${option}"`).join(', ')}`);
+			const held = choicesOf(question).find(({ by }) => by.id === id)?.answer;
+			if (held?.index === index && (!held.entered || held.comment === comment)) return stated(question);
+			const user = await personOf(question, id);
+			const result = reduce(question, { type: 'choice', id: randomId(22), user, index, at: now(), ...(comment !== undefined ? { comment } : {}), entered: true }, { now: now(), labels });
+			const { handled } = result;
+			if (!result.question || handled?.kind === 'stale') return refused('closed', handled?.kind === 'stale' && handled.reason === 'repeat' ? `question ${ref} takes one answer, and has it` : `question ${ref} is closed`);
+			return stated(await show(await save(question, result.question)));
+		});
+	}
+
+	function unpick(ref: string, options: { user?: number } = {}): Promise<Outcome> {
+		return seated(ref, options.user, async (question, id) => {
+			if (!choicesOf(question).some(({ by, answer }) => by.id === id && answer.entered)) return refused('shape', `question ${ref} holds no entered choice of user ${id}, and a choice the person made stays`);
+			return stated(await show(await save(question, apply(question, { type: 'clear', user: id }))));
+		});
+	}
+
 	function delivered(question: Question): Delivered | undefined {
 		if (question.status !== 'answered' && question.status !== 'closed') return undefined;
 		const { ref, seq, answer, by, answeredAt, previous, meta } = question;
@@ -737,7 +789,7 @@ export function createChat(io: ChatIO): Chat {
 		const loaded = (await load(ref)).question;
 		if (!loaded) return undefined;
 		let question = loaded;
-		if (question.expiresAt !== undefined && question.status !== 'closed' && now() >= question.expiresAt) {
+		if (question.status !== 'closed' && expired(question)) {
 			question = await save(question, apply(question, { type: 'delivered', seq: question.delivery.seq }));
 		}
 		await index(question);
@@ -821,6 +873,8 @@ export function createChat(io: ChatIO): Chat {
 		close,
 		handle,
 		choose,
+		pick,
+		unpick,
 		wait,
 		flush,
 		get: questionOf,

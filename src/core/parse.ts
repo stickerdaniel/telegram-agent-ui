@@ -3,7 +3,7 @@ import { isAnswer, isBody, isDelivery, isSent, isShown, isSpec, isUser, isVote }
 import { deciderOf } from './people.ts';
 import { APPLIED_WINDOW } from './reduce.ts';
 import { isOrigin, metaIssue, questionBodyIssue, REF, sameForm, specIssue } from './shape.ts';
-import type { Answer, Body, Question, Sent, User, Vote } from './types.ts';
+import type { Answer, Body, Question, Sent, StoredVote, User } from './types.ts';
 
 type Defined<T> = { [K in keyof T as undefined extends T[K] ? never : K]: T[K] } & { [K in keyof T as undefined extends T[K] ? K : never]?: Exclude<T[K], undefined> };
 
@@ -29,8 +29,8 @@ export function parseQuestion(value: unknown): Question | undefined {
 		isSent(value) && value.chat === chat && value.ref === ref && value.message > 0 && value.view?.id === spec.view && value.view?.origin === viewOrigin;
 	const isOwnAnswer = (value: unknown): value is Answer =>
 		isAnswer(value) && (value.kind === 'text' ? answerSpec.type === 'text' : answerSpec.type === 'choice' && value.index < answerSpec.options.length);
-	const isOwnVotes = (value: unknown): value is Vote[] =>
-		arrayOf(isVote)(value) && value.length > 0 && value.every((vote, index) => isOwnAnswer(vote.answer) && allow.includes(vote.by.id) && value.findIndex((other) => other.by.id === vote.by.id) === index);
+	const isOwnVotes = (value: unknown): value is StoredVote[] =>
+		arrayOf(isVote)(value) && value.length > 0 && value.every((vote: StoredVote, index) => optional(isNat)(vote.seq) && isOwnAnswer(vote.answer) && allow.includes(vote.by.id) && value.findIndex((other) => other.by.id === vote.by.id) === index);
 	if (!optional(isOwnVotes)(votes)) return undefined;
 	const isPeople = (value: unknown): value is User[] => arrayOf(isUser)(value) && value.length === allow.length && value.every((person, index) => person.id === allow[index]);
 	if (!optional(isPeople)(people)) return undefined;
@@ -51,13 +51,13 @@ export function parseQuestion(value: unknown): Question | undefined {
 		case 'sending':
 			return sent === undefined && answer === undefined && resolved === undefined && votes === undefined && seq === 0 ? { ...common, status } : undefined;
 		case 'open':
-			return sent !== undefined && answer === undefined && resolved === undefined && seq === 0 ? { ...common, status, sent } : undefined;
+			return sent !== undefined && answer === undefined && resolved === undefined && delivery.seq === seq ? { ...common, status, sent } : undefined;
 		case 'answered':
 			return sent !== undefined && answer !== undefined && by !== undefined && answeredAt !== undefined && resolved === undefined && seq >= 1
 				? { ...common, status, sent, answer, by, answeredAt, ...defined({ previous }) }
 				: undefined;
 		case 'closed':
-			return (answer !== undefined) === seq >= 1 ? { ...common, status, ...defined({ sent, resolved, answer, by, answeredAt, previous }), ...(bindingOwed === true ? { bindingOwed } : {}) } : undefined;
+			return (answer !== undefined ? seq >= 1 : delivery.seq === seq) ? { ...common, status, ...defined({ sent, resolved, answer, by, answeredAt, previous }), ...(bindingOwed === true ? { bindingOwed } : {}) } : undefined;
 		default:
 			return undefined;
 	}

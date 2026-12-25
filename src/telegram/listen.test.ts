@@ -701,3 +701,17 @@ test('a cursor older than 6 days is not sent and starts a new epoch, a younger o
 	expect((await young.server.waitFor('getUpdates')).payload).toMatchObject({ offset: 900 });
 	expect(await fresh.get('cursor')).toMatchObject({ epoch: 3, offset: 900 });
 });
+
+test('info lists a reaction whose attempts are spent and not one of the same message that a restart renewed', async () => {
+	const dir = mkdtempSync(join(tmpdir(), 'tau-reaction-'));
+	cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+	const env = { TELEGRAM_AGENT_UI_FAKE: dir, HOME: dir };
+	const store = fileStore(join(dir, 'store'));
+	const item = (update: number) => ({ v: 1, chat: 111, epoch: 2, update, message: { kind: 'reaction', message: 600, by: { id: 111 }, emoji: ['👍'] }, attempts: 5, error: 'consumer unavailable' });
+	await store.set('in:111:600:2:43', item(43));
+	await store.set('listener', { v: 1, heartbeat: 1, renewed: { answers: {}, messages: { 'in:111:600:2:43': 5 } } });
+	await store.set('in:111:600:2:44', item(44));
+	const info = commands.find((command) => command.name === 'info');
+	const result = await info?.invoke({}, { env, roots: [dir], log: () => {}, signal: new AbortController().signal });
+	expect(result).toMatchObject({ ok: true, output: { messages: { pending: 2, undelivered: [{ chat: 111, message: 600, update: 44, attempts: 5 }] } } });
+});

@@ -62,13 +62,20 @@ telegram-agent-ui init
 
 `init` refuses with `conflict` while a listener of the bot runs, and keeps an `apiUrl` of an earlier config.
 
-`listen` is the one process that polls Telegram. It holds a lease on the store, so a second `listen` exits 5. `--on-answer` runs a shell command with each answer as JSON on stdin, until it exits 0 within 30 s; `--on-message` gets each message that answers nothing, such as a reply to a choice question, with the question's `ref`. Both get each item at least once: an item whose command fails 5 times waits, and `info` lists it until the next `listen` starts. A supervisor process ends a command at its deadline and when the listener dies.
+`listen` is the one process that polls Telegram. It holds a lease on the store, so a second `listen` exits 5. `--on-answer` runs a shell command with each answer as JSON on stdin, until it exits 0 within 30 s; `--on-message` gets each message that answers nothing, such as a reply to a choice question, with the question's `ref`, and each reaction. Both get each item at least once: an item whose command fails 5 times waits, and `info` lists it until the next `listen` starts. A supervisor process ends a command at its deadline and when the listener dies.
 
 ```sh
 telegram-agent-ui listen --on-answer 'my-router' --meta-key session
 ```
 
 Only updates of the configured chat from a user of the config's `users` reach a command; any other update is counted, and `info` shows the count as `updates.refused`. A tap of another user on a question still gets the toast `You may not answer this question`, and a question keeps the users it was asked with. A message for `--on-message` is `{ kind: 'message', message, by, text?, caption?, replyTo?, ref?, files }`, or for a forward `{ kind: 'forward', message, by, replyTo?, ref?, forwarded: { origin, text?, caption?, links, files } }`: a forward's words, links and files sit under `forwarded` alone, and a forward never answers a question. `by` is the sender, `{ id, name? }` as in an answer; for a forward it is the person who forwarded. An item that an older version stored in a group has `by: null`: its sender is unknown.
+
+Reactions set, changed or removed by someone in `users` on any chat message arrive as `{ kind: 'reaction', message, by, emoji, ref? }`. `message` is the reacted message id. `emoji` lists that person's current reactions on it: `["👍"]`, or `[]` after removal. Custom emoji appear as `custom:<custom emoji id>` and paid reactions as `paid`. `ref` names the question when the message is a question. Each change is its own item. Items arrive in Telegram's order. A failed reaction retries like a message, up to 5 times. A newer reaction from the same person on the same message drops the failed one and is delivered instead, with no listener restart needed. An older state never arrives after a newer one, so the last item is always the last state. The listener drops anonymous reactions. Telegram sends group reactions only to a group admin bot. Private chats need no admin right. Telegram sends no reactions set by a bot.
+
+```sh
+# on stdin of --on-message:
+# {"kind":"reaction","message":633,"by":{"id":111,"name":"Dana"},"emoji":["👍"]}
+```
 
 `--on-update` is for a program that keeps its own reading of Telegram. Its command gets every update of the chat as Telegram sent it, `{ key, epoch, updateId, update, handled }`, where `handled` says what the listener did with it: an answer, a repeat, a stale tap, `ignored`, or `{ error }` for a shape it could not read. With it the listener also asks for edits and reactions. Each update is stored before the listener moves on, so the command gets it at least once under one `key`: `up:m:<chat>:<message id>` for a message, `up:c:<callback query id>` for a tap, and `up:u:<epoch>:<update id>` for an edit or a reaction. The epoch rises whenever the update ids start over: after 6 days without an update, and when the Bot API URL changes. Taps run in a lane of their own, up to 4 commands at once with a 10 s deadline, so a hanging command never holds a tap back; everything else runs one command at a time with a 30 s deadline, in the order of the update ids. A command that fails is retried after 30 s, doubling to 10 minutes, without holding back the updates after it; `info` lists it after 5 failures. An exit 0 means that the program stored the update.
 
@@ -88,6 +95,18 @@ telegram-agent-ui ask -o Merge -o Wait --meta '{"session":"s1"}' question.md
 telegram-agent-ui wait k7q2m4xa --seconds 50
 # {"status":"answered","answer":{"kind":"choice","index":0,"label":"Merge"},"by":{"id":111,"name":"Dana"},"listener":{"alive":true}}
 ```
+
+`pick <ref> -o <label>` enters a choice for someone who agreed in the chat. The question then acts as if that person picked the option: `--decider`, `--once`, the table, the view, the button mark, `wait` and `--on-answer` work the same. `-o` matches the option label exactly. `--user <id>` names one of the question's users and is optional when there is only one. `--comment <text>` takes 1 to 2000 characters. Entered choices carry `entered: true` in `answer`, `votes` and `previous`. That field clears once the person taps or picks, even the same option. Their choice runs `--on-answer` as a new one. Taps change nothing on an answered `--once` question, so the field stays. Entering a choice the person already has changes nothing.
+
+```sh
+telegram-agent-ui pick k7q2m4xa -o 'Side tabs' --user 112 --comment 'cleaner'
+# {"sent":{"chat":-1001234567890,"message":632,"files":[],"ref":"k7q2m4xa"},"ref":"k7q2m4xa","status":"pending","warnings":[]}
+telegram-agent-ui pick k7q2m4xa --user 112 --clear
+```
+
+`pick <ref> --clear` removes an entered choice. `--clear` refuses choices the person made. Other people's choices stay. The last remaining choice becomes the answer again when there is no decider. The question becomes pending again if no choice answers it. Any earlier choice of that person does not return. Choices already sent to `--on-answer` do not re-run it, and the next choice gets a new `delivery` key.
+
+`pick` refuses unknown refs, closed or expired questions, text questions, disallowed users, unknown labels and permission-hook questions without changing anything. The running listener delivers entered choices to `--on-answer` within 30 s. MCP has no tool for `pick`. Restart an older `listen` before the first `pick`, since it cannot read a question after `--clear`. Programs call `chat.pick(ref, { label, user?, comment? })` and `chat.unpick(ref, { user? })`.
 
 A body comes from a file or from `-` for stdin. A file must lie below the working directory or a directory of `publishRoots` in the config; a file outside them, a link that leaves them, a secret such as `.env`, and a working directory that is `/` or the home directory are refused before anything is sent.
 
@@ -157,7 +176,7 @@ The view host must list the `start` and `picks` formats. `send` and `ask` refuse
 
 Group view buttons link to `https://t.me/<bot>?startapp=<start parameter>`, since Telegram opens `web_app` buttons in private chats only. The start parameter holds at most 61 characters: view id, picked tab key and question ref. Telegram asks each person to accept its Mini App terms before their first linked view opens.
 
-A question with options shows a table below its body when `users` has 2 or more people. Each option has a row listing who picked it. `⭐` marks the option the view recommends. Comments appear below their option, cut at 200 characters. The `Not yet` row lists who has not picked.
+A question with options shows a table below its body when `users` has 2 or more people. Each option has a row listing who picked it. `⭐` marks the option the view recommends. `💬` follows the name of anyone whose choice `pick` entered, as in `Dana, Eli 💬`, in the table and view lines. It clears once that person taps or picks. Comments appear below their option, cut at 200 characters. The `Not yet` row lists who has not picked.
 
 | Option | Picked by |
 | --- | --- |
@@ -172,7 +191,7 @@ Each person's last choice stays in the table. Choices can change until `close`. 
 
 `close` puts the result text first, then the picked options with their people, then the folded question. `✓` marks the decider's option. It marks the option every picker chose when no decider is set. No option gets `✓` when picks differ. The result text names the outcome.
 
-Names are plain text of at most 32 characters. Two people with the same Telegram name look the same in the message. Names come from `getChatMember` before the first choice, one request per person when the question is asked, with a 3 s deadline. Telegram guarantees that answer only to a group admin bot. The `Not yet` row is omitted if any person lacks a name.
+Names are plain text of at most 32 characters. Two people with the same Telegram name look the same in the message. Names come from `getChatMember` before the first choice, one request per person when the question is asked, with a 3 s deadline. Telegram guarantees that answer only to a group admin bot. `pick` takes the name the question already knows, else asks `getChatMember` with the same deadline, else shows the id. The `Not yet` row is omitted if any person lacks a name.
 
 The question goes out without the table if the table does not fit the message or Telegram refuses it. `labels.waiting` replaces `Not yet`. `createChat` sends the table with the question. Core `render` returns the body alone. `renderEdit` adds the table.
 

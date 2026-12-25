@@ -3,7 +3,7 @@ import { arrayOf, isInt, isNat, isRecord, isString } from '../core/check.ts';
 import { mergeLabels } from '../core/labels.ts';
 import { parseQuestion } from '../core/parse.ts';
 import { identity } from '../core/people.ts';
-import { userOf } from '../core/reduce.ts';
+import { isFrom, userOf } from '../core/reduce.ts';
 import { bindingOf, bodyLike } from '../core/render.ts';
 import { type Call, type CallResponse, type Handled, type Labels, LockTimeout, type Question, ShapeError, type Store, type StoredChoice, TokenRefused, type Update, type ViewClient } from '../core/types.ts';
 import { NO_ANSWER } from '../chat/calls.ts';
@@ -11,7 +11,7 @@ import { type Chat, indexKey, tombstoneKey } from '../chat/create.ts';
 import { LISTENER_KEY, parseListener, writeListener } from '../chat/listener.ts';
 import type { Transport } from './fetch.ts';
 import { admitted, recordFiles, sourceOf } from './inbound.ts';
-import { courier, type Inbound, inbound, messageKey, type StoredMessage } from './messages.ts';
+import { courier, type Inbound, inbound, reacted, type StoredMessage, storedKey } from './messages.ts';
 import { type InboundUpdate, parseStoredUpdate, type StoredUpdate, updateCourier, type UpdateHandled, updateKey } from './updates.ts';
 
 export type { Inbound, InboundUpdate };
@@ -27,6 +27,7 @@ const owesHost = (question: Question, at: number): boolean =>
 const CURSOR_AGE = 6 * 86_400_000;
 export const CURSOR_KEY = 'cursor';
 const UPDATES = ['message', 'callback_query'] as const;
+const MESSAGE_UPDATES = [...UPDATES, 'message_reaction'] as const;
 const ALL_UPDATES = ['message', 'edited_message', 'callback_query', 'message_reaction'] as const;
 
 export type Stopped = { reason: 'signal' } | { reason: 'conflict' | 'webhook' | 'token' | 'lease'; message: string };
@@ -238,16 +239,18 @@ async function run(options: ListenOptions, push: { metaKeys: string[] } | undefi
 		else if (outcome.kind !== 'ok') log(`the notice about missed taps was not sent: ${outcome.kind}`);
 	}
 
-	async function keep(update: Update): Promise<void> {
+	async function keep(update: Update, epoch: number): Promise<void> {
 		if (!messages) return;
-		const found: unknown = update.message;
-		const reply = isRecord(found) && isRecord(found.reply_to_message) && isNat(found.reply_to_message.message_id) ? found.reply_to_message.message_id : undefined;
-		const entry = reply === undefined ? undefined : await store.get(indexKey({ chat: target, message: reply }));
-		const from = update.message?.from;
-		const read = inbound(found, from ? identity({ chat: target, allow }, userOf(from)) : null, isString(entry) ? entry : undefined);
+		const { message: found, message_reaction: reaction } = update;
+		const from = reaction ? reaction.user : found?.from;
+		const by = isFrom(from) ? identity({ chat: target, allow }, userOf(from)) : null;
+		const about: unknown = reaction ?? found?.reply_to_message;
+		const entry = isRecord(about) && isNat(about.message_id) ? await store.get(indexKey({ chat: target, message: about.message_id })) : undefined;
+		const ref = isString(entry) ? entry : undefined;
+		const read = reaction ? reacted(reaction, by, ref) : inbound(found, by, ref);
 		if (!read) return log(`the message of update ${update.update_id} has no form onMessage reads; onUpdate gets it as it came`);
-		const stored: StoredMessage = { v: 1, chat: target, update: update.update_id, message: read, attempts: 0 };
-		const key = messageKey({ chat: target, message: read.message });
+		const stored: StoredMessage = { v: 1, chat: target, epoch, update: update.update_id, message: read, attempts: 0 };
+		const key = storedKey(stored);
 		if ((await store.get(key)) === undefined) await store.set(key, stored);
 		deliverMessages();
 	}
@@ -283,7 +286,7 @@ async function run(options: ListenOptions, push: { metaKeys: string[] } | undefi
 		if (!admitted(update, target, allow)) return 'refused';
 		try {
 			await recordFiles(store, update);
-			if ('kind' in handled && handled.kind === 'ignored' && update.message !== undefined) await keep(update);
+			if ('kind' in handled && handled.kind === 'ignored' && (update.message ?? update.message_reaction) !== undefined) await keep(update, epoch);
 			await receive(update, handled, epoch);
 		} catch (error) {
 			log(`update ${update.update_id} was not stored and is fetched again: ${describe(error)}`);
@@ -347,7 +350,7 @@ async function run(options: ListenOptions, push: { metaKeys: string[] } | undefi
 			}
 			const { offset } = cursor;
 			const missed = polled !== undefined && now() - polled > MISSED_AFTER;
-			const payload = { ...(offset !== undefined ? { offset } : {}), timeout: missed || !answered ? 0 : POLL_TIMEOUT, allowed_updates: [...(onUpdate ? ALL_UPDATES : UPDATES)] };
+			const payload = { ...(offset !== undefined ? { offset } : {}), timeout: missed || !answered ? 0 : POLL_TIMEOUT, allowed_updates: [...(onUpdate ? ALL_UPDATES : messages ? MESSAGE_UPDATES : UPDATES)] };
 			const response = await unlessStopped(call({ method: 'getUpdates', payload }));
 			if (!response) break;
 			const stop = stopFor(response);
