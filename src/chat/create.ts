@@ -1,3 +1,4 @@
+import { askedOf } from '../core/asked.ts';
 import { arrayOf, isInt, isRecord, isString, optional, sameJson } from '../core/check.ts';
 import { classify } from '../core/classify.ts';
 import { isBody, isSent } from '../core/guards.ts';
@@ -6,7 +7,7 @@ import { mentionIssue, mentionsIn, namesIn } from '../core/mentions.ts';
 import { parseQuestion } from '../core/parse.ts';
 import { choicesOf, identity, isGroup, isNamed, isShared, picksOf, votesOf } from '../core/people.ts';
 import { isFrom, locate, RECHECK_DELAY, reduce, userOf } from '../core/reduce.ts';
-import { type AppButton, bindingOf, inView, kindOf, questionBody, render, renderEdit, withAppButton } from '../core/render.ts';
+import { bindingOf, inView, kindOf, questionBody, render, renderEdit } from '../core/render.ts';
 import { isHookRef, isOrigin, LIMITS as SHAPE, REF, VIEW_ID } from '../core/shape.ts';
 import {
 	type Answer,
@@ -36,7 +37,7 @@ import {
 	type Vote,
 	type Warning,
 } from '../core/types.ts';
-import { DEADLINES, dateOf, deadlineOf, messageIds, NAME_WAIT, NO_ANSWER, paced, RETRY_WINDOW, replyingTo, START_WINDOW, sleep, within } from './calls.ts';
+import { DEADLINES, deadlineOf, messageIds, NAME_WAIT, NO_ANSWER, paced, RETRY_WINDOW, replyingTo, START_WINDOW, sleep, within } from './calls.ts';
 import { parseListener, DELIVERY_ATTEMPTS, LISTENER_KEY, listenerStatus, readRenewed, renew, spent } from './listener.ts';
 
 export type Delivered = Extract<Handled, { kind: 'answered' }> & { delivery: string };
@@ -125,15 +126,6 @@ function failure(result: CallClass): { class: 'refused' | 'uncertain'; reason: s
 	if (result.kind === 'unchanged') return { class: 'refused', reason: 'the server answered as if to an edit' };
 	return { class: 'uncertain', reason: 'the files step got no answer' };
 }
-
-type AppSender = (body: Body, button: AppButton, options: Pick<SendOptions, 'topic' | 'replyTo'>) => Promise<Outcome>;
-const appSenders = new WeakMap<Chat, AppSender>();
-
-export const sendForm = (chat: Chat, ...sent: Parameters<AppSender>): Promise<Outcome> => {
-	const sender = appSenders.get(chat);
-	if (!sender) throw new TypeError('the chat was not made by createChat');
-	return sender(...sent);
-};
 
 export function createChat(io: ChatIO): Chat {
 	const { store, chat } = io;
@@ -371,9 +363,11 @@ export function createChat(io: ChatIO): Chat {
 		}
 		let outcome = unlessToken(started.result);
 		let wrote = false;
-		if (outcome.kind === 'ok' || outcome.kind === 'unchanged') {
-			outcome = await writeContext(marked);
-			wrote = outcome.kind === 'ok';
+		if (outcome.kind === 'ok' || outcome.kind === 'unchanged' || outcome.kind === 'refused') {
+			const written = await writeContext(marked);
+			wrote = written.kind === 'ok';
+			const again = written.kind === 'uncertain' && marked.status !== 'closed';
+			if (outcome.kind !== 'refused' || again) outcome = written;
 		}
 		let next = wrote ? settled(apply(marked, { type: 'shown', want, outcome })) : owing(apply(marked, { type: 'shown', want, outcome }));
 		if (outcome.kind === 'uncertain') {
@@ -495,7 +489,7 @@ export function createChat(io: ChatIO): Chat {
 			const result = await requestRetrying(body.call);
 			const message = result.kind === 'ok' ? messageIds(result.result)?.[0] : undefined;
 			if (message === undefined) return result.kind === 'ok' || result.kind === 'uncertain' ? { kind: 'uncertain', reason: 'the body got no answer, it may have arrived' } : unsent(result);
-			const sent: Sent = { chat, ...(topic !== undefined ? { topic } : {}), message, ...(result.kind === 'ok' ? dateOf(result.result) : {}), files: [], ...viewOf(spec) };
+			const sent: Sent = { chat, ...(topic !== undefined ? { topic } : {}), message, files: [], ...viewOf(spec) };
 			const done = await sendFiles(steps, opened.files, sent, async () => {});
 			return done.failed ? { kind: 'partial', sent: done.sent, failed: done.failed, warnings } : { kind: 'ok', sent: done.sent, warnings };
 		} finally {
@@ -549,7 +543,7 @@ export function createChat(io: ChatIO): Chat {
 								: 'the body got no answer: the question stays sending until a tap on its buttons reveals its message';
 					return { kind: 'uncertain', ref, reason };
 				}
-				const sent: Sent = { chat, ...(question.topic !== undefined ? { topic: question.topic } : {}), message, ...(result.kind === 'ok' ? dateOf(result.result) : {}), files: [], ref, ...viewOf(question.spec) };
+				const sent: Sent = { chat, ...(question.topic !== undefined ? { topic: question.topic } : {}), message, files: [], ref, ...viewOf(question.spec) };
 				try {
 					question = await save(question, apply(question, { type: 'sent', sent }));
 					await store.set(indexKey(sent), ref);
@@ -577,7 +571,7 @@ export function createChat(io: ChatIO): Chat {
 		}
 	}
 
-	async function send(spec: Spec, options: SendOptions = {}, button?: AppButton): Promise<Outcome> {
+	async function send(spec: Spec, options: SendOptions = {}): Promise<Outcome> {
 		const { topic, replyTo, meta, expiresAt, strict, dryRun, needsListener } = options;
 		if (!isRecord(spec)) return refused('shape', 'the spec is not an object');
 		if (!optional(isInt)(topic)) return refused('shape', 'the topic is not an integer');
@@ -623,7 +617,7 @@ export function createChat(io: ChatIO): Chat {
 				await closeAll(owned);
 			}
 		}
-		return asked ? ask(asked, steps, warnings, needsListener === true) : post(spec, button ? withAppButton(steps, button) : steps, warnings, topic);
+		return asked ? ask(asked, steps, warnings, needsListener === true) : post(spec, steps, warnings, topic);
 	}
 
 	async function editPlain(sent: Sent, body: Body): Promise<Outcome> {
@@ -681,7 +675,7 @@ export function createChat(io: ChatIO): Chat {
 				return shapeRefusal(error);
 			}
 			const joined = body && (await mentionRefusal(questionBody(next, labels, false).body));
-			if (joined) return { ...joined, reason: `${joined.reason}. The name comes from the question, which the closed message folds in. A close without a result works` };
+			if (joined) return { ...joined, reason: `${joined.reason}. The closed message holds the result and the folded question. A close without a result works` };
 			return stated(await settle(await show(await save(question, next))));
 		});
 	}
@@ -710,10 +704,11 @@ export function createChat(io: ChatIO): Chat {
 
 	async function choose(choice: StoredChoice): Promise<Handled> {
 		if (!isRecord(choice) || !isString(choice.ref) || !REF.test(choice.ref) || !isString(choice.view)) throw new ShapeError('the stored choice breaks its type');
-		const { ref, view, id, user, index, at, comment } = choice;
+		const { ref, view, id, user, index, at, asked, comment } = choice;
 		return store.lock(questionKey(ref), async () => {
 			const { question } = await load(ref);
 			if (question && question.spec.view !== view) return { kind: 'stale', reason: 'unknown' };
+			if (question && asked !== undefined && asked !== (await askedOf(question.spec.body, bindingOf(question)?.options))) return { kind: 'stale', reason: 'unknown' };
 			const result = reduce(question, { type: 'choice', id, user, index, at, ...(comment !== undefined ? { comment } : {}) }, { now: now(), labels });
 			const current = result.question ? await save(question, result.question) : undefined;
 			if (current) await show(current);
@@ -872,8 +867,8 @@ export function createChat(io: ChatIO): Chat {
 		}
 	}
 
-	const made: Chat = {
-		send: (spec, options) => send(spec, options),
+	return {
+		send,
 		edit,
 		close,
 		handle,
@@ -885,6 +880,4 @@ export function createChat(io: ChatIO): Chat {
 		get: questionOf,
 		updates: UPDATES,
 	};
-	appSenders.set(made, (body, button, options) => send({ body }, options, button));
-	return made;
 }

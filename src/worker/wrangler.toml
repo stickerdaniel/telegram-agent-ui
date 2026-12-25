@@ -1,4 +1,4 @@
-# The view host of telegram-agent-ui: ./worker on one KV namespace and one Durable Object class. `telegram-agent-ui view
+# The view host of telegram-agent-ui: ./worker on one KV namespace. `telegram-agent-ui view
 # deploy` fills each field in double braces from the config and deploys it with the secrets
 # UPLOAD_KEY and MEDIA_KEY of the config's .env. A deploy by hand fills the fields itself, as
 # TOML values, and sets both secrets with `wrangler secret put`. LABELS and THEME hold JSON, or
@@ -15,14 +15,6 @@ workers_dev = {{workersDev}}
 [[kv_namespaces]]
 binding = "VIEWS"
 id = {{kv}}
-
-[[durable_objects.bindings]]
-name = "SECRETS"
-class_name = "SecretRelay"
-
-[[migrations]]
-tag = "v1"
-new_sqlite_classes = ["SecretRelay"]
 
 [vars]
 BOT_ID = {{botId}}

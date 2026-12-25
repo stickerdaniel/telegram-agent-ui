@@ -419,7 +419,7 @@ test('a tap on Choose posts the choice with the launch data and no comment, show
 	await until(() => hintOf(shell.document) === labels.chosen);
 	await until(() => shell.app.calls.at(-1) === 'close');
 	const [url] = posts(shell.requests);
-	expect(url).toMatch(new RegExp(`^/api/answer\\?v=${ID}&q=ask1&n=1&c=[A-Za-z0-9_-]{22}&g=g1$`));
+	expect(url).toMatch(new RegExp(`^/api/answer\\?v=${ID}&q=ask1&n=1&c=[A-Za-z0-9_-]{22}&g=g1&t=[0-9a-f]{32}$`));
 	const read = await shell.views.choices();
 	expect(read).toMatchObject({ kind: 'ok', choices: [{ index: 1, ref: 'ask1', user: { id: USER } }] });
 	const [choice] = read.kind === 'ok' ? read.choices : [];
@@ -576,6 +576,33 @@ test('a tab opened before the view was replaced sends no answer for the new cont
 	await until(() => hintOf(old.document) === labels.viewChanged);
 	expect(shown(old.document)).toEqual([]);
 	expect(await old.views.choices()).toEqual({ kind: 'ok', choices: [] });
+});
+
+test.each([
+	['its text', { markdown: 'Delete **it**?' }, BINDING],
+	['its options', { markdown: 'Ship **it**?' }, { ...BINDING, options: [{ index: 0, label: 'Keep notes', tab: 'Notes' }, { index: 1, label: 'Drop mock', tab: 'Mock' }] }],
+])('a tab that shows a question from before an edit of %s sends no answer, also when the question showed late', async (_part, body, choice) => {
+	for (const hidden of [() => false, undefined]) {
+		const shell = await openShell(`/?v=${ID}&q=ask1&t=Mock`, hidden, { binding: BINDING });
+		await button(shell.document, 'Choose Use mock');
+		expect(await shell.views.context(ID, 'ask1', body, choice)).toMatchObject({ kind: 'ok' });
+		(await button(shell.document, 'Choose Use mock')).click();
+		await until(() => hintOf(shell.document) === labels.viewChanged);
+		expect(shown(shell.document)).toEqual([]);
+		expect(await shell.views.choices()).toEqual({ kind: 'ok', choices: [] });
+	}
+});
+
+test('a question stored again with the pick of somebody else takes the answer of an open tab, also when the question showed late', async () => {
+	for (const hidden of [() => false, undefined]) {
+		const shell = await openShell(`/?v=${ID}&q=ask1&t=Mock`, hidden, { binding: BINDING });
+		await button(shell.document, 'Choose Use mock');
+		expect(await shell.views.context(ID, 'ask1', { markdown: 'Ship **it**?' }, { ...BINDING, expiresAt: Date.now() + 60_000 }, [{ by: 'Eli', label: 'Keep notes' }])).toMatchObject({ kind: 'ok' });
+		(await button(shell.document, 'Choose Use mock')).click();
+		await until(() => hintOf(shell.document) !== null);
+		expect(hintOf(shell.document)).toBe(labels.chosen);
+		expect(await shell.views.choices()).toMatchObject({ kind: 'ok', choices: [{ index: 1 }] });
+	}
 });
 
 test('launch data that grew older than 24 hours asks to open the view again and stores nothing', async () => {
