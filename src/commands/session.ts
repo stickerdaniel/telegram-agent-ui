@@ -48,7 +48,7 @@ export const FAKE_VIEW_ORIGIN = 'https://views.fake.invalid';
 const FAKE_API = 'https://api.fake.invalid';
 const FAKE_KEYS = { upload: 'fake-upload-key-0123456789', media: 'fake-media-key-0123456789' } as const;
 const FAKE_CONFIG: Config = { v: 1, bot: { id: 1, username: 'fake_bot' }, chat: 111, users: [111], labels: {}, publishRoots: [], views: { origin: FAKE_VIEW_ORIGIN } };
-const CHANGES = new Set(['sendRichMessage', 'sendPhoto', 'sendVideo', 'sendDocument', 'sendMediaGroup', 'editMessageText']);
+const CHANGES = new Set(['sendRichMessage', 'sendPhoto', 'sendVideo', 'sendDocument', 'sendMediaGroup', 'editMessageText', 'editMessageReplyMarkup', 'deleteMessage']);
 const SENDS = new Set(['sendRichMessage', 'sendPhoto', 'sendVideo', 'sendDocument']);
 
 const IDS_KEY = 'fake-ids';
@@ -73,6 +73,11 @@ function recorder(log: string, store: Store, scenario: Scenario | undefined, com
 		if (method === 'sendMediaGroup' && Array.isArray(payload.media)) {
 			const first = await reserve(store, payload.media.length);
 			return { ok: true, result: payload.media.map((_, index) => message(first + index)) };
+		}
+		if (method === 'editMessageReplyMarkup') {
+			const ids = await store.get(IDS_KEY);
+			const own = isRecord(ids) && isNat(ids.next) && Number(payload.message_id) > 1000 && Number(payload.message_id) < ids.next;
+			return { ok: false, status: 400, description: own ? 'Bad Request: inline keyboard expected' : 'Bad Request: message to edit not found' };
 		}
 		return method === 'editMessageText' ? { ok: true, result: message(Number(payload.message_id)) } : { ok: true, result: true };
 	};

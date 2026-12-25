@@ -913,11 +913,12 @@ var mediaUntil = 0;
 var probes = {};
 // What each Try again button of a failed load runs, by the place it stands at.
 var failures = new Map();
-// The generation the host served, the tabs, their letters and the open one, the binding of the question once visible, and the state of a choice:
+// The generation the host served, its mark of the question shown, the tabs, their letters and the open one, the binding of the question once visible, and the state of a choice:
 // sending while the host has not answered, done once it stored one, refused with the reason once the
 // question takes no more, unsent while the last tap has no answer, and the option, comment and
 // choice id of that tap, which the same choice sends again.
 var generation = '';
+var asked = '';
 var tabs = [];
 var letters = [];
 var current = 0;
@@ -986,7 +987,7 @@ function showPicks(list) {
 	section.id = 'picks';
 	section.append.apply(section, list.map(function (pick) {
 		var line = element('p');
-		line.append(element('b', '', pick.by), ': ' + pick.label + (pick.comment ? ', \u201c' + pick.comment + '\u201d' : ''));
+		line.append(element('b', '', pick.by), ': ' + (pick.comment ? named(labels.chooseChanged, pick.label) + ', \u201c' + pick.comment + '\u201d' : pick.label));
 		return line;
 	}));
 	hint.before(section);
@@ -1031,7 +1032,7 @@ function choose(option, comment) {
 	sending = true;
 	forget();
 	bottom();
-	var url = '/api/answer?v=' + encodeURIComponent(viewId) + '&q=' + encodeURIComponent(ref) + '&n=' + option.index + '&c=' + pending.id + '&g=' + generation;
+	var url = '/api/answer?v=' + encodeURIComponent(viewId) + '&q=' + encodeURIComponent(ref) + '&n=' + option.index + '&c=' + pending.id + '&g=' + generation + '&t=' + asked;
 	io.fetch(url, { method: 'POST', headers: { Authorization: 'tma ' + initData }, body: comment }).then(function (response) {
 		sending = false;
 		if (response.ok) {
@@ -1612,6 +1613,7 @@ function draw(answer) {
 	arm();
 	media = answer.media;
 	generation = answer.generation;
+	asked = answer.asked;
 	mediaUntil = Date.now() + MEDIA_LIFE;
 	tabs = answer.view.tabs;
 	binding = answer.choice || null;
@@ -1716,6 +1718,7 @@ function draw(answer) {
 				}));
 				unfold(row, stage, contextNodes(late.context));
 				binding = late.choice || null;
+				asked = late.asked;
 				showPicks(late.picks);
 				say(binding && binding.closed ? labels.closed : '');
 				bottom();

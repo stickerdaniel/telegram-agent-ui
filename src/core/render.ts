@@ -1,7 +1,7 @@
 import type { InlineKeyboardButton, InputRichBlock } from '@grammyjs/types';
 import { isRecord } from './check.ts';
 import { checkLabels } from './labels.ts';
-import { chooserOf, choicesOf, deciderOf, isGroup, isShared, nameOf, PICK_LIMITS, plainText, waitingOf } from './people.ts';
+import { chooserOf, choicesOf, deciderOf, isGroup, isShared, nameOf, PICK_LIMITS, placed, plainText, waitingOf } from './people.ts';
 import { checkSpec, messageBodyIssue, specWarnings } from './shape.ts';
 import { type AnswerSpec, type Attachment, type Body, type Call, type ChoiceBinding, defaultLabels, type Labels, type Question, type Sent, ShapeError, type Spec, type Step, type Vote, type Warning } from './types.ts';
 import type { VideoShape } from './video.ts';
@@ -174,7 +174,7 @@ function tableRows(question: Question, labels: Labels): Row[] {
 			[[bold(label), ...(index === recommended ? [{ text: ' ⭐' }] : [])], namesOf(picked)],
 			...picked.flatMap((choice): Row[] => {
 				const said = plainText(choice.answer.comment ?? '', PICK_LIMITS.comment);
-				return said === '' ? [] : [[[...(picked.length > 1 ? [bold(chooserOf(choice)), { text: ': ' }] : []), { text: `“${said}”` }]]];
+				return said === '' ? [] : [[[bold(`${placed(labels.wantsChanges, '{name}', chooserOf(choice))}:`), { text: ` “${said}”` }]]];
 			}),
 		]),
 		...(waiting === '' ? [] : [[[{ text: labels.waiting }], [{ text: waiting }]]]),

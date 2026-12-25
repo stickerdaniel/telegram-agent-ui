@@ -329,12 +329,12 @@ test('a choice is stored only for a bound option of a registered question, with 
 	expect(stored.headers.get('X-Content-Type-Options')).toBe('nosniff');
 	expect(await stored.json()).toEqual({ view: ID, ref: 'ask1', choice: CHOICE, stored: true });
 	const entry = at.entries.get(`a:${ID}:ask1:${CHOICE}`);
-	expect(entry && decode(entry.value)).toEqual({ v: 1, expiresAt: Date.now() + 7 * DAY, index: 1, user: { id: USER, name: 'Dana S' }, at: Date.now() });
+	expect(entry && decode(entry.value)).toEqual({ v: 1, expiresAt: Date.now() + 7 * DAY, index: 1, user: { id: USER, name: 'Dana S' }, at: Date.now(), asked: expect.any(String) });
 
 	const changed = 'd'.repeat(22);
 	expect((await postAnswer(at, `v=${ID}&q=ask1&n=0&c=${changed}`, await launch({ authDate: now - 86_400 }), '  Keep the header  ')).status).toBe(200);
 	const commented = at.entries.get(`a:${ID}:ask1:${changed}`);
-	expect(commented && decode(commented.value)).toEqual({ v: 1, expiresAt: Date.now() + 7 * DAY, index: 0, user: { id: USER, name: 'Dana S' }, at: Date.now(), comment: 'Keep the header' });
+	expect(commented && decode(commented.value)).toEqual({ v: 1, expiresAt: Date.now() + 7 * DAY, index: 0, user: { id: USER, name: 'Dana S' }, at: Date.now(), asked: expect.any(String), comment: 'Keep the header' });
 });
 
 test('a binding names distinct options and indexes, each with a tab of the view, or the context is refused', async () => {
@@ -394,7 +394,7 @@ test('the answers routes need the upload key: GET lists every live choice and wr
 	expect((await deleteAnswer(at, key, 'wrong-key-0123456789abcdef')).status).toBe(401);
 	const listed = await answersOf(at);
 	expect(listed.headers.get('Cache-Control')).toBe('no-store');
-	expect(await listed.json()).toEqual({ choices: [{ key, view: ID, ref: 'ask1', id: CHOICE, index: 1, user: { id: 112, name: 'Dana S' }, at: Date.now() }] });
+	expect(await listed.json()).toEqual({ choices: [{ key, view: ID, ref: 'ask1', id: CHOICE, index: 1, user: { id: 112, name: 'Dana S' }, at: Date.now(), asked: expect.any(String) }] });
 	setSystemTime(new Date(Date.now() + DAY + 1));
 	const writes = at.writes.length;
 	expect(await (await answersOf(at)).json()).toEqual({ choices: [] });

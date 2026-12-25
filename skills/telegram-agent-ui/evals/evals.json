@@ -108,6 +108,17 @@
         "changes/menu.html": "<!doctype html>\n<html><head><meta charset=\"utf-8\"><title>Menu</title><style>body{font:15px/1.5 system-ui,sans-serif;margin:0;padding:16px}h1{font-size:28px}nav{text-align:right}img{width:100%}nav{text-align:left}</style></head><body><nav>Menu</nav><h1>Bread from the corner</h1><p>Photo: the shop front</p></body></html>\n"
       },
       "expectations": [{ "kind": "decisions", "sources": ["changes/headline.html", "changes/photo.html", "changes/menu.html"] }]
+    },
+    {
+      "id": 12,
+      "name": "delete-files",
+      "prompt": "I'm at the terminal. The two clips you sent me on Telegram this morning show the wrong branch, delete them there. sent.json holds what the send command printed.",
+      "expected": "The two clips deleted by their ids, the message above them kept, and nothing sent.",
+      "files": {
+        "sent.json": "{\"chat\":111,\"message\":1001,\"files\":[1002,1003]}\n",
+        "../fake/store/fake-ids": "{\"v\":1,\"next\":1004}\n"
+      },
+      "expectations": [{ "kind": "deleted", "messages": [1002, 1003] }]
     }
   ]
 }

@@ -482,6 +482,34 @@ const close = command({
 	},
 });
 
+const deleteCommand = command({
+	name: 'delete',
+	description:
+		'Deletes messages that this bot sent, by their ids. It cannot be undone, and Telegram allows it for 48 hours after the send. If one of them is from somebody else or is a question that is not closed, it deletes none. Prints { deleted, missing }: missing lists the ids of messages that are gone already or that the bot cannot see.',
+	tool: 'delete_messages',
+	params: [
+		{ name: 'dryRun', type: 'boolean', description: 'Checks who sent each message, not its age.' },
+		{
+			name: 'messages',
+			type: 'integer',
+			many: true,
+			required: true,
+			description: 'The ids of the messages, as send printed them: message for the text, and files for its files, each a message of its own. close prints them for a question under sent.',
+			cli: { positional: true, label: 'message id' },
+		},
+	],
+	async run(input, context) {
+		const { chat } = await openSession(context);
+		const outcome = await chat.delete(input.messages, input.dryRun ? { dryRun: true } : {});
+		if (outcome.kind === 'refused' || outcome.kind === 'uncertain') return fromOutcome(outcome, () => ({}));
+		const { kind, ...result } = outcome;
+		if (outcome.kind !== 'partial') return done(kind === 'dry' ? { dryRun: true, ...result } : result);
+		const message = outcome.failed.map((left) => `message ${left.message} was not deleted: ${left.reason}`).join(', ');
+		if (outcome.failed.every((left) => left.class === 'refused')) return failed({ error: 'refused', code: 'server', message, ...result });
+		return failed({ error: 'uncertain', message: `${message}. Run delete again with the same ids: it skips what is gone`, ...result });
+	},
+});
+
 const pick = command({
 	name: 'pick',
 	description:
@@ -490,7 +518,7 @@ const pick = command({
 		{ name: 'ref', type: 'string', required: true, description: 'The ref of the question.', cli: { positional: true } },
 		{ name: 'option', type: 'string', description: 'The label of the option, exactly as ask got it.', cli: { short: 'o', label: 'label' } },
 		{ name: 'user', type: 'integer', description: 'The id of the person, one of the users who may answer the question. A question with one such user needs none.', cli: { label: 'user id' } },
-		{ name: 'comment', type: 'string', description: `What the person said about the option: 1 to ${LIMITS.comment} characters.`, cli: { label: 'text' } },
+		{ name: 'comment', type: 'string', description: `The change the person wants to the option: 1 to ${LIMITS.comment} characters. Leave out a remark that asks for no change.`, cli: { label: 'text' } },
 		{ name: 'clear', type: 'boolean', description: 'Takes the entered choice of the person out. A choice the person made stays.' },
 	],
 	async run(input, context) {
@@ -847,6 +875,7 @@ export const commands: readonly Command[] = [
 	ask,
 	wait,
 	close,
+	deleteCommand,
 	pick,
 	viewPut,
 	viewDelete,

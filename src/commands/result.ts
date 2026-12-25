@@ -1,4 +1,4 @@
-import { LockTimeout, type Outcome, ShapeError, TokenRefused } from '../core/types.ts';
+import { type Deletion, LockTimeout, type Outcome, ShapeError, TokenRefused } from '../core/types.ts';
 import type { Stopped } from '../telegram/listen.ts';
 
 export type RefusedCode =
@@ -20,11 +20,13 @@ export type RefusedCode =
 	| 'expired'
 	| 'cancelled';
 
+type Partly = Partial<Omit<Extract<Deletion, { kind: 'partial' }>, 'kind'>>;
+
 export type Failure =
-	| { error: 'refused'; code: RefusedCode; message: string; ref?: string }
+	| ({ error: 'refused'; code: RefusedCode; message: string; ref?: string } & Partly)
 	| { error: 'usage'; message: string }
 	| { error: 'no-listener'; message: string }
-	| { error: 'uncertain'; message: string; ref?: string; id?: string }
+	| ({ error: 'uncertain'; message: string; ref?: string; id?: string } & Partly)
 	| { error: 'stopped'; code: Exclude<Stopped['reason'], 'signal'>; message: string }
 	| { error: 'no-config'; message: string }
 	| { error: 'no-view-host'; message: string };
