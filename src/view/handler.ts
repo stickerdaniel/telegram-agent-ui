@@ -3,10 +3,7 @@ import { isInt, isRecord } from '../core/check.ts';
 import { mergeLabels } from '../core/labels.ts';
 import { CHOICE_ID } from '../core/shape.ts';
 import type { ChoiceBinding, Labels, StoredChoice, User } from '../core/types.ts';
-import { pageFiles } from '../secret/page.ts';
-import { SECRET_FORMAT, type SecretRelays, secretHost } from '../secret/host.ts';
 import { FRAME_PAGE, FRAME_POLICY } from './frame.ts';
-import { readCapped, sameSecret } from './http.ts';
 import { isPublicKey, verifyLaunchData } from './launch.ts';
 import { MEDIA_URL_LIFE, MEDIA_WAIT, mediaPath, mediaSigned, PLACEHOLDER_SVG, parseRange } from './media.ts';
 import { shellPage, shellPolicy, shellScriptHash } from './shell.ts';
@@ -72,7 +69,6 @@ export type ViewHandlerConfig = {
 	labels?: Partial<Labels>;
 	theme?: CssVars;
 	publicKey?: string;
-	secretRelay?: SecretRelays;
 };
 
 type Status = 400 | 401 | 403 | 404 | 409 | 410 | 413 | 415 | 416 | 429 | 500;
@@ -117,6 +113,40 @@ function bounded<T>(promise: Promise<T>, ms: number, signal: AbortSignal): Promi
 	});
 }
 
+async function sameSecret(given: string, expected: string): Promise<boolean> {
+	const digest = async (text: string) => new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)));
+	const [a, b] = await Promise.all([digest(given), digest(expected)]);
+	let difference = 0;
+	for (let i = 0; i < a.length; i++) difference |= (a[i] ?? 0) ^ (b[i] ?? 0);
+	return difference === 0;
+}
+
+async function readCapped(request: Request, limit: number): Promise<Uint8Array | undefined> {
+	const declared = Number(request.headers.get('Content-Length') ?? '0');
+	if (declared > limit) return undefined;
+	const reader = request.body?.getReader();
+	if (!reader) return new Uint8Array();
+	const chunks: Uint8Array[] = [];
+	let size = 0;
+	for (;;) {
+		const { done, value } = await reader.read();
+		if (done) break;
+		size += value.byteLength;
+		if (size > limit) {
+			await reader.cancel();
+			return undefined;
+		}
+		chunks.push(value);
+	}
+	const bytes = new Uint8Array(size);
+	let offset = 0;
+	for (const chunk of chunks) {
+		bytes.set(chunk, offset);
+		offset += chunk.byteLength;
+	}
+	return bytes;
+}
+
 const UPLOAD_LIMIT = VIEW_LIMITS.valueBytes;
 const CONTEXT_LIMIT = 256 * 1024;
 const OPTION = /^(?:[0-9]|[1-7][0-9])$/;
@@ -143,16 +173,6 @@ export function createViewHandler(config: ViewHandlerConfig): (request: Request)
 		const header = request.headers.get('Authorization') ?? '';
 		return header.startsWith('Bearer ') && (await sameSecret(header.slice(7), uploadKey));
 	};
-
-	const secret =
-		config.secretRelay &&
-		secretHost({
-			relay: config.secretRelay,
-			files: pageFiles({ labels, theme }),
-			uploader,
-			launched: async (initData) => (await verifyLaunchData(initData, { ...launch, now: Date.now() })).ok,
-		});
-	const formats = secret ? [...HOST_FORMATS, SECRET_FORMAT] : HOST_FORMATS;
 
 	async function viewOf(id: string): Promise<ViewRecord | undefined> {
 		const stored = await storage.get(keys.view(id));
@@ -400,10 +420,9 @@ export function createViewHandler(config: ViewHandlerConfig): (request: Request)
 		const { method } = request;
 		const parts = url.pathname.split('/').slice(1);
 		const [first, second, third, fourth, fifth] = parts;
-		if (secret && first === 'secret') return secret(request, url);
 		if (method === 'GET' && url.pathname === '/') return htmlPage(shell, shellPolicy(url.origin, await shellScriptHash()));
 		if (method === 'GET' && url.pathname === '/frame') return htmlPage(FRAME_PAGE, FRAME_POLICY);
-		if (method === 'GET' && url.pathname === '/api/version') return json({ version: VERSION, formats });
+		if (method === 'GET' && url.pathname === '/api/version') return json({ version: VERSION, formats: HOST_FORMATS });
 		if (method === 'GET' && url.pathname === '/api/view') return getView(request, url);
 		if (method === 'GET' && first === 'm' && parts.length === 4) return getMedia(request, url, parts.slice(1));
 		if (method === 'POST' && url.pathname === '/api/answer') return postAnswer(request, url);

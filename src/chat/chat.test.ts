@@ -16,7 +16,6 @@ const keyboard = (ref = REF) => ({
 	inline_keyboard: [[{ text: 'Deploy', callback_data: `q:${ref}:0`, style: 'primary' }], [{ text: 'Wait', callback_data: `q:${ref}:1` }]],
 });
 const BODY = 1001;
-const DATE = 1794908513;
 
 function sentOf(outcome: Outcome): Sent {
 	if ((outcome.kind !== 'ok' && outcome.kind !== 'partial') || !outcome.sent) throw new Error(`no sent in ${JSON.stringify(outcome)}`);
@@ -148,7 +147,7 @@ describe('the acceptance of stage 2', () => {
 describe('send', () => {
 	test('a message without answer is stateless and returns its Sent', async () => {
 		const { server, chat, store } = setup();
-		expect(await chat.send(message({ markdown: 'Build passed.' }), { topic: 7 })).toEqual({ kind: 'ok', sent: { chat: CHAT, topic: 7, message: BODY, date: DATE, files: [] }, warnings: [] });
+		expect(await chat.send(message({ markdown: 'Build passed.' }), { topic: 7 })).toEqual({ kind: 'ok', sent: { chat: CHAT, topic: 7, message: BODY, files: [] }, warnings: [] });
 		expect(server.calls[0]?.call.payload).toMatchObject({ chat_id: CHAT, message_thread_id: 7 });
 		expect(store.ops).toEqual([]);
 	});
@@ -279,17 +278,6 @@ describe('send', () => {
 		expect(big.closed).toBe(1);
 	});
 
-	test('a question keeps the time of its message, and a Sent stored before the time existed is edited and read back', async () => {
-		const { chat, inner } = setup();
-		const sent = sentOf(await chat.send(deploy, { ref: REF }));
-		expect(sent.date).toBe(DATE);
-		expect(await chat.get(REF)).toMatchObject({ sent: { date: DATE } });
-		const { date: _, ...earlier } = sent;
-		await inner.set(`q:${REF}`, { ...(await chat.get(REF)), sent: earlier });
-		expect(await chat.edit(earlier, { markdown: 'Deploy to staging now?' })).toMatchObject({ kind: 'ok', sent: earlier });
-		expect(await chat.edit({ ...earlier, date: -1 }, { markdown: 'Now?' })).toMatchObject({ kind: 'refused', code: 'shape' });
-	});
-
 	test('replyTo makes the message a reply and leaves its files as replies to the message itself', async () => {
 		const { server, chat } = setup({ files: fakeFiles().files });
 		await chat.send(message({ markdown: 'Report.' }, { attach: [{ path: '/p/report.pdf' }] }), { replyTo: 900 });
@@ -306,7 +294,7 @@ describe('send', () => {
 		const spec = message({ markdown: 'Screens and report.' }, { attach: [{ path: '/p/a.png' }, { path: '/p/b.png' }, { path: '/p/report.pdf' }] });
 		expect(await chat.send(spec)).toEqual({
 			kind: 'partial',
-			sent: { chat: CHAT, message: BODY, date: DATE, files: [1002, 1003] },
+			sent: { chat: CHAT, message: BODY, files: [1002, 1003] },
 			failed: { step: 2, class: 'refused', reason: 'Bad Request: chat not found' },
 			warnings: [],
 		});
