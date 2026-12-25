@@ -5,7 +5,7 @@ import { createViewHandler } from './handler.ts';
 import { PLACEHOLDER_SVG } from './media.ts';
 import { LATE_KEY, SHELL_LIB, SHELL_SCRIPT } from './shell.ts';
 
-type Node = string | { t: string; c?: Node[]; k?: string; href?: string; telegram?: boolean; contact?: boolean; src?: string; alt?: string; start?: number };
+type Node = string | { t: string; c?: Node[]; k?: string; href?: string; telegram?: boolean; contact?: boolean; src?: string; alt?: string; start?: number; open?: boolean };
 type Io = { fetch: (url: string, init: RequestInit) => Promise<Response>; sleep: (ms: number) => Promise<void>; now: () => number };
 type Lib = {
 	fetchRetry(url: string, init: RequestInit, io: Io): Promise<Response>;
@@ -20,7 +20,7 @@ type Lib = {
 	safeLink(href: string): { href: string; telegram: boolean } | null;
 	markdownBlocks(text: string): Node[];
 	diffLines(text: string): Node[];
-	contextNodes(body: unknown, htmlNodes: (html: string) => Node[]): Node[];
+	contextNodes(body: unknown): Node[];
 	galleryItems(gallery: unknown, urls: (string | undefined)[]): { kind: 'image' | 'video'; index: number; src: string; caption: string }[];
 	TAGS: string[];
 	PLACEHOLDER: string;
@@ -120,7 +120,7 @@ test('a theme block wins in its own colour scheme, and a value that could leave 
 	expect(lib.resolveVars(['a', 'b', 'c'], (name) => ({ a: ' #fff ', b: '', c: 'x{y' })[name] ?? '')).toEqual({ a: '#fff' });
 });
 
-test('Markdown is drawn as text nodes: raw HTML stays text, a link opens only http, https, t.me, mailto or tel, an image only a media reference or a remote address', () => {
+test('Markdown is drawn as text nodes: a tag Telegram does not draw stays text, a link opens only http, https, t.me, mailto or tel, an image only a media reference or a remote address', () => {
 	const nodes = lib.markdownBlocks(
 		[
 			'# Title <b>bold</b>',
@@ -145,7 +145,7 @@ test('Markdown is drawn as text nodes: raw HTML stays text, a link opens only ht
 	);
 	expect(elements(nodes).every((node) => lib.TAGS.includes(node.t))).toBe(true);
 	const all = texts(nodes).join('');
-	expect(all).toContain('<b>bold</b>');
+	expect(nodes[0]).toEqual({ t: 'h1', c: ['Title ', { t: 'strong', c: ['bold'] }] });
 	expect(all).toContain('<script>alert(1)</script> and <img src=x onerror=alert(2)>');
 	expect(all).toContain('<b>code</b>');
 	const links = elements(nodes).filter((node) => node.t === 'a');
@@ -204,8 +204,46 @@ test('a gallery item is a video or an image from its URL, and has no src when it
 	expect(lib.galleryItems(undefined, [])).toEqual([]);
 });
 
-test('a context draws Markdown, HTML by its own nodes and blocks as plain text', () => {
-	expect(texts(lib.contextNodes({ markdown: 'Ship **it**?' }, () => [])).join('')).toBe('Ship it?');
-	expect(lib.contextNodes({ html: '<b>Ship</b> it?' }, (html) => [html.replace(/<[^>]+>/g, '')])).toEqual([{ t: 'p', c: ['Ship it?'] }]);
-	expect(texts(lib.contextNodes({ blocks: [{ type: 'paragraph', text: [{ type: 'bold', text: 'Ship' }, ' it?'] }] }, () => []))).toEqual(['Ship it?']);
+test('a context draws Markdown, HTML and blocks alike', () => {
+	expect(texts(lib.contextNodes({ markdown: 'Ship **it**?' })).join('')).toBe('Ship it?');
+	expect(lib.contextNodes({ html: '<b>Ship</b> it &amp; go?<br>Now' })).toEqual([{ t: 'p', c: [{ t: 'strong', c: ['Ship'] }, ' it & go?', { t: 'br' }, 'Now'] }]);
+	const telegram = [
+		{ type: 'heading', text: 'Plan', size: 2 },
+		{ type: 'paragraph', text: [{ type: 'bold', text: 'Ship' }, ' it, ', { type: 'mention', text: '@dana', username: 'dana' }, '?\nNow ', { type: 'url', text: 'here', url: 'https://a.example/' }] },
+		{ type: 'expandable_blockquote', blocks: [{ type: 'paragraph', text: 'why' }] },
+		{ type: 'list', items: [{ label: '2.', value: 2, type: '1', blocks: [{ type: 'paragraph', text: 'two' }] }] },
+		{ type: 'list', items: [{ label: '•', has_checkbox: true, is_checked: true, blocks: [{ type: 'paragraph', text: 'done' }] }] },
+		{ type: 'pre', text: 'a\nb', language: 'sh' },
+		{ type: 'divider' },
+		{ type: 'details', summary: 'More', blocks: [{ type: 'paragraph', text: 'x' }] },
+		{ type: 'photo', photo: [] },
+	];
+	const nodes = JSON.parse(JSON.stringify(lib.contextNodes({ blocks: telegram })));
+	expect(nodes).toEqual(JSON.parse(JSON.stringify(lib.contextNodes({ markdown: '## Plan\n\n**Ship** it, @dana?  \nNow [here](https://a.example)\n\n> why\n\n2. two\n\n- [x] done\n\n```sh\na\nb\n```\n\n---\n\n<details><summary>More</summary>x</details>' }))));
+	expect(nodes.map((node: { t: string }) => node.t)).toEqual(['h2', 'p', 'blockquote', 'ol', 'ul', 'pre', 'hr', 'details']);
+});
+
+test.each<[string, string, Node[]]>([
+	['Markdown inside an inline tag', '<u>one **two**</u><br>three', [{ t: 'p', c: [{ t: 'u', c: ['one ', { t: 'strong', c: ['two'] }] }, { t: 'br' }, 'three'] }]],
+	['a quote below a line of text, with HTML alone inside', 'Five changes.\n<blockquote expandable><b>1</b> A **big** title.<br><b>2</b> Logos</blockquote>', [{ t: 'p', c: ['Five changes.'] }, { t: 'blockquote', c: [{ t: 'strong', c: ['1'] }, ' A **big** title.', { t: 'br' }, { t: 'strong', c: ['2'] }, ' Logos'] }]],
+	['Markdown inside details after a blank line', '<details open><summary>The <i>plan</i></summary>\n\n- one\n\n</details>\nafter', [{ t: 'details', open: true, c: [{ t: 'summary', c: ['The ', { t: 'em', c: ['plan'] }] }, { t: 'ul', c: [{ t: 'li', c: ['one'] }] }] }, { t: 'p', c: ['after'] }]],
+	['details inside details', '<details><summary>a</summary><details><summary>b</summary>c</details></details>', [{ t: 'details', c: [{ t: 'summary', c: ['a'] }, { t: 'details', c: [{ t: 'summary', c: ['b'] }, { t: 'p', c: ['c'] }] }] }]],
+	['a table and a list', '<table><tr><th>a</th></tr></table>\n<ul><li>one</li></ul>', [{ t: 'div', k: 'wide', c: [{ t: 'table', c: [{ t: 'tr', c: [{ t: 'th', c: ['a'] }] }] }] }, { t: 'ul', c: [{ t: 'li', c: ['one'] }] }]],
+	['the cells of a table on the side their column names', '| a | b | c |\n| :-: | --: | --- |\n| d | e | f |', [{ t: 'div', k: 'wide', c: [{ t: 'table', c: [{ t: 'thead', c: [{ t: 'tr', c: [{ t: 'th', k: 'center', c: ['a'] }, { t: 'th', k: 'right', c: ['b'] }, { t: 'th', c: ['c'] }] }] }, { t: 'tbody', c: [{ t: 'tr', c: [{ t: 'td', k: 'center', c: ['d'] }, { t: 'td', k: 'right', c: ['e'] }, { t: 'td', c: ['f'] }] }] }] }] }]],
+	['the cells of an HTML table on the side they name', '<table><tr><th align="left">a</th><td align=right>b</td><td align="x">c</td></tr></table>', [{ t: 'div', k: 'wide', c: [{ t: 'table', c: [{ t: 'tr', c: [{ t: 'th', k: 'left', c: ['a'] }, { t: 'td', k: 'right', c: ['b'] }, { t: 'td', c: ['c'] }] }] }] }]],
+	['a link, and one the shell may not open', '<a href="https://a.example/?a=1&amp;b=2">go</a> <a href="javascript:alert(1)">no</a>', [{ t: 'p', c: [{ t: 'a', href: 'https://a.example/?a=1&b=2', telegram: false, c: ['go'] }, ' ', { t: 'span', c: ['no'] }] }]],
+	['entities, but none in code', 'a &lt;b&gt; &#8364; &nope; \u0060&lt;\u0060', [{ t: 'p', c: ['a <b> \u20ac &nope; ', { t: 'code', c: ['&lt;'] }] }]],
+	['a tag that never closes and one Telegram does not draw as text', 'a <b>c <video src="x">d</video>', [{ t: 'p', c: ['a <b>c <video src="x">d</video>'] }]],
+	['marks, spoilers, notes and formulas', '==a== ||b|| c[^1] $x^2$ for $5 and $6', [{ t: 'p', c: [{ t: 'mark', c: ['a'] }, ' ', { t: 'span', c: ['b'] }, ' c', { t: 'sup', c: ['1'] }, ' ', { t: 'code', c: ['x^2'] }, ' for $5 and $6'] }]],
+	['addresses, e-mails and mentions as links, but no part of a word', 'https://a.example/x. d@a.example @dana a@b', [{ t: 'p', c: [{ t: 'a', href: 'https://a.example/x', telegram: false, c: ['https://a.example/x'] }, '. ', { t: 'a', href: 'mailto:d@a.example', contact: true, c: ['d@a.example'] }, ' ', { t: 'a', href: 'https://t.me/dana', telegram: true, c: ['@dana'] }, ' a@b'] }]],
+	['a number at the start of a line as text, unless a list starts', 'Design\n6. The dot', [{ t: 'p', c: ['Design\n6. The dot'] }]],
+	['an underlined line as a heading', 'Plan\n---\nnow', [{ t: 'h2', c: ['Plan'] }, { t: 'p', c: ['now'] }]],
+	['HTML alone up to the blank line after a block, and Markdown again below', '<blockquote>a</blockquote>\n**b**\n\n**c**', [{ t: 'blockquote', c: ['a'] }, { t: 'p', c: ['\n**b**'] }, { t: 'p', c: [{ t: 'strong', c: ['c'] }] }]],
+	['Markdown in a quote after a blank line', '<blockquote>a\n\n**b**</blockquote>\n**c**', [{ t: 'blockquote', c: [{ t: 'p', c: ['a'] }, { t: 'p', c: [{ t: 'strong', c: ['b'] }] }] }, { t: 'p', c: [{ t: 'strong', c: ['c'] }] }]],
+	['the line after a quote as part of it', '> a\nb\n\nc', [{ t: 'blockquote', c: [{ t: 'p', c: ['a\nb'] }] }, { t: 'p', c: ['c'] }]],
+	['no link inside a link', '[a @dana](https://a.example)', [{ t: 'p', c: [{ t: 'a', href: 'https://a.example/', telegram: false, c: ['a @dana'] }] }]],
+	['a tag in code as text', '\u0060<b>x</b>\u0060', [{ t: 'p', c: [{ t: 'code', c: ['<b>x</b>'] }] }]],
+])('Markdown draws %s', (_, source, nodes) => {
+	expect(JSON.parse(JSON.stringify(lib.markdownBlocks(source)))).toEqual(nodes);
+	expect(elements(nodes).every((node) => lib.TAGS.includes(node.t))).toBe(true);
 });
