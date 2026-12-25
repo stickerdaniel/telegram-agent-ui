@@ -5,7 +5,7 @@
 [![publish](https://github.com/stickerdaniel/telegram-agent-ui/actions/workflows/publish.yml/badge.svg?branch=main)](https://github.com/stickerdaniel/telegram-agent-ui/actions/workflows/publish.yml?query=branch%3Amain)
 [![license Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 
-Answer your coding agent from your phone. Claude Code, Codex or another agent asks in your private Telegram chat. You tap a button or reply, and the agent gets a typed answer. Plans, diffs, screenshots and custom HTML pages open in a tabbed view from the chat. You pick a tab as your answer, with a comment if you want changes. A hook sends Claude Code and Codex permission prompts to Telegram with `Allow` and `Deny`.
+Answer your coding agent from your phone. Claude Code, Codex or another agent asks in your private Telegram chat, or in a group where several people pick and a table shows who chose what. You tap a button or reply, and the agent gets a typed answer. Plans, diffs, screenshots and custom HTML pages open in a tabbed view from the chat. You pick a tab as your answer, with a comment if you want changes. A hook sends Claude Code and Codex permission prompts to Telegram with `Allow` and `Deny`.
 
 <p align="center">
   <picture>
@@ -62,6 +62,12 @@ When the build passes, send me the before and after
 screenshots on Telegram.
 ```
 
+`delete` removes messages that the bot sent in the last 48 hours:
+
+```text
+Delete the screenshots you sent me on Telegram.
+```
+
 ## Approve tool calls on Telegram
 
 `hook init` writes the hook into Claude Code or Codex settings. The hook sends permission prompts to Telegram: tool name and input with `Allow` and `Deny`. Oversized calls get a Telegram note without buttons: Claude Code asks in the terminal and Codex denies them. Unanswered prompts are denied after 570 s, before the harness cancels the hook at 600 s.
@@ -83,6 +89,17 @@ telegram-agent-ui ask --view <id> --answer-in view -o Compact -o Wide question.m
 ```
 
 With `--answer-in view` each option opens its tab. The bottom of the view shows `Choose Compact` and `Compact with changes`, which takes a comment that the answer carries. A tab can say that it is an option, a comparison or the option you recommend: the view then puts A, B, C before the options and marks the recommended one. [Views](docs/reference.md#views) covers themes, routes, expiry and replacement.
+
+## Decide together in a group
+
+Set `chat` in the config to the id of a group and list its people under `users`, as many as you want. A question with options then carries a table: who picked which option, who wants changes and who has not picked yet.
+
+```text
+Ask the group on Telegram whether to ship Compact or Wide.
+Dana decides, and everybody else can vote.
+```
+
+`ask --decider <user id>` lets the choice of one person answer the question. When somebody agrees in the chat instead of tapping, the agent enters it with `pick`. [In a group](docs/reference.md#in-a-group) covers the setup.
 
 ## Connect a client over MCP
 
@@ -121,7 +138,7 @@ Yes. The package entry is a pure core of builders and a reducer, and `createChat
 <details>
 <summary>Where are the other commands?</summary>
 
-[CLI](docs/reference.md#cli) lists `send`, `edit`, `close`, `fetch`, `topic` and the listener's hooks for your own router.
+[CLI](docs/reference.md#cli) lists `send`, `edit`, `close`, `fetch`, `react`, `topic` and the listener's hooks for your own router.
 
 </details>
 
