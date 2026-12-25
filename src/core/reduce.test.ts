@@ -273,6 +273,16 @@ describe('expiry', () => {
 		});
 	}
 
+	test('a tap past expiresAt on an answered question is stale, and the message keeps its question with the mark on the answer', () => {
+		const answered = step(open(), input(tap({ button: 0 })), expiresAt - 1);
+		const { question } = reduce(answered, input(tap({ button: 1, id: 't2' })), { now: expiresAt });
+		if (!question) throw new Error('no question');
+		expect(question).toMatchObject({ status: 'closed', answer: { index: 0 } });
+		const { payload } = renderEdit(question);
+		expect(payload.rich_message).toEqual(choiceSpec.body);
+		expect(JSON.stringify(payload.reply_markup)).toContain('✓ ');
+	});
+
 	test('a text reply past expiresAt is ignored', () => {
 		const question = asked(textSpec, { expiresAt });
 		const sent = step(question, { type: 'sent', sent: sentFor(question) });

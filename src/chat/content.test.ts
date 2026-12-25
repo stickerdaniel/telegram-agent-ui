@@ -1,12 +1,11 @@
 import { afterEach, expect, test } from 'bun:test';
-import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { choice, message } from '../core/builders.ts';
 import { classify } from '../core/classify.ts';
 import type { Readable, Spec } from '../core/types.ts';
 import { readPublishable } from '../files/index.ts';
-import { CLIP } from '../fixtures.ts';
 import { memoryStore } from '../store/memory.ts';
 import { type FakeBotApi, fakeBotApi, TOKEN } from '../telegram/fake-server.ts';
 import { fetchCall, type Transport } from '../telegram/fetch.ts';
@@ -73,7 +72,7 @@ function machine(wrap: (call: Transport) => Transport = (call) => call) {
 	};
 	const store = memoryStore();
 	const chat = createChat({ call: wrap(fetchCall({ token: TOKEN, apiUrl: server.url })), store, chat: CHAT, files });
-	const file = (name: string, bytes: number[] = name.endsWith('.mp4') ? [...readFileSync(CLIP)] : [1, 2, 3]) => {
+	const file = (name: string, bytes: number[] = [1, 2, 3]) => {
 		const path = join(root, name);
 		writeFileSync(path, Uint8Array.from(bytes));
 		return path;
@@ -123,7 +122,7 @@ acceptance('photos, a video and 2 documents under one body all reply to the body
 	expect(visual?.payload.media).toEqual([
 		{ type: 'photo', media: 'attach://file0' },
 		{ type: 'photo', media: 'attach://file1' },
-		{ type: 'video', media: 'attach://file2', supports_streaming: true, width: 96, height: 60, duration: 3 },
+		{ type: 'video', media: 'attach://file2', supports_streaming: true },
 	]);
 	expect(documents?.payload.media).toEqual([
 		{ type: 'document', media: 'attach://file0' },
@@ -145,21 +144,6 @@ acceptance('photos, a video and 2 documents under one body all reply to the body
 		expect(replyOf(server, id ?? 0)).toBe(single.sent.message);
 		expect(server.messages.get(id ?? 0)?.caption).toBe(name);
 	}
-	expect(server.calls('sendVideo')[0]?.payload).toMatchObject({ width: 96, height: 60, duration: 3 });
-});
-
-acceptance('a video without a width and height to read is refused before the body is sent, alone, in an album and in a dry run', async () => {
-	const { server, chat, store, closed, file } = machine();
-	const broken = file('broken.mp4', [1, 2, 3]);
-	const attach = [{ path: file('good.mp4') }, { path: broken }];
-	const refusal = { kind: 'refused', code: 'shape', reason: expect.stringMatching(/broken\.mp4 names no width and height.*ffmpeg/) };
-	expect(await chat.send(message({ markdown: 'The run.' }, { attach: [{ path: broken }] }))).toMatchObject(refusal);
-	expect(await chat.send(message({ markdown: 'The runs.' }, { attach }), { dryRun: true })).toMatchObject(refusal);
-	expect(await chat.send(choice({ markdown: 'Keep the runs?' }, [{ label: 'Keep' }, { label: 'Drop' }], { attach }), { ref: 'runs1' })).toMatchObject(refusal);
-	expect(server.received).toEqual([]);
-	expect(await store.list('')).toEqual([]);
-	expect(closed).toHaveLength(5);
-	expect(await chat.send(message({ markdown: 'The file.' }, { attach: [{ path: broken, as: 'document' }] }))).toMatchObject({ kind: 'ok' });
 });
 
 acceptance('a caption of 1,025 characters is refused before the body is sent, and one of 1,024 goes out', async () => {

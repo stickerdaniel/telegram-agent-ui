@@ -1,9 +1,8 @@
-import { readFileSync } from 'node:fs';
 import { NOT_MODIFIED } from '../core/classify.ts';
 import { isRecord, sameJson } from '../core/check.ts';
 import { parseQuestion } from '../core/parse.ts';
 import type { Call, CallResponse, Publishable, Question, Readable, Store, ViewClient } from '../core/types.ts';
-import { CHAT, CLIP, NOW } from '../fixtures.ts';
+import { CHAT, NOW } from '../fixtures.ts';
 import { memoryStore } from '../store/memory.ts';
 import { fakeCall, faultyStore } from '../testing/index.ts';
 import { PACING } from './calls.ts';
@@ -102,7 +101,7 @@ export async function questions(store: Store): Promise<Map<string, Question | un
 	return found;
 }
 
-export function memoryFile(path: string, bytes = path.endsWith('.mp4') ? new Uint8Array(readFileSync(CLIP)) : new Uint8Array([1, 2, 3]), type = 'image/png'): Publishable & { closed: number } {
+export function memoryFile(path: string, bytes = new Uint8Array([1, 2, 3]), type = 'image/png'): Publishable & { closed: number } {
 	return {
 		path,
 		type,
