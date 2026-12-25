@@ -11,10 +11,10 @@ test('valid launch data returns its user with first and last name', async () => 
 	expect(await verify(await launch())).toEqual({ ok: true, user: { id: USER, name: 'Dana S' } });
 });
 
-test('auth_date may be 600 s old and 60 s ahead, and no more', async () => {
-	expect((await verify(await launch({ authDate: seconds - 600 }))).ok).toBe(true);
+test('auth_date may be 24 hours old and 60 s ahead, and no more', async () => {
+	expect((await verify(await launch({ authDate: seconds - 86_400 }))).ok).toBe(true);
 	expect((await verify(await launch({ authDate: seconds + 60 }))).ok).toBe(true);
-	expect(await verify(await launch({ authDate: seconds - 601 }))).toEqual({ ok: false, reason: 'auth_date is 601 s old' });
+	expect(await verify(await launch({ authDate: seconds - 86_401 }))).toEqual({ ok: false, reason: 'auth_date is 86401 s old' });
 	expect(await verify(await launch({ authDate: seconds + 61 }))).toEqual({ ok: false, reason: 'auth_date is 61 s ahead' });
 });
 

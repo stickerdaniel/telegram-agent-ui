@@ -1,4 +1,4 @@
-export const MEDIA_URL_LIFE = 2 * 60 * 60 * 1000;
+export const MEDIA_URL_LIFE = 24 * 60 * 60 * 1000;
 
 export const MEDIA_WAIT = { window: 10_000, pause: 250 };
 

@@ -5,7 +5,7 @@ import { createViewHandler } from './handler.ts';
 import { PLACEHOLDER_SVG } from './media.ts';
 import { LATE_KEY, SHELL_LIB, SHELL_SCRIPT } from './shell.ts';
 
-type Node = string | { t: string; c?: Node[]; k?: string; href?: string; telegram?: boolean; src?: string; alt?: string; start?: number };
+type Node = string | { t: string; c?: Node[]; k?: string; href?: string; telegram?: boolean; contact?: boolean; src?: string; alt?: string; start?: number };
 type Io = { fetch: (url: string, init: RequestInit) => Promise<Response>; sleep: (ms: number) => Promise<void>; now: () => number };
 type Lib = {
 	fetchRetry(url: string, init: RequestInit, io: Io): Promise<Response>;
@@ -14,14 +14,14 @@ type Lib = {
 	themeBlocks(theme: unknown, dark: boolean): Record<string, string>;
 	resolveVars(names: string[], read: (name: string) => string): Record<string, string>;
 	mediaIndexes(text: string): number[];
-	resolveMedia(text: string, urls: (string | undefined)[]): string;
+	resolveMedia(text: string, urls: Record<number, string | undefined>): string;
 	mapIndexes(map: Record<string, number>): number[];
 	imageSource(src: string, images?: { urls: (string | undefined)[]; map: Record<string, number> }): string | undefined;
 	safeLink(href: string): { href: string; telegram: boolean } | null;
 	markdownBlocks(text: string): Node[];
 	diffLines(text: string): Node[];
-	contextNodes(body: unknown, htmlText: (html: string) => string): Node[];
-	galleryItems(gallery: unknown, urls: (string | undefined)[]): { kind: 'image' | 'video'; src: string; caption: string }[];
+	contextNodes(body: unknown, htmlNodes: (html: string) => Node[]): Node[];
+	galleryItems(gallery: unknown, urls: (string | undefined)[]): { kind: 'image' | 'video'; index: number; src: string; caption: string }[];
 	TAGS: string[];
 	PLACEHOLDER: string;
 };
@@ -120,14 +120,14 @@ test('a theme block wins in its own colour scheme, and a value that could leave 
 	expect(lib.resolveVars(['a', 'b', 'c'], (name) => ({ a: ' #fff ', b: '', c: 'x{y' })[name] ?? '')).toEqual({ a: '#fff' });
 });
 
-test('Markdown is drawn as text nodes: raw HTML stays text, a link opens only http, https or t.me, an image only a media reference or a remote address', () => {
+test('Markdown is drawn as text nodes: raw HTML stays text, a link opens only http, https, t.me, mailto or tel, an image only a media reference or a remote address', () => {
 	const nodes = lib.markdownBlocks(
 		[
 			'# Title <b>bold</b>',
 			'',
 			'<script>alert(1)</script> and <img src=x onerror=alert(2)>',
 			'',
-			'[ok](https://example.com/a) [tg](t.me/somebot) [bad](javascript:alert(3)) [data](data:text/html,x)',
+			'[ok](https://example.com/a) [tg](t.me/somebot) [bad](javascript:alert(3)) [data](data:text/html,x) [mail](mailto:dana@example.com) <tel:+4924180>',
 			'',
 			'![shot](shot.png) ![remote](https://evil.example/x.png) ![gone](gone.png) ![unmapped](other.png) ![old](media:0)',
 			'',
@@ -152,12 +152,14 @@ test('Markdown is drawn as text nodes: raw HTML stays text, a link opens only ht
 	expect(links.map((link) => [link.href, link.telegram])).toEqual([
 		['https://example.com/a', false],
 		['https://t.me/somebot', true],
+		['mailto:dana@example.com', undefined],
+		['tel:+4924180', undefined],
 	]);
 	const images = elements(nodes).filter((node) => node.t === 'img');
 	const urls = [`${ORIGIN}/m/${ID}/g1/0?e=1&s=x`, ''];
 	const map = { 'shot.png': 0, 'gone.png': 1 };
 	expect(lib.mapIndexes({ ...map, 'again.png': 0 })).toEqual([0, 1]);
-	expect(images.map((image) => lib.imageSource(image.src ?? '', { urls, map }))).toEqual([urls[0], 'https://evil.example/x.png', lib.PLACEHOLDER, undefined, undefined]);
+	expect(images.map((image) => lib.imageSource(image.src ?? '', { urls, map }))).toEqual([urls[0], 'https://evil.example/x.png', '', undefined, undefined]);
 	expect(['http://a.example/x.png', '//a.example/x.png', 'file:///x.png'].map((src) => lib.imageSource(src, { urls, map }))).toEqual(['https://a.example/x.png', 'https://a.example/x.png', undefined]);
 	expect(lib.imageSource('shot.png')).toBeUndefined();
 	expect(lib.imageSource('toString', { urls, map })).toBeUndefined();
@@ -168,12 +170,13 @@ test("the shell's placeholder is the image the host answers for a missing object
 	expect(lib.PLACEHOLDER).toBe(`data:image/svg+xml,${encodeURIComponent(PLACEHOLDER_SVG)}`);
 });
 
-test('media references resolve to their URL, to the placeholder after a failed probe, and stay as written without an entry', () => {
+test('media references resolve to their URL, to a placeholder of their own after a failed probe, and stay as written without an entry', () => {
 	const page = '<img src="media:0"><video src="media:1"></video><img src="media:7">';
 	expect(lib.mediaIndexes(page)).toEqual([0, 1, 7]);
 	const urls: (string | undefined)[] = ['https://a/0', ''];
-	expect(lib.resolveMedia(page, urls)).toBe(`<img src="https://a/0"><video src="${lib.PLACEHOLDER}"></video><img src="media:7">`);
-	expect(lib.mediaIndexes('<img src =media:3><p>Requested = media:4</p>')).toEqual([3]);
+	expect(lib.resolveMedia(page, urls)).toBe(`<img src="https://a/0"><video src="${lib.PLACEHOLDER}#1"></video><img src="media:7">`);
+	expect(lib.mediaIndexes('<img src =media:3><img src=media:100><img src=media:1000><p>Requested = media:4</p>')).toEqual([3, 100]);
+	expect(lib.resolveMedia('<img src="media:100">', { 100: 'https://a/100' })).toBe('<img src="https://a/100">');
 	expect(lib.resolveMedia('<img src =media:0><p>Requested = media:0</p>', urls)).toBe('<img src =https://a/0><p>Requested = media:0</p>');
 	expect(lib.resolveMedia('<style>a { background: url(media:0) }</style><script>x = {media:0}</script>', urls)).toBe('<style>a { background: url(https://a/0) }</style><script>x = {media:0}</script>');
 });
@@ -184,7 +187,7 @@ test('a diff is one text line each, classed by its kind', () => {
 	expect(texts(lines)).toContain('-old <b>');
 });
 
-test('a gallery item is a video or an image from its URL, and the placeholder image when its probe found it missing', () => {
+test('a gallery item is a video or an image from its URL, and has no src when its probe found it missing', () => {
 	const gallery = [
 		{ media: 0, type: 'image/png', caption: 'Before <b>' },
 		{ media: 1, type: 'video/mp4', caption: 'The run' },
@@ -193,16 +196,16 @@ test('a gallery item is a video or an image from its URL, and the placeholder im
 		{ media: 'x', type: 'image/png' },
 	];
 	expect(lib.galleryItems(gallery, ['https://a/0', 'https://a/1', ''])).toEqual([
-		{ kind: 'image', src: 'https://a/0', caption: 'Before <b>' },
-		{ kind: 'video', src: 'https://a/1', caption: 'The run' },
-		{ kind: 'image', src: lib.PLACEHOLDER, caption: '' },
-		{ kind: 'image', src: lib.PLACEHOLDER, caption: '' },
+		{ kind: 'image', index: 0, src: 'https://a/0', caption: 'Before <b>' },
+		{ kind: 'video', index: 1, src: 'https://a/1', caption: 'The run' },
+		{ kind: 'video', index: 2, src: '', caption: '' },
+		{ kind: 'image', index: 3, src: '', caption: '' },
 	]);
 	expect(lib.galleryItems(undefined, [])).toEqual([]);
 });
 
-test('a context draws Markdown, and HTML and blocks as plain text', () => {
-	expect(texts(lib.contextNodes({ markdown: 'Ship **it**?' }, () => '')).join('')).toBe('Ship it?');
-	expect(lib.contextNodes({ html: '<b>Ship</b> it?' }, (html) => html.replace(/<[^>]+>/g, ''))).toEqual([{ t: 'p', c: ['Ship it?'] }]);
-	expect(texts(lib.contextNodes({ blocks: [{ type: 'paragraph', text: [{ type: 'bold', text: 'Ship' }, ' it?'] }] }, () => ''))).toEqual(['Ship it?']);
+test('a context draws Markdown, HTML by its own nodes and blocks as plain text', () => {
+	expect(texts(lib.contextNodes({ markdown: 'Ship **it**?' }, () => [])).join('')).toBe('Ship it?');
+	expect(lib.contextNodes({ html: '<b>Ship</b> it?' }, (html) => [html.replace(/<[^>]+>/g, '')])).toEqual([{ t: 'p', c: ['Ship it?'] }]);
+	expect(texts(lib.contextNodes({ blocks: [{ type: 'paragraph', text: [{ type: 'bold', text: 'Ship' }, ' it?'] }] }, () => []))).toEqual(['Ship it?']);
 });

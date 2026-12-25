@@ -3,7 +3,7 @@ import type { User } from '../core/types.ts';
 
 export const TELEGRAM_PUBLIC_KEY = 'e7bf03a2fa4602af4580703d88dda5bb59f32ed8b02a56c187fe7d34caed242d';
 
-export const LAUNCH_AGE = { max: 600, ahead: 60 } as const;
+export const LAUNCH_AGE = { max: 86_400, ahead: 60 } as const;
 
 export type LaunchVerdict = { ok: true; user: User } | { ok: false; reason: string };
 
