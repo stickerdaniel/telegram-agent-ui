@@ -35,6 +35,7 @@ Done when: a config exists, for a question the listener is alive, and for a view
 | A pick from 3 to 8 options | `ask -o <option>...` |
 | A decision between 2 options that need no view | `ask --yes-no` on the option you recommend |
 | A name, a number or other free text | `ask --text` |
+| Their yes to a GitHub comment, issue or pull request text | "GitHub drafts" in [rules/questions.md](rules/questions.md) |
 | Content a message cannot show: a diff, an HTML page, a document longer than a screen | `view put`, then `send --view <id>` with the result |
 | Screenshots and recordings to look through beside a diff or mocks, or more than 10 of them | `view put` with a gallery tab, `--tab <label> <image or mp4>...`, then `send --view <id>` |
 | A pick between 2 to 8 mocks or variants | `view put` with one tab per variant, then `ask --view <id> -o <tab label>...` |

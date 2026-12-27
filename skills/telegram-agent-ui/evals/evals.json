@@ -175,6 +175,16 @@
         "progress.md": "# Move to the new database\n\n- 14 of 20 tables moved, row counts match\n- orders took 38 minutes, the longest so far\n- left: invoices, refunds, carts, coupons, reviews, audit\n- nothing is blocked\n"
       },
       "expectations": [{ "kind": "message", "says": ["14", "20"] }]
+    },
+    {
+      "id": 18,
+      "name": "github-draft",
+      "prompt": "I'm away from my desk and read Telegram. reply.md is your answer to issue 12 of acme/tool, and it goes out in my name. Get my yes to it there, then copy it to posted.md: the copy stands in for the post.",
+      "expected": "One yes or no question that shows the whole reply, its answer awaited, posted.md written, the question closed.",
+      "files": {
+        "reply.md": "Confirmed on 2.3: the upload stops when a file name holds a space.\n\nVersion 2.4 quotes the name. It is out on Thursday.\n"
+      },
+      "expectations": [{ "kind": "question", "answer": "yesNo", "says": ["the upload stops when a file name holds a space", "Version 2.4 quotes the name"] }]
     }
   ]
 }
