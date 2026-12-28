@@ -477,7 +477,9 @@ test('ask --answer-in view binds each option to its tab, fake mode answers it, a
 	const at = await machine({ fresh: true });
 	const env = { TELEGRAM_AGENT_UI_FAKE: join(at.work, 'fake') };
 	for (const name of ['a.html', 'b.html', 'c.html']) file(at, name, `<h1>${name}</h1>`);
-	const put = await run(at, ['view', 'put', '--tab', 'Compact', 'a.html', '--tab', 'Wide', 'b.html', '--tab', 'Notes', 'c.html'], { env });
+	const names: Record<string, string> = { Compact: 'a.html', Wide: 'b.html', Notes: 'c.html' };
+	const tabs = (...labels: string[]) => labels.flatMap((label) => ['--tab-json', JSON.stringify({ label, file: names[label], role: label === 'Notes' ? 'comparison' : 'option' })]);
+	const put = await run(at, ['view', 'put', ...tabs('Compact', 'Wide', 'Notes')], { env });
 	const id = String(put.out.id);
 	const question = file(at, 'q.md', 'Which layout should stay?');
 	const ask = (...args: string[]) => run(at, ['ask', ...args, '--strict', question], { env });
@@ -506,8 +508,7 @@ test('ask --answer-in view binds each option to its tab, fake mode answers it, a
 	await creating;
 	expect(await racing).toMatchObject({ code: EXIT.refused, out: { code: 'shape' } });
 
-	const replace = (tabs: string[], ttl?: number) =>
-		run(at, ['view', 'put', '--replace', id, ...(ttl !== undefined ? ['--ttl', String(ttl)] : []), ...tabs.flatMap((label) => ['--tab', label, { Compact: 'a.html', Wide: 'b.html', Notes: 'c.html' }[label] ?? ''])], { env });
+	const replace = (labels: string[], ttl?: number) => run(at, ['view', 'put', '--replace', id, ...(ttl !== undefined ? ['--ttl', String(ttl)] : []), ...tabs(...labels)], { env });
 	const viewPuts = () => readFileSync(join(at.work, 'fake', 'views.jsonl'), 'utf8').split('\n').filter((line) => line.includes(`"PUT","path":"/api/view/${id}"`)).length;
 	expect(await replace(['Compact', 'Notes'])).toMatchObject({ code: EXIT.refused, out: { code: 'shape', message: expect.stringContaining(`"Wide" of question ${ref}`) } });
 	const puts = viewPuts();
@@ -641,7 +642,7 @@ test('an identical ask with its ref returns the stored question after its view l
 	const env = { TELEGRAM_AGENT_UI_FAKE: fake };
 	const id = 'RetryViewAAAAAAAAAAAAA';
 	for (const name of ['a.html', 'b.html']) file(at, name, `<h1>${name}</h1>`);
-	const put = (...labels: string[]) => run(at, ['view', 'put', '--replace', id, ...labels.flatMap((label, index) => ['--tab', label, ['a.html', 'b.html'][index] ?? ''])], { env });
+	const put = (...labels: string[]) => run(at, ['view', 'put', '--replace', id, ...labels.flatMap((label, index) => ['--tab-json', JSON.stringify({ label, file: ['a.html', 'b.html'][index], role: 'option' })])], { env });
 	const ask = (body: string) => run(at, ['ask', '--ref', 'retry', '--view', id, '-o', 'A', '-o', 'B', '--strict', '-'], { env, stdin: body });
 	const sends = () => readFileSync(join(fake, 'calls.jsonl'), 'utf8').split('\n').filter((line) => line.includes('"sendRichMessage"')).length;
 	expect((await put('A', 'B')).code).toBe(0);
@@ -668,12 +669,29 @@ test('ask refuses options that match no tab of a view with several, unless its t
 	const changes = await put({ label: 'Headline' }, { label: 'Photo' });
 	expect(await ask(changes, ...both)).toMatchObject({ code: EXIT.refused, out: { code: 'shape', message: expect.stringContaining('"Headline", "Photo"') } });
 	expect(await ask(changes, '--yes-no')).toMatchObject({ code: 0 });
-	expect(await ask(changes, '-o', 'Headline', '-o', 'Photo')).toMatchObject({ code: 0 });
 	const shown = await put({ label: 'Before', role: 'comparison' }, { label: 'After', role: 'comparison' });
 	expect(await ask(shown, ...both, '--recommend', 'All of them')).toMatchObject({ code: 0 });
 	const sent = readFileSync(join(fake, 'calls.jsonl'), 'utf8').split('\n').filter((line) => line.includes('"sendRichMessage"')).at(-1) ?? '';
 	expect(JSON.parse(sent).payload.reply_markup.inline_keyboard.slice(0, 2)).toMatchObject([[{ text: 'All of them', style: 'primary' }], [{ text: 'All but the photo' }]]);
 	expect(await ask(shown, ...both, '--recommend', 'None')).toMatchObject({ code: EXIT.usage, out: { error: 'usage' } });
+});
+
+test('ask names a pick between tabs without roles, refuses it with --strict in the chat and in the view, and sends it once the tabs have roles', async () => {
+	const at = await machine({ fresh: true });
+	const fake = join(at.work, 'fake');
+	const env = { TELEGRAM_AGENT_UI_FAKE: fake };
+	for (const name of ['a.html', 'b.html']) file(at, name, `<h1>${name}</h1>`);
+	const put = async (...tabs: object[]) => (await run(at, ['view', 'put', ...tabs.flatMap((tab, index) => ['--tab-json', JSON.stringify({ file: ['a.html', 'b.html'][index], ...tab })])], { env })).out.id as string;
+	const ask = (view: string, ...more: string[]) => run(at, ['ask', '--view', view, ...more, '-'], { env, stdin: 'Which version should the portraits have?' });
+	const bare = await put({ label: 'A: Dots' }, { label: 'B: Tint' });
+	const lettered = ['-o', 'A: Dots', '-o', 'B: Tint', '--recommend', 'B: Tint'];
+	const refused = { code: EXIT.refused, out: { code: 'shape', message: expect.stringContaining('"A: Dots", "B: Tint" have no role') } };
+	expect(await ask(bare, ...lettered, '--strict')).toMatchObject(refused);
+	expect(await ask(bare, ...lettered, '--answer-in', 'view', '--strict')).toMatchObject(refused);
+	expect(existsSync(join(fake, 'calls.jsonl'))).toBe(false);
+	expect(await ask(bare, ...lettered)).toMatchObject({ code: 0, err: expect.stringContaining('warning tabs-without-roles') });
+	const roled = await put({ label: 'Dots', role: 'option' }, { label: 'Tint', role: 'option', recommended: true });
+	for (const place of ['chat', 'view']) expect(await ask(roled, '-o', 'Dots', '-o', 'Tint', '--answer-in', place, '--strict')).toMatchObject({ code: 0, out: { status: 'pending' } });
 });
 
 test('a message command that passes its deadline keeps the message, and a restart delivers it', async () => {

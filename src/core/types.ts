@@ -78,7 +78,7 @@ export type Call = { method: string; payload: Record<string, unknown>; files?: {
 export type Step = { call: Call; role: 'body' | 'files' };
 
 export type Warning = {
-	code: 'no-question-mark' | 'table-candidate' | 'answer-hint' | 'options-not-tabs' | 'unconfirmed-message' | 'not-shown';
+	code: 'no-question-mark' | 'table-candidate' | 'answer-hint' | 'options-not-tabs' | 'tabs-without-roles' | 'unconfirmed-message' | 'not-shown';
 	message: string;
 };
 
