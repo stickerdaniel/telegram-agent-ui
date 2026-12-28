@@ -94,6 +94,7 @@ export async function machine(origin: string, options: { env?: Record<string, st
 		XDG_DATA_HOME: join(home, 'data'),
 		XDG_RUNTIME_DIR: runtime,
 		TMPDIR: temp,
+		BUN_RUNTIME_TRANSPILER_CACHE_PATH: '0',
 		SECRET_PROBE: probe,
 		...(NODE_MAJOR === undefined ? { BUN_OPTIONS: `--preload=${PROBE}` } : NODE_MAJOR >= 22 ? { NODE_OPTIONS: `--import=${PROBE}`, NODE_NO_WARNINGS: '1' } : {}),
 		...options.env,
