@@ -14,7 +14,8 @@ export class IdentityUnknown extends Error {
 	override name = 'IdentityUnknown';
 }
 
-type Owner = { pid: number; start: string; token: string; generation: number };
+type Start = { start: string; startUtc?: string };
+type Owner = Start & { pid: number; token: string; generation: number };
 type Held = { dir: string; key: string; owner: Owner };
 
 const LOCKS = '.locks';
@@ -30,9 +31,9 @@ function fileName(key: string): string {
 	return name;
 }
 
-function startTime(pid: number, env: NodeJS.ProcessEnv = { ...process.env, TZ: 'UTC' }): string | undefined {
+function startTime(pid: number, zone: 'local' | 'utc'): string | undefined {
 	try {
-		const out = execFileSync('ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8', env: { ...env, LC_ALL: 'C' }, stdio: ['ignore', 'pipe', 'ignore'] });
+		const out = execFileSync('ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8', env: { ...process.env, ...(zone === 'utc' && { TZ: 'UTC' }), LC_ALL: 'C' }, stdio: ['ignore', 'pipe', 'ignore'] });
 		return out.trim() || undefined;
 	} catch {
 		return undefined;
@@ -48,22 +49,25 @@ function pidExists(pid: number): boolean {
 	}
 }
 
-let ownStart: string | undefined;
-function thisStart(): string {
-	ownStart ??= startTime(process.pid);
-	if (ownStart === undefined) throw new IdentityUnknown(`the start time of process ${process.pid} cannot be read with ps, so this process takes no lock`);
-	return ownStart;
+let ownStart: Required<Start> | undefined;
+function thisStart(): Required<Start> {
+	if (ownStart) return ownStart;
+	const start = startTime(process.pid, 'local');
+	const startUtc = startTime(process.pid, 'utc');
+	if (start === undefined || startUtc === undefined) throw new IdentityUnknown(`the start time of process ${process.pid} cannot be read with ps, so this process takes no lock`);
+	return (ownStart = { start, startUtc });
 }
 
 function alive(owner: Owner): boolean {
-	if (owner.pid === process.pid) return owner.start === thisStart();
+	const writtenBy030 = owner.startUtc === undefined;
+	const written = owner.startUtc ?? owner.start;
+	if (owner.pid === process.pid) return written === (writtenBy030 ? thisStart().start : thisStart().startUtc);
 	if (!pidExists(owner.pid)) return false;
-	const start = startTime(owner.pid);
-	const startIn030 = () => startTime(owner.pid, process.env);
-	return start === undefined || start === owner.start || startIn030() === owner.start;
+	const start = startTime(owner.pid, writtenBy030 ? 'local' : 'utc');
+	return start === undefined || start === written;
 }
 
-const isOwner = (value: unknown): value is Owner => isRecord(value) && isInt(value.pid) && isString(value.start) && isString(value.token) && isInt(value.generation);
+const isOwner = (value: unknown): value is Owner => isRecord(value) && isInt(value.pid) && isString(value.start) && (value.startUtc === undefined || isString(value.startUtc)) && isString(value.token) && isInt(value.generation);
 const generationPath = (dir: string, generation: number) => join(dir, `${generation}.json`);
 const releasedPath = (dir: string, generation: number) => join(dir, `${generation}.released`);
 
@@ -163,7 +167,7 @@ export function fileStore(dir: string, options: { lockWait?: number } = {}): Sto
 			const free = current === 0 || (await exists(releasedPath(lockDir, current))) || (holder !== undefined && !alive(holder));
 			if (free) {
 				seen = undefined;
-				const owner: Owner = { pid: process.pid, start, token: randomUUID(), generation: current + 1 };
+				const owner: Owner = { pid: process.pid, ...start, token: randomUUID(), generation: current + 1 };
 				if (await publish(lockDir, owner)) {
 					if ((await top(lockDir)) === owner.generation) {
 						await sweep(lockDir, owner.generation);

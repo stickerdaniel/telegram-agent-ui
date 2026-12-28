@@ -141,8 +141,18 @@ test('a live holder in another time zone keeps its lock', async () => {
 }, SPAWNING);
 
 test('a live holder of 0.3.0, which wrote its start time in the local zone, keeps its lock', async () => {
-	const inLocalZone = (path: string, pid: number) => writeFileSync(path, JSON.stringify({ ...JSON.parse(readFileSync(path, 'utf8')), start: startOf(pid) }));
-	expect(await besideHolder({ holder: 'Asia/Taipei', waiter: 'Asia/Taipei' }, inLocalZone)).toBeInstanceOf(LockTimeout);
+	const as030 = (path: string, pid: number) => writeFileSync(path, JSON.stringify({ pid, start: startOf(pid), token: 'from 0.3.0', generation: 1 }));
+	expect(await besideHolder({ holder: 'Asia/Taipei', waiter: 'Asia/Taipei' }, as030)).toBeInstanceOf(LockTimeout);
+}, SPAWNING);
+
+test('a waiter of 0.3.0 finds the start time of a holder in the local zone', async () => {
+	let written: unknown;
+	let local = '';
+	await besideHolder({ holder: 'Asia/Taipei', waiter: 'Asia/Taipei' }, (path, pid) => {
+		written = JSON.parse(readFileSync(path, 'utf8'));
+		local = startOf(pid);
+	});
+	expect(written).toMatchObject({ start: local });
 }, SPAWNING);
 
 test('a live holder is never taken over by age, and a waiter gives up with LockTimeout', async () => {
