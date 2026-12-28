@@ -5,6 +5,7 @@ import { arrayOf, isInt, isRecord, isString } from '../core/check.ts';
 import { parseLabels } from '../core/labels.ts';
 import { isOrigin } from '../core/shape.ts';
 import type { Labels } from '../core/types.ts';
+import { fileStore } from '../store/file.ts';
 import { type Chats, parseChats } from '../telegram/chats.ts';
 import { CLOUD_API } from '../telegram/fetch.ts';
 import { type CssVars, parseTheme } from '../view/theme.ts';
@@ -61,7 +62,7 @@ export function paths(env: Env) {
 	const home = env.HOME || homedir();
 	const config = join(env.XDG_CONFIG_HOME || join(home, '.config'), 'telegram-agent-ui');
 	const data = join(env.XDG_DATA_HOME || join(home, '.local', 'share'), 'telegram-agent-ui');
-	return { config, configFile: join(config, 'config.json'), envFile: join(config, '.env'), store: (bot: number) => join(data, String(bot)) };
+	return { config, data, configFile: join(config, 'config.json'), envFile: join(config, '.env'), store: (bot: number) => join(data, String(bot)) };
 }
 
 const isHttpUrl = (value: unknown): value is string => isString(value) && URL.canParse(value) && /^https?:$/.test(new URL(value).protocol);
@@ -176,6 +177,14 @@ export async function writeConfigFile(env: Env, config: Config): Promise<void> {
 	await mkdir(where.config, { recursive: true, mode: 0o700 });
 	await chmod(where.config, 0o700);
 	await writeAtomic(where.configFile, `${JSON.stringify(config, null, '\t')}\n`, 0o600);
+}
+
+export function changeConfig<C extends Config | undefined>(env: Env, read: (env: Env) => Promise<C>, change: (now: C) => Config): Promise<Config> {
+	return fileStore(paths(env).data).lock('config', async () => {
+		const config = change(await read(env));
+		await writeConfigFile(env, config);
+		return config;
+	});
 }
 
 export async function writeConfig(env: Env, config: Config, token: string): Promise<void> {

@@ -760,16 +760,33 @@ test('init refuses while a listener of the bot runs, and holds the lease while i
 	expect(await pairing.result()).toMatchObject({ code: 0, out: { chat: 111 } });
 });
 
-test('init pairs again through the configured apiUrl and keeps it with the labels and roots', async () => {
+test('init pairs again through the configured apiUrl and keeps it with the labels, the roots and a chat added while it waits', async () => {
 	const at = await machine();
 	const kept = { ...CONFIG, apiUrl: at.server.url, chats: { web: -4000 }, labels: { yes: 'Ja' }, publishRoots: [join(at.root, 'shared')] };
 	await writeConfig(at.env, kept, TOKEN);
 	const pairing = spawn(at, ['init'], { env: { TELEGRAM_AGENT_UI_API_URL: '' } });
 	await until(() => /start=([a-z2-7]{12})/.test(pairing.err()), 'the pairing link');
+	at.server.setAdmin(-4001);
+	expect(await run(at, ['chat', 'add', 'docs', '-4001'])).toMatchObject({ code: 0 });
 	at.server.say(`/start ${/start=([a-z2-7]{12})/.exec(pairing.err())?.[1]}`);
 	expect(await pairing.result()).toMatchObject({ code: 0 });
 	expect(at.server.calls('getMe')).toHaveLength(1);
-	expect(JSON.parse(readFileSync(paths(at.env).configFile, 'utf8'))).toEqual(kept);
+	expect(JSON.parse(readFileSync(paths(at.env).configFile, 'utf8'))).toEqual({ ...kept, chats: { web: -4000, docs: -4001 } });
+});
+
+test('a chat added while view deploy runs stays in the config beside the new view host', async () => {
+	const at = await machine();
+	at.server.setAdmin(-4000);
+	const slow = join(at.root, 'slow-wrangler');
+	const [reached, go] = [join(at.root, 'reached'), join(at.root, 'go')];
+	writeFileSync(slow, `#!/bin/sh\nif [ "$1" = deploy ]; then touch ${reached}; while [ ! -e ${go} ]; do sleep 0.1; done; fi\nexec ${process.execPath} ${join(import.meta.dir, '../commands/wrangler-standin.ts')} "$@"\n`, { mode: 0o755 });
+	const deploying = spawn(at, ['view', 'deploy'], { env: { TELEGRAM_AGENT_UI_WRANGLER: slow, WRANGLER_STANDIN_DIR: at.root } });
+	await until(() => existsSync(reached), 'the deploy');
+	expect(await run(at, ['chat', 'add', 'web', '-4000'])).toMatchObject({ code: 0 });
+	writeFileSync(go, '');
+	const deployed = await deploying.result();
+	expect(deployed).toMatchObject({ code: 0, out: { origin: expect.any(String) } });
+	expect(JSON.parse(readFileSync(paths(at.env).configFile, 'utf8'))).toMatchObject({ chats: { web: -4000 }, views: { origin: deployed.out.origin } });
 });
 
 test('a description that quotes the token is printed without it', async () => {
@@ -850,16 +867,16 @@ test('chat add names a group that listen and fetch then take, and refuses a chat
 	at.server.fail('getChat', { status: 400, description: 'Bad Request: chat not found' });
 	expect(await run(at, ['chat', 'add', 'docs', '-4001'])).toMatchObject({ code: EXIT.refused, out: { code: 'server', message: expect.stringContaining('chat not found') } });
 	expect(stored()).toEqual(added);
-	at.server.setAdmin(-4003);
 	const asked = at.server.calls('getChat').length;
 	const release = at.server.stall('getChat');
-	const both = [spawn(at, ['chat', 'add', 'docs', '-4001']), spawn(at, ['chat', 'add', 'ops', '-4003'])];
-	await until(() => at.server.calls('getChat').length > asked, 'the first request');
-	await Bun.sleep(1_000);
+	for (const chat of [-4003, -4004]) at.server.setAdmin(chat);
+	const adding = [['docs', '-4001'], ['docs', '-4003'], ['ops', '-4004']].map((args) => spawn(at, ['chat', 'add', ...args]));
+	await until(() => at.server.calls('getChat').length === asked + adding.length, 'every request');
 	release();
-	for (const adding of both) expect(await adding.result()).toMatchObject({ code: 0 });
-	expect(stored().chats).toEqual({ web: -4000, docs: -4001, ops: -4003 });
-	expect((await run(at, ['info'])).out).toMatchObject({ chat: 111, chats: { web: -4000, docs: -4001, ops: -4003 } });
+	expect((await Promise.all(adding.map((process) => process.result()))).map(({ code }) => code).sort()).toEqual([0, 0, EXIT.refused]);
+	const { chats } = stored();
+	expect(chats).toEqual({ web: -4000, docs: expect.any(Number), ops: -4004 });
+	expect((await run(at, ['info'])).out).toMatchObject({ chat: 111, chats });
 
 	const listening = await listener(at, ['--on-message', 'cat >> messages.jsonl']);
 	const bytes = new TextEncoder().encode('the notes');

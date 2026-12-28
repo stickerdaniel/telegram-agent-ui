@@ -21,7 +21,7 @@ import { parseStoredUpdate, type StoredUpdate, UPDATE_ATTEMPTS, UPDATE_PREFIX } 
 import { VIEW_TTL } from '../view/client.ts';
 import { prepareView, type TabInput } from '../view/prepare.ts';
 import { boundTabs as contextTabs, isBinding, isMediaType, isTabRole, optionTabs, sameTabs } from '../view/stored.ts';
-import { apiUrlOf, KEY_NAMES, localFilesOf, readConfig, writeConfigFile } from './config.ts';
+import { apiUrlOf, changeConfig, type Config, KEY_NAMES, localFilesOf, readConfig } from './config.ts';
 import { viewDeploy } from './deploy.ts';
 import { denial, HOOK_CLIENTS, HOOK_SECONDS, notification, permissionRequest } from './hook.ts';
 import { hookInit } from './hook-init.ts';
@@ -630,6 +630,13 @@ const reactCommand = command({
 	},
 });
 
+function refuseTaken(config: Config, name: string, id: number): void {
+	const known = Object.entries(config.chats ?? {});
+	if (known.some(([taken]) => taken === name)) throw new Failed({ error: 'refused', code: 'conflict', message: `the name ${name} is taken` });
+	const holder = id === config.chat ? 'chat' : known.find(([, taken]) => taken === id)?.[0];
+	if (holder !== undefined) throw new Failed({ error: 'refused', code: 'conflict', message: `the config has chat ${id} as ${holder}` });
+}
+
 const chatAdd = command({
 	name: 'chat add',
 	description: 'Adds a chat for listen and fetch. The bot must be an admin there.',
@@ -640,20 +647,16 @@ const chatAdd = command({
 	async run({ name, id }, context) {
 		if (!isChatName(name)) return failed({ error: 'usage', message: 'a name is 1 to 32 characters of a-z, 0-9 and -, with a letter first' });
 		if (context.env.TELEGRAM_AGENT_UI_FAKE) return failed({ error: 'usage', message: 'unset TELEGRAM_AGENT_UI_FAKE to add a chat' });
-		const { call, store } = await openSession(context);
-		return store.lock('config', async () => {
-			const config = await readConfig(context.env);
-			const known = Object.entries(config.chats ?? {});
-			if (known.some(([taken]) => taken === name)) return failed({ error: 'refused', code: 'conflict', message: `the name ${name} is taken` });
-			const holder = id === config.chat ? 'chat' : known.find(([, taken]) => taken === id)?.[0];
-			if (holder !== undefined) return failed({ error: 'refused', code: 'conflict', message: `the config has chat ${id} as ${holder}` });
-			const found = await isAdmin(call, id, config.bot.id);
-			if (found.kind !== 'ok') return telegramFailure(found, 'run chat add again');
-			if (!found.admin) return failed({ error: 'refused', code: 'chat', message: `a person must make @${config.bot.username} an admin of chat ${id}` });
-			const chats = { ...config.chats, [name]: id };
-			await writeConfigFile(context.env, { ...config, chats });
-			return done({ chats, next: 'Restart telegram-agent-ui listen' });
+		const { call, config } = await openSession(context);
+		refuseTaken(config, name, id);
+		const found = await isAdmin(call, id, config.bot.id);
+		if (found.kind !== 'ok') return telegramFailure(found, 'run chat add again');
+		if (!found.admin) return failed({ error: 'refused', code: 'chat', message: `a person must make @${config.bot.username} an admin of chat ${id}` });
+		const { chats } = await changeConfig(context.env, readConfig, (now) => {
+			refuseTaken(now, name, id);
+			return { ...now, chats: { ...now.chats, [name]: id } };
 		});
+		return done({ chats, next: 'Restart telegram-agent-ui listen' });
 	},
 });
 

@@ -545,6 +545,22 @@ test('an onMessage item of a named chat carries its name, stays apart from a hom
 	]);
 });
 
+test('an item that waits for a restart carries the name its chat has then, and its chat id once it has no name', async () => {
+	const store = memoryStore();
+	const push = (server: FakeBotApi, id: number, chat: number) => server.push({ message: { message_id: id, from: DANA, chat: { ...WEB, id: chat }, date: 1, text: 'waiting' } });
+	const first = start({ store, extra: { chats: { web: -4000, docs: -4001 } }, onMessage: async () => Promise.reject(new Error('consumer unavailable')) });
+	await first.server.waitFor('getUpdates');
+	push(first.server, 600, -4000);
+	await cursorAfter(store, push(first.server, 601, -4001).update_id);
+	await first.stop();
+
+	const messages: Inbound[] = [];
+	const second = start({ store, extra: { chats: { site: -4000, web: -5000 } }, messages });
+	await until(async () => (await store.list('in:')).length === 0, 'the delivered items');
+	expect(messages).toMatchObject([{ message: 600, chat: 'site' }, { message: 601, chat: -4001 }]);
+	await second.stop();
+});
+
 test('listen refuses chats that name the target or one id twice', async () => {
 	for (const chats of [{ web: 111 }, { web: -4000, docs: -4000 }]) await expect(start({ extra: { chats } }).stop()).rejects.toThrow(ShapeError);
 });

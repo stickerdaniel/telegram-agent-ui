@@ -146,7 +146,8 @@ async function run(options: ListenOptions, push: { metaKeys: string[] } | undefi
 	const labels = mergeLabels(options.labels);
 	const { target, origin, allow, onUpdate } = options;
 	const names = new Map(Object.entries(options.chats ?? {}).map(([name, id]) => [id, name]));
-	const messages = options.onMessage ? courier(store, options.onMessage, log) : undefined;
+	const { onMessage } = options;
+	const messages = onMessage ? courier(store, (item, from) => onMessage(from === target ? item : { ...item, chat: names.get(from) ?? from }), log) : undefined;
 
 	let stopped: Stopped | undefined;
 	const stopping = new AbortController();
@@ -254,8 +255,7 @@ async function run(options: ListenOptions, push: { metaKeys: string[] } | undefi
 		const ref = isString(entry) ? entry : undefined;
 		const read = reaction ? reacted(reaction, by, ref) : inbound(found, by, ref);
 		if (!read) return log(`the message of update ${update.update_id} has no form onMessage reads; onUpdate gets it as it came`);
-		const name = names.get(from);
-		const stored: StoredMessage = { v: 1, chat: from, epoch, update: update.update_id, message: { ...read, ...(name !== undefined ? { chat: name } : {}) }, attempts: 0 };
+		const stored: StoredMessage = { v: 1, chat: from, epoch, update: update.update_id, message: read, attempts: 0 };
 		const key = storedKey(stored);
 		if ((await store.get(key)) === undefined) await store.set(key, stored);
 		deliverMessages();

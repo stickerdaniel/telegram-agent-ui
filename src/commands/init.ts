@@ -5,7 +5,7 @@ import { LockTimeout } from '../core/types.ts';
 import { fileStore } from '../store/file.ts';
 import { fetchCall, type Transport } from '../telegram/fetch.ts';
 import { isUpdate } from '../telegram/listen.ts';
-import { apiUrlOf, type Config, type Env, findToken, parseConfig, paths, writeConfig } from './config.ts';
+import { apiUrlOf, changeConfig, type Config, type Env, findToken, parseConfig, paths, writeSecrets } from './config.ts';
 import { done, failed, type Result } from './result.ts';
 import type { Context } from './session.ts';
 
@@ -102,10 +102,13 @@ export async function init(context: Context): Promise<Result> {
 	}
 	if ('ok' in paired) return paired;
 
-	const others = Object.entries(before?.chats ?? {}).filter(([, chat]) => chat !== paired.chat);
-	const kept = before?.bot.id === id ? { ...(others.length > 0 ? { chats: Object.fromEntries(others) } : {}), labels: before.labels, publishRoots: before.publishRoots, views: before.views } : { labels: {}, publishRoots: [], views: {} };
-	const config: Config = { v: 1, bot: { id, username }, chat: paired.chat, users: [paired.user], ...kept, ...(apiUrl !== undefined ? { apiUrl } : {}) };
-	await writeConfig(env, config, token);
+	const { chat, user } = paired;
+	await writeSecrets(env, { TELEGRAM_BOT_TOKEN: token });
+	const config = await changeConfig(env, existing, (now): Config => {
+		const chats = Object.entries(now?.chats ?? {}).filter(([, other]) => other !== chat);
+		const kept = now?.bot.id === id ? { ...(chats.length > 0 ? { chats: Object.fromEntries(chats) } : {}), labels: now.labels, publishRoots: now.publishRoots, views: now.views } : { labels: {}, publishRoots: [], views: {} };
+		return { v: 1, bot: { id, username }, chat, users: [user], ...kept, ...(apiUrl !== undefined ? { apiUrl } : {}) };
+	});
 	const where = paths(env);
 	return done({ bot: config.bot, chat: config.chat, users: config.users, config: where.configFile, store: where.store(id) });
 }

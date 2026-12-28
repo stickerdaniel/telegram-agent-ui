@@ -8,12 +8,14 @@ import { filesOf } from './inbound.ts';
 
 export type InboundFile = { id: string; name?: string; bytes?: number };
 
-export type Inbound =
-	| { kind: 'message'; chat?: string; message: number; by: User | null; text?: string; caption?: string; replyTo?: number; ref?: string; files: InboundFile[] }
-	| { kind: 'forward'; chat?: string; message: number; by: User | null; replyTo?: number; ref?: string; forwarded: { origin?: MessageOrigin; text?: string; caption?: string; links: string[]; files: InboundFile[] } }
-	| { kind: 'reaction'; chat?: string; message: number; by: User; emoji: string[]; ref?: string };
+type Item =
+	| { kind: 'message'; message: number; by: User | null; text?: string; caption?: string; replyTo?: number; ref?: string; files: InboundFile[] }
+	| { kind: 'forward'; message: number; by: User | null; replyTo?: number; ref?: string; forwarded: { origin?: MessageOrigin; text?: string; caption?: string; links: string[]; files: InboundFile[] } }
+	| { kind: 'reaction'; message: number; by: User; emoji: string[]; ref?: string };
 
-export type StoredMessage = { v: 1; chat: number; epoch?: number; update: number; message: Inbound; attempts: number; error?: string };
+export type Inbound = Item & { chat?: string | number };
+
+export type StoredMessage = { v: 1; chat: number; epoch?: number; update: number; message: Item; attempts: number; error?: string };
 
 export const MESSAGE_PREFIX = 'in:';
 export const storedKey = ({ chat, epoch, update, message }: StoredMessage) => `${MESSAGE_PREFIX}${chat}:${message.message}${message.kind === 'reaction' ? `:${epoch ?? 0}:${update}` : ''}`;
@@ -23,10 +25,10 @@ const isFile = (value: unknown): value is InboundFile => isRecord(value) && isSt
 const isOrigin = (value: unknown): value is MessageOrigin => isRecord(value) && isString(value.type);
 const copyFiles = (files: InboundFile[]) => files.map((file) => ({ ...file }));
 const wordsOf = (value: Record<string, unknown>) => ({ ...(isString(value.text) ? { text: value.text } : {}), ...(isString(value.caption) ? { caption: value.caption } : {}) });
-const contextOf = (value: Record<string, unknown>) => ({ ...(isString(value.chat) ? { chat: value.chat } : {}), ...(isNat(value.replyTo) ? { replyTo: value.replyTo } : {}), ...(isString(value.ref) ? { ref: value.ref } : {}) });
+const contextOf = (value: Record<string, unknown>) => ({ ...(isNat(value.replyTo) ? { replyTo: value.replyTo } : {}), ...(isString(value.ref) ? { ref: value.ref } : {}) });
 
-function parseInbound(found: unknown, chat: number): Inbound | undefined {
-	if (!isRecord(found) || !isNat(found.message) || !optional(isString)(found.chat) || !optional(isNat)(found.replyTo) || !optional(isString)(found.ref)) return undefined;
+function parseInbound(found: unknown, chat: number): Item | undefined {
+	if (!isRecord(found) || !isNat(found.message) || !optional(isNat)(found.replyTo) || !optional(isString)(found.ref)) return undefined;
 	if (found.kind === 'reaction') return isUser(found.by) && arrayOf(isString)(found.emoji) ? { kind: 'reaction', message: found.message, by: { ...found.by }, emoji: [...found.emoji], ...contextOf(found) } : undefined;
 	const by = isUser(found.by) ? { ...found.by } : isGroup(chat) ? null : { id: chat };
 	if (found.kind === undefined && found.forwarded !== undefined) {
@@ -66,7 +68,7 @@ function linksOf(text: unknown, entities: unknown): string[] {
 	});
 }
 
-export function inbound(message: unknown, by: User | null, ref: string | undefined): Inbound | undefined {
+export function inbound(message: unknown, by: User | null, ref: string | undefined): Item | undefined {
 	if (!isRecord(message) || !isNat(message.message_id)) return undefined;
 	const replyTo = isRecord(message.reply_to_message) && isNat(message.reply_to_message.message_id) ? message.reply_to_message.message_id : undefined;
 	const context = { ...(replyTo !== undefined ? { replyTo } : {}), ...(ref !== undefined ? { ref } : {}) };
@@ -85,7 +87,7 @@ function emojiOf(reaction: unknown): string | undefined {
 	return isString(shown) ? shown : undefined;
 }
 
-export function reacted(reaction: unknown, by: User | null, ref: string | undefined): Inbound | undefined {
+export function reacted(reaction: unknown, by: User | null, ref: string | undefined): Item | undefined {
 	if (!isRecord(reaction) || !isNat(reaction.message_id) || !by || !Array.isArray(reaction.new_reaction)) return undefined;
 	const emoji: unknown = reaction.new_reaction.map(emojiOf);
 	return arrayOf(isString)(emoji) ? { kind: 'reaction', message: reaction.message_id, by, emoji, ...(ref !== undefined ? { ref } : {}) } : undefined;
@@ -95,7 +97,7 @@ const byArrival = (a: { stored: StoredMessage }, b: { stored: StoredMessage }) =
 
 const seatOf = (key: string, { chat, message }: StoredMessage) => (message.kind === 'reaction' ? `${chat}:${message.message}:${message.by.id}` : key);
 
-export function courier(store: Store, onMessage: (message: Inbound) => Promise<void>, log: (line: string) => void) {
+export function courier(store: Store, onMessage: (message: Item, chat: number) => Promise<void>, log: (line: string) => void) {
 	async function pass(restart: boolean): Promise<void> {
 		const messages: { key: string; stored: StoredMessage; raw: Record<string, unknown> }[] = [];
 		for (const key of await store.list(MESSAGE_PREFIX)) {
@@ -115,7 +117,7 @@ export function courier(store: Store, onMessage: (message: Inbound) => Promise<v
 			}
 			if (spent(stored.attempts, baseline[key])) continue;
 			try {
-				await onMessage(stored.message);
+				await onMessage(stored.message, stored.chat);
 			} catch (error) {
 				if (outdated) await store.delete(key);
 				else await store.set(key, { ...raw, attempts: stored.attempts + 1, error: describe(error) });
