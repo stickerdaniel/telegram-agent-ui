@@ -1,5 +1,5 @@
 import { afterAll, expect, test } from 'bun:test';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { LockTimeout } from '../core/types.ts';
@@ -115,6 +115,44 @@ test('a waiter whose look stalls on a slow ps does not give up on a holder that 
 		holder.kill('SIGKILL');
 		await holder.exited;
 	}
+}, SPAWNING);
+
+async function besideHolder(zones: { holder: string; waiter: string }, whileHeld: (path: string, pid: number) => void = () => {}): Promise<unknown> {
+	const dir = temp();
+	const zone = process.env.TZ;
+	const holder = child(dir, 'q:a', 'hold', { env: { ...process.env, TZ: zones.holder } });
+	try {
+		expect(await firstLine(holder)).toBe('locked');
+		process.env.TZ = zones.waiter;
+		whileHeld(join(lockDir(dir, 'q:a'), '1.json'), holder.pid);
+		return await fileStore(dir, { lockWait: 300 })
+			.lock('q:a', async () => 'taken')
+			.catch((error: unknown) => error);
+	} finally {
+		if (zone === undefined) delete process.env.TZ;
+		else process.env.TZ = zone;
+		holder.kill('SIGKILL');
+		await holder.exited;
+	}
+}
+
+test('a live holder in another time zone keeps its lock', async () => {
+	expect(await besideHolder({ holder: 'Asia/Taipei', waiter: 'America/New_York' })).toBeInstanceOf(LockTimeout);
+}, SPAWNING);
+
+test('a live holder of 0.3.0, which wrote its start time in the local zone, keeps its lock', async () => {
+	const as030 = (path: string, pid: number) => writeFileSync(path, JSON.stringify({ pid, start: startOf(pid), token: 'from 0.3.0', generation: 1 }));
+	expect(await besideHolder({ holder: 'Asia/Taipei', waiter: 'Asia/Taipei' }, as030)).toBeInstanceOf(LockTimeout);
+}, SPAWNING);
+
+test('a waiter of 0.3.0 finds the start time of a holder in the local zone', async () => {
+	let written: unknown;
+	let local = '';
+	await besideHolder({ holder: 'Asia/Taipei', waiter: 'Asia/Taipei' }, (path, pid) => {
+		written = JSON.parse(readFileSync(path, 'utf8'));
+		local = startOf(pid);
+	});
+	expect(written).toMatchObject({ start: local });
 }, SPAWNING);
 
 test('a live holder is never taken over by age, and a waiter gives up with LockTimeout', async () => {
