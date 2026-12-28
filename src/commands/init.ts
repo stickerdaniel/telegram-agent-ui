@@ -102,7 +102,8 @@ export async function init(context: Context): Promise<Result> {
 	}
 	if ('ok' in paired) return paired;
 
-	const kept = before?.bot.id === id ? { labels: before.labels, publishRoots: before.publishRoots, views: before.views } : { labels: {}, publishRoots: [], views: {} };
+	const others = Object.entries(before?.chats ?? {}).filter(([, chat]) => chat !== paired.chat);
+	const kept = before?.bot.id === id ? { ...(others.length > 0 ? { chats: Object.fromEntries(others) } : {}), labels: before.labels, publishRoots: before.publishRoots, views: before.views } : { labels: {}, publishRoots: [], views: {} };
 	const config: Config = { v: 1, bot: { id, username }, chat: paired.chat, users: [paired.user], ...kept, ...(apiUrl !== undefined ? { apiUrl } : {}) };
 	await writeConfig(env, config, token);
 	const where = paths(env);

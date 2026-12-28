@@ -5,6 +5,7 @@ import { arrayOf, isInt, isRecord, isString } from '../core/check.ts';
 import { parseLabels } from '../core/labels.ts';
 import { isOrigin } from '../core/shape.ts';
 import type { Labels } from '../core/types.ts';
+import { type Chats, parseChats } from '../telegram/chats.ts';
 import { CLOUD_API } from '../telegram/fetch.ts';
 import { type CssVars, parseTheme } from '../view/theme.ts';
 import { Failed } from './result.ts';
@@ -15,6 +16,7 @@ export type Config = {
 	v: 1;
 	bot: { id: number; username: string };
 	chat: number;
+	chats?: Chats;
 	users: number[];
 	labels: Partial<Labels>;
 	publishRoots: string[];
@@ -70,6 +72,8 @@ export function parseConfig(value: unknown): Config | undefined {
 	if (!isRecord(bot) || !isInt(bot.id) || !isString(bot.username) || !isInt(chat) || !arrayOf(isInt)(users) || !arrayOf(isString)(publishRoots)) return undefined;
 	if (apiUrl !== undefined && !isHttpUrl(apiUrl)) return undefined;
 	if (localFiles !== undefined && !(isString(localFiles) && isAbsolute(localFiles))) return undefined;
+	const chats = value.chats === undefined ? undefined : parseChats(value.chats, chat);
+	if (value.chats !== undefined && !chats) return undefined;
 	const parsedViews = parseViews(views);
 	const labels = parseLabels(value.labels);
 	if (!labels || !parsedViews) return undefined;
@@ -77,6 +81,7 @@ export function parseConfig(value: unknown): Config | undefined {
 		v: 1,
 		bot: { id: bot.id, username: bot.username },
 		chat,
+		...(chats ? { chats } : {}),
 		users: [...users],
 		labels,
 		publishRoots: [...publishRoots],

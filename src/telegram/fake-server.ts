@@ -86,6 +86,7 @@ export function fakeBotApi() {
 	let topics = false;
 	let miniApp = false;
 	const members = new Map<number, { first_name: string; username?: string }>();
+	const adminIn = new Set<number>();
 	const served = new Map<string, { unique: string; path: string; bytes: Uint8Array<ArrayBuffer>; size?: number; end?: 'redirect' | 'cut' | 'unsized' }>();
 	const ICONS = [
 		{ custom_emoji_id: '5312536423851630001', emoji: '💡' },
@@ -178,6 +179,7 @@ export function fakeBotApi() {
 			case 'getMe':
 				return ok({ ...BOT, has_main_web_app: miniApp, ...(topics ? { has_topics_enabled: true } : {}) });
 			case 'getChatMember': {
+				if (payload.user_id === BOT.id) return ok({ status: adminIn.has(Number(payload.chat_id)) ? 'administrator' : 'member', user: BOT });
 				const member = members.get(Number(payload.user_id));
 				return member === undefined ? refusal(400, 'Bad Request: user not found') : ok({ status: 'member', user: { id: payload.user_id, is_bot: false, ...member } });
 			}
@@ -291,6 +293,9 @@ export function fakeBotApi() {
 		},
 		setMember(id: number, name: string, username?: string) {
 			members.set(id, { first_name: name, ...(username !== undefined ? { username } : {}) });
+		},
+		setAdmin(chat: number) {
+			adminIn.add(chat);
 		},
 		setMiniApp(on: boolean) {
 			miniApp = on;

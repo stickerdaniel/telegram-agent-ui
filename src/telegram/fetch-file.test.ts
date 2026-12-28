@@ -31,8 +31,8 @@ function setup() {
 	const cache = join(storeDir, 'media');
 	const call = fetchCall({ token: TOKEN, apiUrl: server.url });
 	const cloud: FileSource = { download: fileDownload({ token: TOKEN, apiUrl: server.url }) };
-	const fetch = (id: string, options: { allow?: number[]; from?: FileSource; store?: Store } = {}) =>
-		fetchFile({ id, store: options.store ?? store, call, cache, chat: 111, allow: options.allow ?? [111], from: options.from ?? cloud });
+	const fetch = (id: string, options: { allow?: number[]; chats?: Record<string, number>; from?: FileSource; store?: Store } = {}) =>
+		fetchFile({ id, store: options.store ?? store, call, cache, chat: 111, ...(options.chats ? { chats: options.chats } : {}), allow: options.allow ?? [111], from: options.from ?? cloud });
 	return { root, server, storeDir, store, cache, fetch };
 }
 
@@ -66,6 +66,19 @@ test('fetch makes no Bot API call for an unknown id, another chat or a sender re
 	expect(await fetch('theirs')).toMatchObject({ kind: 'refused', code: 'forbidden' });
 	expect(reads(server)).toHaveLength(before);
 	expect(reads(server).filter((call) => call.payload.file_id === 'nosuch' || call.payload.file_id === 'elsewhere')).toEqual([]);
+});
+
+test('a file of a named chat is fetched, and one of an unknown chat or of a stranger in the named chat is forbidden', async () => {
+	const { server, store, fetch } = setup();
+	const chats = { docs: -4002, web: -4000 };
+	for (const [id, at] of Object.entries({ named: { chat: -4000 }, unknown: { chat: -4001 }, stranger: { chat: -4000, sender: 333 } })) {
+		await sent(store, id, at);
+		server.file(id, { unique: `u-${id}`, path: `documents/${id}.pdf`, bytes: BYTES });
+	}
+	expect(await fetch('named', { chats })).toMatchObject({ kind: 'ok', bytes: BYTES.length });
+	expect(await fetch('named')).toMatchObject({ kind: 'refused', code: 'forbidden' });
+	expect(await fetch('unknown', { chats })).toMatchObject({ kind: 'refused', code: 'forbidden' });
+	expect(await fetch('stranger', { chats })).toMatchObject({ kind: 'refused', code: 'forbidden' });
 });
 
 test('every size of a photo is fetched, also when the last size is not the largest by area', async () => {

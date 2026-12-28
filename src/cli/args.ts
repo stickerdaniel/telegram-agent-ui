@@ -35,6 +35,7 @@ export function parseArgs(params: readonly Param[], args: readonly string[]): Pa
 		flags.set(flagOf(param), param);
 		if (cli.short) flags.set(`-${cli.short}`, param);
 	}
+	const takesInteger = params.some((param) => param.cli?.positional && param.type === 'integer');
 	const raw: Record<string, unknown> = {};
 	const files = new Map<string, string>();
 	const positionals: string[] = [];
@@ -68,7 +69,7 @@ export function parseArgs(params: readonly Param[], args: readonly string[]): Pa
 			continue;
 		}
 		const param = flags.get(flag);
-		if (!param && VIEW_ID.test(arg)) {
+		if (!param && (VIEW_ID.test(arg) || (takesInteger && /^-\d+$/.test(arg)))) {
 			positionals.push(arg);
 			continue;
 		}

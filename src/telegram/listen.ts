@@ -9,6 +9,7 @@ import { type Call, type CallResponse, type Handled, type Labels, LockTimeout, t
 import { NO_ANSWER } from '../chat/calls.ts';
 import { type Chat, indexKey, tombstoneKey } from '../chat/create.ts';
 import { LISTENER_KEY, parseListener, writeListener } from '../chat/listener.ts';
+import { type Chats, parseChats } from './chats.ts';
 import type { Transport } from './fetch.ts';
 import { admitted, recordFiles, sourceOf } from './inbound.ts';
 import { courier, type Inbound, inbound, reacted, type StoredMessage, storedKey } from './messages.ts';
@@ -35,6 +36,7 @@ export type Stopped = { reason: 'signal' } | { reason: 'conflict' | 'webhook' | 
 export type ListenOptions = {
 	chat: Chat;
 	target: number;
+	chats?: Chats;
 	origin: string;
 	call: Transport;
 	store: Store;
@@ -119,6 +121,8 @@ export async function listen(options: ListenOptions): Promise<Stopped> {
 	if (options.push !== undefined && !(isRecord(options.push) && arrayOf(isString)(options.push.metaKeys))) throw new ShapeError('push.metaKeys is not a list of strings');
 	if (!arrayOf(isInt)(options.allow)) throw new ShapeError('allow is not a list of user ids');
 	if (!isInt(options.target)) throw new ShapeError('target is not a chat id');
+	const chats = parseChats(options.chats ?? {}, options.target);
+	if (!chats) throw new ShapeError('chats does not map names of a-z, 0-9 and - to chat ids that differ from each other and from target');
 	if (!isString(options.origin) || options.origin === '') throw new ShapeError('origin is not a non-empty string');
 	const push = options.push && { metaKeys: [...options.push.metaKeys] };
 	const allow = [...options.allow];
@@ -126,7 +130,7 @@ export async function listen(options: ListenOptions): Promise<Stopped> {
 	try {
 		return await store.lock(LISTENER_KEY, () => {
 			entered = true;
-			return run({ ...options, allow }, push);
+			return run({ ...options, chats, allow }, push);
 		});
 	} catch (error) {
 		if (!entered && error instanceof LockTimeout) return { reason: 'lease', message: `another listener holds this store: ${error.message}` };
@@ -141,6 +145,7 @@ async function run(options: ListenOptions, push: { metaKeys: string[] } | undefi
 	const log = options.log ?? (() => {});
 	const labels = mergeLabels(options.labels);
 	const { target, origin, allow, onUpdate } = options;
+	const names = new Map(Object.entries(options.chats ?? {}).map(([name, id]) => [id, name]));
 	const messages = options.onMessage ? courier(store, options.onMessage, log) : undefined;
 
 	let stopped: Stopped | undefined;
@@ -239,17 +244,18 @@ async function run(options: ListenOptions, push: { metaKeys: string[] } | undefi
 		else if (outcome.kind !== 'ok') log(`the notice about missed taps was not sent: ${outcome.kind}`);
 	}
 
-	async function keep(update: Update, epoch: number): Promise<void> {
+	async function keep(update: Update, epoch: number, from: number): Promise<void> {
 		if (!messages) return;
 		const { message: found, message_reaction: reaction } = update;
-		const from = reaction ? reaction.user : found?.from;
-		const by = isFrom(from) ? identity({ chat: target, allow }, userOf(from)) : null;
+		const sender = reaction ? reaction.user : found?.from;
+		const by = isFrom(sender) ? identity({ chat: from, allow }, userOf(sender)) : null;
 		const about: unknown = reaction ?? found?.reply_to_message;
-		const entry = isRecord(about) && isNat(about.message_id) ? await store.get(indexKey({ chat: target, message: about.message_id })) : undefined;
+		const entry = isRecord(about) && isNat(about.message_id) ? await store.get(indexKey({ chat: from, message: about.message_id })) : undefined;
 		const ref = isString(entry) ? entry : undefined;
 		const read = reaction ? reacted(reaction, by, ref) : inbound(found, by, ref);
 		if (!read) return log(`the message of update ${update.update_id} has no form onMessage reads; onUpdate gets it as it came`);
-		const stored: StoredMessage = { v: 1, chat: target, epoch, update: update.update_id, message: read, attempts: 0 };
+		const name = names.get(from);
+		const stored: StoredMessage = { v: 1, chat: from, epoch, update: update.update_id, message: { ...read, ...(name !== undefined ? { chat: name } : {}) }, attempts: 0 };
 		const key = storedKey(stored);
 		if ((await store.get(key)) === undefined) await store.set(key, stored);
 		deliverMessages();
@@ -266,7 +272,8 @@ async function run(options: ListenOptions, push: { metaKeys: string[] } | undefi
 	}
 
 	async function take(update: Update, epoch: number): Promise<'taken' | 'refused' | 'again'> {
-		if (sourceOf(update)?.chat !== target) return 'refused';
+		const from = sourceOf(update)?.chat;
+		if (from === undefined || (from !== target && !names.has(from))) return 'refused';
 		let handled: UpdateHandled;
 		try {
 			handled = await chat.handle(update);
@@ -283,10 +290,10 @@ async function run(options: ListenOptions, push: { metaKeys: string[] } | undefi
 			handled = { error: error.message };
 		}
 		if ('kind' in handled && handled.kind === 'answered') flush();
-		if (!admitted(update, target, allow)) return 'refused';
+		if (!admitted(update, from, allow)) return 'refused';
 		try {
 			await recordFiles(store, update);
-			if ('kind' in handled && handled.kind === 'ignored' && (update.message ?? update.message_reaction) !== undefined) await keep(update, epoch);
+			if ('kind' in handled && handled.kind === 'ignored' && (update.message ?? update.message_reaction) !== undefined) await keep(update, epoch, from);
 			await receive(update, handled, epoch);
 		} catch (error) {
 			log(`update ${update.update_id} was not stored and is fetched again: ${describe(error)}`);

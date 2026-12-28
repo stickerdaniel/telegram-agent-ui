@@ -762,7 +762,7 @@ test('init refuses while a listener of the bot runs, and holds the lease while i
 
 test('init pairs again through the configured apiUrl and keeps it with the labels and roots', async () => {
 	const at = await machine();
-	const kept = { ...CONFIG, apiUrl: at.server.url, labels: { yes: 'Ja' }, publishRoots: [join(at.root, 'shared')] };
+	const kept = { ...CONFIG, apiUrl: at.server.url, chats: { web: -4000 }, labels: { yes: 'Ja' }, publishRoots: [join(at.root, 'shared')] };
 	await writeConfig(at.env, kept, TOKEN);
 	const pairing = spawn(at, ['init'], { env: { TELEGRAM_AGENT_UI_API_URL: '' } });
 	await until(() => /start=([a-z2-7]{12})/.test(pairing.err()), 'the pairing link');
@@ -828,6 +828,45 @@ test('listen --on-update hands each admitted update to the command once under it
 	expect(await run(at, ['fetch', 'mine'])).toMatchObject({ code: 0, out: { cached: true } });
 	expect(await run(at, ['fetch', 'theirs'])).toMatchObject({ code: EXIT.refused, out: { error: 'refused', code: 'forbidden' } });
 	expect(at.server.calls('getFile').map((call) => call.payload.file_id)).toEqual(['mine']);
+	listening.child.kill('SIGTERM');
+	await listening.result();
+});
+
+test('chat add names a group that listen and fetch then take, and refuses a chat without the bot as admin, a taken name or id and a bad name', async () => {
+	const at = await machine();
+	const stored = () => JSON.parse(readFileSync(paths(at.env).configFile, 'utf8'));
+	for (const chat of [-4000, -4001]) at.server.setAdmin(chat);
+	expect(await run(at, ['chat', 'add', 'web', '-4000'])).toMatchObject({ code: 0, out: { chats: { web: -4000 }, next: expect.stringContaining('Restart telegram-agent-ui listen') } });
+	const added = { ...CONFIG, apiUrl: at.server.url, chats: { web: -4000 } };
+	expect(stored()).toEqual(added);
+	const refusals: [string[], number, string | undefined][] = [
+		[['docs', '-4002'], EXIT.refused, 'chat'],
+		[['web', '-4001'], EXIT.refused, 'conflict'],
+		[['docs', '-4000'], EXIT.refused, 'conflict'],
+		[['docs', '111'], EXIT.refused, 'conflict'],
+		[['Docs', '-4001'], EXIT.usage, undefined],
+	];
+	for (const [args, code, reason] of refusals) expect(await run(at, ['chat', 'add', ...args]), args.join(' ')).toMatchObject({ code, out: reason === undefined ? { error: 'usage' } : { code: reason } });
+	at.server.fail('getChat', { status: 400, description: 'Bad Request: chat not found' });
+	expect(await run(at, ['chat', 'add', 'docs', '-4001'])).toMatchObject({ code: EXIT.refused, out: { code: 'server', message: expect.stringContaining('chat not found') } });
+	expect(stored()).toEqual(added);
+	at.server.setAdmin(-4003);
+	const asked = at.server.calls('getChat').length;
+	const release = at.server.stall('getChat');
+	const both = [spawn(at, ['chat', 'add', 'docs', '-4001']), spawn(at, ['chat', 'add', 'ops', '-4003'])];
+	await until(() => at.server.calls('getChat').length > asked, 'the first request');
+	await Bun.sleep(1_000);
+	release();
+	for (const adding of both) expect(await adding.result()).toMatchObject({ code: 0 });
+	expect(stored().chats).toEqual({ web: -4000, docs: -4001, ops: -4003 });
+	expect((await run(at, ['info'])).out).toMatchObject({ chat: 111, chats: { web: -4000, docs: -4001, ops: -4003 } });
+
+	const listening = await listener(at, ['--on-message', 'cat >> messages.jsonl']);
+	const bytes = new TextEncoder().encode('the notes');
+	at.server.push({ message: { message_id: 600, from: DANA, chat: { id: -4000, type: 'group', title: 'Web' }, date: 1, document: { file_id: 'notes', file_unique_id: 'u-notes', file_size: bytes.length } } });
+	expect(await lines(at, 'messages.jsonl', 1)).toMatchObject([{ kind: 'message', chat: 'web', message: 600, files: [{ id: 'notes' }] }]);
+	at.server.file('notes', { unique: 'u-notes', path: 'documents/file_1.txt', bytes });
+	expect(await run(at, ['fetch', 'notes'])).toMatchObject({ code: 0, out: { id: 'notes', bytes: bytes.length } });
 	listening.child.kill('SIGTERM');
 	await listening.result();
 });

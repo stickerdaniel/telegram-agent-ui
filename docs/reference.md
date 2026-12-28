@@ -68,7 +68,7 @@ telegram-agent-ui init
 telegram-agent-ui listen --on-answer 'my-router' --meta-key session
 ```
 
-Only updates of the configured chat from a user of the config's `users` reach a command; any other update is counted, and `info` shows the count as `updates.refused`. A tap of another user on a question still gets the toast `You may not answer this question`, and a question keeps the users it was asked with. A message for `--on-message` is `{ kind: 'message', message, by, text?, caption?, replyTo?, ref?, files }`, or for a forward `{ kind: 'forward', message, by, replyTo?, ref?, forwarded: { origin, text?, caption?, links, files } }`: a forward's words, links and files sit under `forwarded` alone, and a forward never answers a question. `by` is the sender, `{ id, name? }` as in an answer; for a forward it is the person who forwarded. An item that an older version stored in a group has `by: null`: its sender is unknown.
+Only updates of the configured chats, `chat` and those under [Several chats](#several-chats), from a user of the config's `users` reach a command; any other update is counted, and `info` shows the count as `updates.refused`. A tap of another user on a question still gets the toast `You may not answer this question`, and a question keeps the users it was asked with. A message for `--on-message` is `{ kind: 'message', message, by, text?, caption?, replyTo?, ref?, files }`, or for a forward `{ kind: 'forward', message, by, replyTo?, ref?, forwarded: { origin, text?, caption?, links, files } }`: a forward's words, links and files sit under `forwarded` alone, and a forward never answers a question. `by` is the sender, `{ id, name? }` as in an answer; for a forward it is the person who forwarded. An item that an older version stored in a group has `by: null`: its sender is unknown.
 
 Reactions set, changed or removed by someone in `users` on any chat message arrive as `{ kind: 'reaction', message, by, emoji, ref? }`. `message` is the reacted message id. `emoji` lists that person's current reactions on it: `["👍"]`, or `[]` after removal. Custom emoji appear as `custom:<custom emoji id>` and paid reactions as `paid`. `ref` names the question when the message is a question. Each change is its own item. Items arrive in Telegram's order. A failed reaction retries like a message, up to 5 times. A newer reaction from the same person on the same message drops the failed one and is delivered instead, with no listener restart needed. An older state never arrives after a newer one, so the last item is always the last state. The listener drops anonymous reactions. Telegram sends group reactions only to a group admin bot. Private chats need no admin right. Telegram sends no reactions set by a bot.
 
@@ -77,13 +77,13 @@ Reactions set, changed or removed by someone in `users` on any chat message arri
 # {"kind":"reaction","message":633,"by":{"id":111,"name":"Dana"},"emoji":["👍"]}
 ```
 
-`--on-update` is for a program that keeps its own reading of Telegram. Its command gets every update of the chat as Telegram sent it, `{ key, epoch, updateId, update, handled }`, where `handled` says what the listener did with it: an answer, a repeat, a stale tap, `ignored`, or `{ error }` for a shape it could not read. With it the listener also asks for edits and reactions. Each update is stored before the listener moves on, so the command gets it at least once under one `key`: `up:m:<chat>:<message id>` for a message, `up:c:<callback query id>` for a tap, and `up:u:<epoch>:<update id>` for an edit or a reaction. The epoch rises whenever the update ids start over: after 6 days without an update, and when the Bot API URL changes. Taps run in a lane of their own, up to 4 commands at once with a 10 s deadline, so a hanging command never holds a tap back; everything else runs one command at a time with a 30 s deadline, in the order of the update ids. A command that fails is retried after 30 s, doubling to 10 minutes, without holding back the updates after it; `info` lists it after 5 failures. An exit 0 means that the program stored the update.
+`--on-update` is for a program that keeps its own reading of Telegram. Its command gets every update of the configured chats as Telegram sent it, `{ key, epoch, updateId, update, handled }`, where `handled` says what the listener did with it: an answer, a repeat, a stale tap, `ignored`, or `{ error }` for a shape it could not read. With it the listener also asks for edits and reactions. Each update is stored before the listener moves on, so the command gets it at least once under one `key`: `up:m:<chat>:<message id>` for a message, `up:c:<callback query id>` for a tap, and `up:u:<epoch>:<update id>` for an edit or a reaction. The epoch rises whenever the update ids start over: after 6 days without an update, and when the Bot API URL changes. Taps run in a lane of their own, up to 4 commands at once with a 10 s deadline, so a hanging command never holds a tap back; everything else runs one command at a time with a 30 s deadline, in the order of the update ids. A command that fails is retried after 30 s, doubling to 10 minutes, without holding back the updates after it; `info` lists it after 5 failures. An exit 0 means that the program stored the update.
 
 ```sh
 telegram-agent-ui listen --on-update 'my-desk ingest -'
 ```
 
-`fetch <file id>` downloads a file the user sent and prints `{ id, path, bytes, cached }`. It reads only a file id that a message of an allowed user in the chat carried, which the listener records; any other id is refused with `forbidden` before a request goes out. Files go to `media/` in the store, one copy per file: a second fetch, also of another file id of the same file, returns that copy. The cloud Bot API serves files up to 20 MB. With a local Bot API server, `localFiles` in the config, or `TELEGRAM_AGENT_UI_LOCAL_FILES`, names its file directory beside `apiUrl`, and `fetch` copies a file from there, up to 2,000 MB.
+`fetch <file id>` downloads a file the user sent and prints `{ id, path, bytes, cached }`. It reads only a file id that a message of an allowed user in a configured chat carried, which the listener records; any other id is refused with `forbidden` before a request goes out. Files go to `media/` in the store, one copy per file: a second fetch, also of another file id of the same file, returns that copy. The cloud Bot API serves files up to 20 MB. With a local Bot API server, `localFiles` in the config, or `TELEGRAM_AGENT_UI_LOCAL_FILES`, names its file directory beside `apiUrl`, and `fetch` copies a file from there, up to 2,000 MB.
 
 `topic create <name>` makes a topic in the private chat and prints its id, which `send --topic <id>` and `ask --topic <id>` take; a lost answer is not sent again, since it could make a second topic. `topic icons` lists the icons a topic may have, and `topic icon <id> <custom emoji id>` sets one. `send` and `ask` take `--reply-to <message id>` to reply to that message in the chat. They need topic mode, which a person turns on in @BotFather and `info` shows as `topics`. `react <message id> <emoji>` sets the bot's emoji on a message, or clears it without an emoji.
 
@@ -130,7 +130,7 @@ telegram-agent-ui delete 633 634
 
 `missing` lists messages that are gone already or that the bot cannot see. When Telegram keeps a message, `delete` still deletes the others and prints `failed: [{ message, class, reason }]` beside `deleted` and `missing`. It then exits 1, or 4 when a request got no answer: run it again with the same ids. Programs call `chat.delete([633, 634], { dryRun? })`.
 
-Every command prints one JSON object on stdout and exits 0, or prints `{ error, code?, message, ref? }` and exits 1 (refused), 2 (usage), 3 (no listener), 4 (uncertain), 5 (listener stopped), 6 (no config or a rejected token) or 7 (no view host). `send`, `edit`, `close` and `info --json` complete the set. `TELEGRAM_AGENT_UI_API_URL` points every command at another Bot API server, and `TELEGRAM_AGENT_UI_FAKE=<dir>` records every call in `<dir>/calls.jsonl` instead of sending it. `telegram-agent-ui/commands` holds the command table, and `telegram-agent-ui/telegram` holds `fetchCall`, `listen`, `fetchFile` and the topic functions for a program of its own. `listen({ chat, target, origin, allow, call, store, signal, onMessage?, onUpdate? })` takes the chat id whose updates its consumers see, the users they may come from, and a name of the Bot API server behind `call`, such as its URL, which it stores with its cursor. A bot on grammY uses `telegram-agent-ui/grammy` instead: `grammyCall(bot.api)` as the transport and `bot.use(grammyHandler(chat))` in its own loop.
+Every command prints one JSON object on stdout and exits 0, or prints `{ error, code?, message, ref? }` and exits 1 (refused), 2 (usage), 3 (no listener), 4 (uncertain), 5 (listener stopped), 6 (no config or a rejected token) or 7 (no view host). `send`, `edit`, `close` and `info --json` complete the set. `TELEGRAM_AGENT_UI_API_URL` points every command at another Bot API server, and `TELEGRAM_AGENT_UI_FAKE=<dir>` records every call in `<dir>/calls.jsonl` instead of sending it. `telegram-agent-ui/commands` holds the command table, and `telegram-agent-ui/telegram` holds `fetchCall`, `listen`, `fetchFile` and the topic functions for a program of its own. `listen({ chat, target, chats?, origin, allow, call, store, signal, onMessage?, onUpdate? })` takes the chat id whose updates its consumers see, further chats as `{ <name>: <chat id> }`, the users they may come from, and a name of the Bot API server behind `call`, such as its URL, which it stores with its cursor. A bot on grammY uses `telegram-agent-ui/grammy` instead: `grammyCall(bot.api)` as the transport and `bot.use(grammyHandler(chat))` in its own loop.
 
 `telegram-agent-ui/store/memory` holds `memoryStore`, a store in memory with a lock per key. `telegram-agent-ui/store/file` holds `fileStore(dir)`, one JSON file per key in a directory of mode 0700, for Node and Bun on macOS and Linux, with a lock that several processes share. `telegram-agent-ui/testing` holds `fakeCall`, a transport that records calls and answers from a script, and `faultyStore`, a store that fails one chosen call before or after it runs.
 
@@ -238,6 +238,28 @@ Spellings Telegram may read as mentions are refused. Writing `@name` in a plain 
 `hook notification` breaks each `@name` in a group with an invisible character, so it mentions nobody.
 
 `hook permission-request` denies every request in a group and sends nothing: one person there could grant rights to another person's agent.
+
+### Several chats
+
+One bot can take messages from several chats, such as one group per project. `chat` in the config stays the home chat, and `chats` maps a name to the id of each further one. `chat add` writes the entry:
+
+```sh
+telegram-agent-ui chat add web -1001234567890
+# {"chats":{"web":-1001234567890},"next":"Restart telegram-agent-ui listen"}
+```
+
+`chat add` asks Telegram whether the chat exists and the bot is an admin there, since Telegram sends group reactions only to a group admin bot. A name has 1 to 32 characters of a-z, 0-9 and `-`, with a letter first. A chat without the bot as admin is refused with `chat`, and a name or id the config already has with `conflict`. A running `listen` reads the new chat after a restart. To rename or remove a chat, edit `chats` in the config.
+
+An `--on-message` item of a named chat carries its name as `chat`. An item of the home chat has no `chat`. An `--on-update` item holds the chat id in `update`. `users` decides who may write, in every chat. `fetch` reads the files of all configured chats.
+
+```sh
+# on stdin of --on-message:
+# {"kind":"message","message":640,"by":{"id":111,"name":"Dana"},"text":"Ship it","chat":"web","files":[]}
+```
+
+`send`, `ask` and `react` write to the home chat only.
+
+Telegram gives a group a new id when it becomes a supergroup. `listen` refuses its updates until `chats` holds the new id.
 
 ### In a program
 

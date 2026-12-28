@@ -9,9 +9,9 @@ import { filesOf } from './inbound.ts';
 export type InboundFile = { id: string; name?: string; bytes?: number };
 
 export type Inbound =
-	| { kind: 'message'; message: number; by: User | null; text?: string; caption?: string; replyTo?: number; ref?: string; files: InboundFile[] }
-	| { kind: 'forward'; message: number; by: User | null; replyTo?: number; ref?: string; forwarded: { origin?: MessageOrigin; text?: string; caption?: string; links: string[]; files: InboundFile[] } }
-	| { kind: 'reaction'; message: number; by: User; emoji: string[]; ref?: string };
+	| { kind: 'message'; chat?: string; message: number; by: User | null; text?: string; caption?: string; replyTo?: number; ref?: string; files: InboundFile[] }
+	| { kind: 'forward'; chat?: string; message: number; by: User | null; replyTo?: number; ref?: string; forwarded: { origin?: MessageOrigin; text?: string; caption?: string; links: string[]; files: InboundFile[] } }
+	| { kind: 'reaction'; chat?: string; message: number; by: User; emoji: string[]; ref?: string };
 
 export type StoredMessage = { v: 1; chat: number; epoch?: number; update: number; message: Inbound; attempts: number; error?: string };
 
@@ -23,10 +23,10 @@ const isFile = (value: unknown): value is InboundFile => isRecord(value) && isSt
 const isOrigin = (value: unknown): value is MessageOrigin => isRecord(value) && isString(value.type);
 const copyFiles = (files: InboundFile[]) => files.map((file) => ({ ...file }));
 const wordsOf = (value: Record<string, unknown>) => ({ ...(isString(value.text) ? { text: value.text } : {}), ...(isString(value.caption) ? { caption: value.caption } : {}) });
-const contextOf = (value: Record<string, unknown>) => ({ ...(isNat(value.replyTo) ? { replyTo: value.replyTo } : {}), ...(isString(value.ref) ? { ref: value.ref } : {}) });
+const contextOf = (value: Record<string, unknown>) => ({ ...(isString(value.chat) ? { chat: value.chat } : {}), ...(isNat(value.replyTo) ? { replyTo: value.replyTo } : {}), ...(isString(value.ref) ? { ref: value.ref } : {}) });
 
 function parseInbound(found: unknown, chat: number): Inbound | undefined {
-	if (!isRecord(found) || !isNat(found.message) || !optional(isNat)(found.replyTo) || !optional(isString)(found.ref)) return undefined;
+	if (!isRecord(found) || !isNat(found.message) || !optional(isString)(found.chat) || !optional(isNat)(found.replyTo) || !optional(isString)(found.ref)) return undefined;
 	if (found.kind === 'reaction') return isUser(found.by) && arrayOf(isString)(found.emoji) ? { kind: 'reaction', message: found.message, by: { ...found.by }, emoji: [...found.emoji], ...contextOf(found) } : undefined;
 	const by = isUser(found.by) ? { ...found.by } : isGroup(chat) ? null : { id: chat };
 	if (found.kind === undefined && found.forwarded !== undefined) {

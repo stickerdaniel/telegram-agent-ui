@@ -12,7 +12,7 @@ const NOT_MODIFIED = 'TOPIC_NOT_MODIFIED';
 
 const refused = (code: TopicRefused['code'], reason: string): TopicRefused => ({ kind: 'refused', code, reason });
 
-function failure(result: Exclude<CallClass, { kind: 'ok' }>, method: string): TopicRefused | TopicUncertain {
+export function failure(result: Exclude<CallClass, { kind: 'ok' }>, method: string): TopicRefused | TopicUncertain {
 	if (result.kind === 'refused') return refused(result.code, `${method} was refused: ${result.reason}`);
 	if (result.kind === 'retry') return refused('busy', `${method} asked to wait: try again later`);
 	return { kind: 'uncertain', reason: `${method} got no answer` };
