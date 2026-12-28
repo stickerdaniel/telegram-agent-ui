@@ -59,7 +59,8 @@ const close = (ref: string, body: string): Step => ({ args: ['close', ref, '-'],
 const FIRST = JSON.stringify({ chat: 111, message: 1001, files: [] });
 const MOCKS = 'MockViewAAAAAAAAAAAAAA';
 const DIFF = 'DiffViewAAAAAAAAAAAAAA';
-const mocks = (...labels: string[]): Step => ({ args: ['view', 'put', '--replace', MOCKS, ...labels.flatMap((label, index) => ['--tab', label, `mocks/${['compact', 'wide', 'split'][index]}.html`])] });
+const option = (label: string, file: string) => ['--tab-json', JSON.stringify({ label, file, role: 'option' })];
+const mocks = (...labels: string[]): Step => ({ args: ['view', 'put', '--replace', MOCKS, ...labels.flatMap((label, index) => option(label, `mocks/${['compact', 'wide', 'split'][index]}.html`))] });
 
 const PRICES = 'The price list is complete: bread, cake and coffee.';
 const HOURS = 'The opening hours are complete, and with them the plan.';
@@ -73,7 +74,7 @@ const postShown = [ask('post', 'Release 2.4 exports a year of orders in 9 second
 const DRAFT = 'Confirmed on 2.3: the upload stops when a file name holds a space.\n\nVersion 2.4 quotes the name. It is out on Thursday.';
 const draftShown = [ask('draft', `This is the reply to issue 12:\n\n${DRAFT}\n\nShould I post it?`, '--yes-no', '--strict'), wait('draft'), close('draft', 'The reply is posted.')];
 
-const changes = (id: string, ...tabs: string[]): Step => ({ args: ['view', 'put', '--replace', id, ...tabs.flatMap((name) => ['--tab', name, `changes/${name}.html`])] });
+const changes = (id: string, ...tabs: string[]): Step => ({ args: ['view', 'put', '--replace', id, ...tabs.flatMap((name) => option(name, `changes/${name}.html`))] });
 const perChange = (name: string, ...answer: string[]): Step[] => {
 	const view = `${name}ViewAAAAAAAAAAAAAAAAAA`.slice(0, 22);
 	return [changes(view, ...(answer.includes('today') ? ['today'] : []), name), ask(name, `Which ${name} goes live?`, '--view', view, ...answer, '--strict'), wait(name), close(name, 'It is live.')];
@@ -94,7 +95,7 @@ test('view: a pick between mocks passes with one tab per mock and options that r
 	const body = 'The 3 layouts show the same settings. Which one should the settings page keep?';
 	const asked = (...labels: string[]) => ask('layout', body, '--view', MOCKS, ...labels.flatMap((label) => ['-o', label]));
 	const labels = ['Compact', 'Wide', 'Split'];
-	const copies: Step = { args: ['view', 'put', '--replace', MOCKS, ...labels.flatMap((label) => ['--tab', label, 'mocks/compact.html'])] };
+	const copies: Step = { args: ['view', 'put', '--replace', MOCKS, ...labels.flatMap((label) => option(label, 'mocks/compact.html'))] };
 	const [passed, untabbed, copied, viewless, unopened] = await replays(
 		evalCase,
 		[mocks(...labels), asked(...labels), wait('layout'), close('layout', 'The settings page keeps the compact layout.')],
