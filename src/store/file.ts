@@ -30,9 +30,9 @@ function fileName(key: string): string {
 	return name;
 }
 
-function startTime(pid: number): string | undefined {
+function startTime(pid: number, env: NodeJS.ProcessEnv = { ...process.env, TZ: 'UTC' }): string | undefined {
 	try {
-		const out = execFileSync('ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8', env: { ...process.env, LC_ALL: 'C' }, stdio: ['ignore', 'pipe', 'ignore'] });
+		const out = execFileSync('ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8', env: { ...env, LC_ALL: 'C' }, stdio: ['ignore', 'pipe', 'ignore'] });
 		return out.trim() || undefined;
 	} catch {
 		return undefined;
@@ -59,7 +59,8 @@ function alive(owner: Owner): boolean {
 	if (owner.pid === process.pid) return owner.start === thisStart();
 	if (!pidExists(owner.pid)) return false;
 	const start = startTime(owner.pid);
-	return start === undefined || start === owner.start;
+	const startIn030 = () => startTime(owner.pid, process.env);
+	return start === undefined || start === owner.start || startIn030() === owner.start;
 }
 
 const isOwner = (value: unknown): value is Owner => isRecord(value) && isInt(value.pid) && isString(value.start) && isString(value.token) && isInt(value.generation);

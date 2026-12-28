@@ -1,5 +1,5 @@
 import { afterAll, expect, test } from 'bun:test';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { LockTimeout } from '../core/types.ts';
@@ -115,6 +115,34 @@ test('a waiter whose look stalls on a slow ps does not give up on a holder that 
 		holder.kill('SIGKILL');
 		await holder.exited;
 	}
+}, SPAWNING);
+
+async function besideHolder(zones: { holder: string; waiter: string }, whileHeld: (path: string, pid: number) => void = () => {}): Promise<unknown> {
+	const dir = temp();
+	const zone = process.env.TZ;
+	const holder = child(dir, 'q:a', 'hold', { env: { ...process.env, TZ: zones.holder } });
+	try {
+		expect(await firstLine(holder)).toBe('locked');
+		process.env.TZ = zones.waiter;
+		whileHeld(join(lockDir(dir, 'q:a'), '1.json'), holder.pid);
+		return await fileStore(dir, { lockWait: 300 })
+			.lock('q:a', async () => 'taken')
+			.catch((error: unknown) => error);
+	} finally {
+		if (zone === undefined) delete process.env.TZ;
+		else process.env.TZ = zone;
+		holder.kill('SIGKILL');
+		await holder.exited;
+	}
+}
+
+test('a live holder in another time zone keeps its lock', async () => {
+	expect(await besideHolder({ holder: 'Asia/Taipei', waiter: 'America/New_York' })).toBeInstanceOf(LockTimeout);
+}, SPAWNING);
+
+test('a live holder of 0.3.0, which wrote its start time in the local zone, keeps its lock', async () => {
+	const inLocalZone = (path: string, pid: number) => writeFileSync(path, JSON.stringify({ ...JSON.parse(readFileSync(path, 'utf8')), start: startOf(pid) }));
+	expect(await besideHolder({ holder: 'Asia/Taipei', waiter: 'Asia/Taipei' }, inLocalZone)).toBeInstanceOf(LockTimeout);
 }, SPAWNING);
 
 test('a live holder is never taken over by age, and a waiter gives up with LockTimeout', async () => {
