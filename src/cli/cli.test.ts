@@ -760,16 +760,33 @@ test('init refuses while a listener of the bot runs, and holds the lease while i
 	expect(await pairing.result()).toMatchObject({ code: 0, out: { chat: 111 } });
 });
 
-test('init pairs again through the configured apiUrl and keeps it with the labels and roots', async () => {
+test('init pairs again through the configured apiUrl and keeps it with the labels, the roots and a chat added while it waits', async () => {
 	const at = await machine();
-	const kept = { ...CONFIG, apiUrl: at.server.url, labels: { yes: 'Ja' }, publishRoots: [join(at.root, 'shared')] };
+	const kept = { ...CONFIG, apiUrl: at.server.url, chats: { web: -4000 }, labels: { yes: 'Ja' }, publishRoots: [join(at.root, 'shared')] };
 	await writeConfig(at.env, kept, TOKEN);
 	const pairing = spawn(at, ['init'], { env: { TELEGRAM_AGENT_UI_API_URL: '' } });
 	await until(() => /start=([a-z2-7]{12})/.test(pairing.err()), 'the pairing link');
+	at.server.setAdmin(-4001);
+	expect(await run(at, ['chat', 'add', 'docs', '-4001'])).toMatchObject({ code: 0 });
 	at.server.say(`/start ${/start=([a-z2-7]{12})/.exec(pairing.err())?.[1]}`);
 	expect(await pairing.result()).toMatchObject({ code: 0 });
 	expect(at.server.calls('getMe')).toHaveLength(1);
-	expect(JSON.parse(readFileSync(paths(at.env).configFile, 'utf8'))).toEqual(kept);
+	expect(JSON.parse(readFileSync(paths(at.env).configFile, 'utf8'))).toEqual({ ...kept, chats: { web: -4000, docs: -4001 } });
+});
+
+test('a chat added while view deploy runs stays in the config beside the new view host', async () => {
+	const at = await machine();
+	at.server.setAdmin(-4000);
+	const slow = join(at.root, 'slow-wrangler');
+	const [reached, go] = [join(at.root, 'reached'), join(at.root, 'go')];
+	writeFileSync(slow, `#!/bin/sh\nif [ "$1" = deploy ]; then touch ${reached}; while [ ! -e ${go} ]; do sleep 0.1; done; fi\nexec ${process.execPath} ${join(import.meta.dir, '../commands/wrangler-standin.ts')} "$@"\n`, { mode: 0o755 });
+	const deploying = spawn(at, ['view', 'deploy'], { env: { TELEGRAM_AGENT_UI_WRANGLER: slow, WRANGLER_STANDIN_DIR: at.root } });
+	await until(() => existsSync(reached), 'the deploy');
+	expect(await run(at, ['chat', 'add', 'web', '-4000'])).toMatchObject({ code: 0 });
+	writeFileSync(go, '');
+	const deployed = await deploying.result();
+	expect(deployed).toMatchObject({ code: 0, out: { origin: expect.any(String) } });
+	expect(JSON.parse(readFileSync(paths(at.env).configFile, 'utf8'))).toMatchObject({ chats: { web: -4000 }, views: { origin: deployed.out.origin } });
 });
 
 test('a description that quotes the token is printed without it', async () => {
@@ -828,6 +845,45 @@ test('listen --on-update hands each admitted update to the command once under it
 	expect(await run(at, ['fetch', 'mine'])).toMatchObject({ code: 0, out: { cached: true } });
 	expect(await run(at, ['fetch', 'theirs'])).toMatchObject({ code: EXIT.refused, out: { error: 'refused', code: 'forbidden' } });
 	expect(at.server.calls('getFile').map((call) => call.payload.file_id)).toEqual(['mine']);
+	listening.child.kill('SIGTERM');
+	await listening.result();
+});
+
+test('chat add names a group that listen and fetch then take, and refuses a chat without the bot as admin, a taken name or id and a bad name', async () => {
+	const at = await machine();
+	const stored = () => JSON.parse(readFileSync(paths(at.env).configFile, 'utf8'));
+	for (const chat of [-4000, -4001]) at.server.setAdmin(chat);
+	expect(await run(at, ['chat', 'add', 'web', '-4000'])).toMatchObject({ code: 0, out: { chats: { web: -4000 }, next: expect.stringContaining('Restart telegram-agent-ui listen') } });
+	const added = { ...CONFIG, apiUrl: at.server.url, chats: { web: -4000 } };
+	expect(stored()).toEqual(added);
+	const refusals: [string[], number, string | undefined][] = [
+		[['docs', '-4002'], EXIT.refused, 'chat'],
+		[['web', '-4001'], EXIT.refused, 'conflict'],
+		[['docs', '-4000'], EXIT.refused, 'conflict'],
+		[['docs', '111'], EXIT.refused, 'conflict'],
+		[['Docs', '-4001'], EXIT.usage, undefined],
+	];
+	for (const [args, code, reason] of refusals) expect(await run(at, ['chat', 'add', ...args]), args.join(' ')).toMatchObject({ code, out: reason === undefined ? { error: 'usage' } : { code: reason } });
+	at.server.fail('getChat', { status: 400, description: 'Bad Request: chat not found' });
+	expect(await run(at, ['chat', 'add', 'docs', '-4001'])).toMatchObject({ code: EXIT.refused, out: { code: 'server', message: expect.stringContaining('chat not found') } });
+	expect(stored()).toEqual(added);
+	const asked = at.server.calls('getChat').length;
+	const release = at.server.stall('getChat');
+	for (const chat of [-4003, -4004]) at.server.setAdmin(chat);
+	const adding = [['docs', '-4001'], ['docs', '-4003'], ['ops', '-4004']].map((args) => spawn(at, ['chat', 'add', ...args]));
+	await until(() => at.server.calls('getChat').length === asked + adding.length, 'every request');
+	release();
+	expect((await Promise.all(adding.map((process) => process.result()))).map(({ code }) => code).sort()).toEqual([0, 0, EXIT.refused]);
+	const { chats } = stored();
+	expect(chats).toEqual({ web: -4000, docs: expect.any(Number), ops: -4004 });
+	expect((await run(at, ['info'])).out).toMatchObject({ chat: 111, chats });
+
+	const listening = await listener(at, ['--on-message', 'cat >> messages.jsonl']);
+	const bytes = new TextEncoder().encode('the notes');
+	at.server.push({ message: { message_id: 600, from: DANA, chat: { id: -4000, type: 'group', title: 'Web' }, date: 1, document: { file_id: 'notes', file_unique_id: 'u-notes', file_size: bytes.length } } });
+	expect(await lines(at, 'messages.jsonl', 1)).toMatchObject([{ kind: 'message', chat: 'web', message: 600, files: [{ id: 'notes' }] }]);
+	at.server.file('notes', { unique: 'u-notes', path: 'documents/file_1.txt', bytes });
+	expect(await run(at, ['fetch', 'notes'])).toMatchObject({ code: 0, out: { id: 'notes', bytes: bytes.length } });
 	listening.child.kill('SIGTERM');
 	await listening.result();
 });

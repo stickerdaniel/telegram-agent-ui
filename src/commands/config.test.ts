@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseListener } from '../chat/listener.ts';
-import { type Config, findSecret, findToken, parseConfig, paths, readConfig, writeConfig, writeSecrets } from './config.ts';
+import { changeConfig, type Config, type Env, findSecret, findToken, parseConfig, paths, readConfig, writeConfig, writeSecrets } from './config.ts';
 import { Failed } from './result.ts';
 
 const roots: string[] = [];
@@ -37,10 +37,31 @@ test('a written config reads back equal, under the XDG defaults of HOME', async 
 	expect(await findToken({ ...env, TELEGRAM_BOT_TOKEN: '222:from-env' })).toBe('222:from-env');
 });
 
+test('named chats read back, and a config without them has none', async () => {
+	const env = home();
+	const named = { ...CONFIG, chats: { web: -4000, 'docs-2': -1001234567890 } };
+	await writeConfig(env, named, '222:secret');
+	expect(await readConfig(env)).toEqual(named);
+	expect(parseConfig(CONFIG)).not.toHaveProperty('chats');
+});
+
+test('two changes of the config at once both stay', async () => {
+	const env = home();
+	await writeConfig(env, CONFIG, '222:secret');
+	const slowly = async (from: Env) => {
+		const config = await readConfig(from);
+		await Bun.sleep(100);
+		return config;
+	};
+	await Promise.all([changeConfig(env, slowly, (now) => ({ ...now, chats: { web: -4000 } })), changeConfig(env, slowly, (now) => ({ ...now, views: {} }))]);
+	expect(await readConfig(env)).toEqual({ ...CONFIG, chats: { web: -4000 }, views: {} });
+});
+
 test('a config that breaks any field reads as none, and readConfig says so', async () => {
 	const broken: unknown[] = [
 		{ ...CONFIG, v: 2 },
 		{ ...CONFIG, chat: '111' },
+		...[{ web: 111 }, { web: -4000, docs: -4000 }, { web: '-4000' }, { Web: -4000 }, { '2web': -4000 }, { ['w'.repeat(33)]: -4000 }, [-4000]].map((chats) => ({ ...CONFIG, chats })),
 		{ ...CONFIG, users: [1.5] },
 		{ ...CONFIG, apiUrl: 'ftp://example.com' },
 		{ ...CONFIG, views: { origin: 'http://views.example.com' } },

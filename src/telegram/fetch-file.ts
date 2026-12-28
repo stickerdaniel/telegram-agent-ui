@@ -6,6 +6,7 @@ import { isNat, isRecord, isString } from '../core/check.ts';
 import { classify } from '../core/classify.ts';
 import type { Store } from '../core/types.ts';
 import { openInRoots } from '../files/roots.ts';
+import type { Chats } from './chats.ts';
 import type { Download, Transport } from './fetch.ts';
 import { authorizes, fileKey, parseFileRecord, sha256 } from './inbound.ts';
 
@@ -167,13 +168,13 @@ async function transfer(filePath: string, from: FileSource, target: string, now:
 	}
 }
 
-export async function fetchFile(options: { id: string; store: Store; call: Transport; cache: string; chat: number; allow: readonly number[]; from: FileSource; scrub?: (text: string) => string; now?: () => number }): Promise<Fetched | FetchRefused> {
+export async function fetchFile(options: { id: string; store: Store; call: Transport; cache: string; chat: number; chats?: Chats; allow: readonly number[]; from: FileSource; scrub?: (text: string) => string; now?: () => number }): Promise<Fetched | FetchRefused> {
 	const { id, store, call, cache, chat, allow, from } = options;
 	const now = options.now ?? Date.now;
 	const scrub = options.scrub ?? ((text: string) => text);
 	if (!isString(id) || id === '') return refused('shape', 'the file id is no non-empty string');
 	const record = parseFileRecord(await store.get(await fileKey(id)));
-	if (!record || record.id !== id || !authorizes(record, chat, allow)) return refused('forbidden', 'no message of a user in allow in this chat carried this file id');
+	if (!record || record.id !== id || !authorizes(record, [chat, ...Object.values(options.chats ?? {})], allow)) return refused('forbidden', 'no message of a user in allow in a configured chat carried this file id');
 	const dir = join(cache, await sha256(record.unique));
 	const cached = (found: { path: string; bytes: number }): Fetched => ({ kind: 'ok', id, path: found.path, bytes: found.bytes, cached: true });
 	const unprepared = await prepareCache(cache);

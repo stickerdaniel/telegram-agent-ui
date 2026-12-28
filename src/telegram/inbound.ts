@@ -90,7 +90,7 @@ export async function sha256(text: string): Promise<string> {
 export const FILE_PREFIX = 'fa:';
 export const fileKey = async (id: string) => `${FILE_PREFIX}${await sha256(id)}`;
 
-export const authorizes = (record: FileRecord, chat: number, allow: readonly number[]) => record.occurrences.some((occurrence) => occurrence.chat === chat && allow.includes(occurrence.sender));
+export const authorizes = (record: FileRecord, chats: readonly number[], allow: readonly number[]) => record.occurrences.some((occurrence) => chats.includes(occurrence.chat) && allow.includes(occurrence.sender));
 
 const sameOccurrence = (a: Occurrence, b: Occurrence) => a.chat === b.chat && a.message === b.message && a.edit === b.edit && a.position === b.position;
 

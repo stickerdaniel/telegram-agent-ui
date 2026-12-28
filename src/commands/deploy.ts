@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { isRecord, isString } from '../core/check.ts';
 import { fetchCall } from '../telegram/fetch.ts';
 import { type CssVars, parseTheme, themeIssue } from '../view/theme.ts';
-import { apiUrlOf, type Config, type Env, findSecret, findToken, isAccount, isZone, KEY_NAMES, readConfig, routeOrigin, writeConfigFile, writeSecrets } from './config.ts';
+import { apiUrlOf, changeConfig, type Config, type Env, findSecret, findToken, isAccount, isZone, KEY_NAMES, readConfig, routeOrigin, writeSecrets } from './config.ts';
 import { miniAppOf } from './mini-app.ts';
 import { done, failed, type Result } from './result.ts';
 import { type Context, readBodyFile, rootsOf } from './session.ts';
@@ -172,7 +172,8 @@ export async function viewDeploy(input: DeployInput, context: Context): Promise<
 			return failed({ error: 'uncertain', message: `wrangler deploy ${end}:\n${tail(deployed)}\nThe Worker may be live: run view deploy again` });
 		}
 		if (config.views.origin !== undefined && config.views.origin !== origin) context.log(`warning: the view host moves from ${config.views.origin} to ${origin}; buttons sent before open the old address`);
-		await writeConfigFile(env, { ...config, views: { origin, ...(account !== undefined ? { account } : {}), ...(route !== undefined ? { route } : {}), ...(zone !== undefined ? { zone } : {}), ...(theme ? { theme } : {}) } });
+		const views = { origin, ...(account !== undefined ? { account } : {}), ...(route !== undefined ? { route } : {}), ...(zone !== undefined ? { zone } : {}), ...(theme ? { theme } : {}) };
+		await changeConfig(env, readConfig, (now) => ({ ...now, views }));
 		const token = await findToken(env);
 		const apiUrl = apiUrlOf(env, config);
 		const setup = token ? await miniAppOf(fetchCall({ token, ...(apiUrl !== undefined ? { apiUrl } : {}) }), config, origin, config.views.origin !== origin) : undefined;

@@ -11,6 +11,7 @@ import { bindingOf } from '../core/render.ts';
 import { HOOK_REF_PREFIX, isHookRef, LIMITS, REF, VIEW_ID } from '../core/shape.ts';
 import type { Attachment, Option, Outcome, Question, TabRole, ViewClient, Warning } from '../core/types.ts';
 import { typeOf } from '../files/roots.ts';
+import { isAdmin, isChatName } from '../telegram/chats.ts';
 import { fetchFile, type FileSource } from '../telegram/fetch-file.ts';
 import { CURSOR_KEY, listen, parseCursor } from '../telegram/listen.ts';
 import { MESSAGE_PREFIX, parseStoredMessage, type StoredMessage, storedKey } from '../telegram/messages.ts';
@@ -20,7 +21,7 @@ import { parseStoredUpdate, type StoredUpdate, UPDATE_ATTEMPTS, UPDATE_PREFIX } 
 import { VIEW_TTL } from '../view/client.ts';
 import { prepareView, type TabInput } from '../view/prepare.ts';
 import { boundTabs as contextTabs, isBinding, isMediaType, isTabRole, optionTabs, sameTabs } from '../view/stored.ts';
-import { apiUrlOf, KEY_NAMES, localFilesOf } from './config.ts';
+import { apiUrlOf, changeConfig, type Config, KEY_NAMES, localFilesOf, readConfig } from './config.ts';
 import { viewDeploy } from './deploy.ts';
 import { denial, HOOK_CLIENTS, HOOK_SECONDS, notification, permissionRequest } from './hook.ts';
 import { hookInit } from './hook-init.ts';
@@ -295,6 +296,7 @@ const info = command({
 			config: where.config,
 			bot: config.bot,
 			chat: config.chat,
+			...(config.chats ? { chats: config.chats } : {}),
 			users: config.users,
 			...(apiUrl !== undefined ? { apiUrl } : {}),
 			...(localFiles !== undefined ? { localFiles } : {}),
@@ -553,7 +555,7 @@ const listenCommand = command({
 		{
 			name: 'onUpdate',
 			type: 'string',
-			description: 'A shell command that gets each update of your chat as JSON on stdin, { key, epoch, updateId, update, handled }, and exits 0 once it stored it: within 10 s for a tap, 30 s for anything else.',
+			description: 'A shell command that gets each update of your chats as JSON on stdin, { key, epoch, updateId, update, handled }, and exits 0 once it stored it: within 10 s for a tap, 30 s for anything else.',
 			cli: { label: 'cmd' },
 		},
 	],
@@ -567,6 +569,7 @@ const listenCommand = command({
 		const stopped = await listen({
 			chat,
 			target: config.chat,
+			...(config.chats ? { chats: config.chats } : {}),
 			origin: session.origin,
 			allow: config.users,
 			call,
@@ -592,7 +595,7 @@ const NO_DOWNLOAD: FileSource = {
 const fetchCommand = command({
 	name: 'fetch',
 	description:
-		'Downloads a file the user sent in the chat into a cache on this machine, by the file id that a message or update command received. Prints { id, path, bytes, cached }. A file id that no message of an allowed user carried is refused.',
+		'Downloads a file the user sent in a configured chat into a cache on this machine, by the file id that a message or update command received. Prints { id, path, bytes, cached }. A file id that no message of an allowed user carried is refused.',
 	tool: 'fetch_file',
 	params: [{ name: 'id', type: 'string', required: true, description: "Telegram's file id of the file, as a message or update command received it.", cli: { positional: true, label: 'file id' } }],
 	async run(input, context) {
@@ -600,7 +603,7 @@ const fetchCommand = command({
 		const { config, store, call } = session;
 		const localFiles = context.env.TELEGRAM_AGENT_UI_FAKE ? undefined : await localFilesOf(context.env, config);
 		const from: FileSource = localFiles !== undefined ? { localFiles } : session.download ? { download: session.download } : NO_DOWNLOAD;
-		const fetched = await fetchFile({ id: input.id, store, call, cache: join(session.where.store, 'media'), chat: config.chat, allow: config.users, from, scrub: session.scrub });
+		const fetched = await fetchFile({ id: input.id, store, call, cache: join(session.where.store, 'media'), chat: config.chat, ...(config.chats ? { chats: config.chats } : {}), allow: config.users, from, scrub: session.scrub });
 		if (fetched.kind === 'ok') return done({ id: fetched.id, path: fetched.path, bytes: fetched.bytes, cached: fetched.cached });
 		if (fetched.code === 'token') return failed({ error: 'no-config', message: `${fetched.reason}. Run init with a new token` });
 		return failed({ error: 'refused', code: fetched.code, message: fetched.reason });
@@ -624,6 +627,36 @@ const reactCommand = command({
 		const session = await openSession(context);
 		const set = await react(session.call, session.config.chat, input.message, input.emoji);
 		return set.kind === 'ok' ? done({ message: input.message, emoji: input.emoji ?? null }) : telegramFailure(set, 'run react again, which changes nothing if the reaction is set');
+	},
+});
+
+function refuseTaken(config: Config, name: string, id: number): void {
+	const known = Object.entries(config.chats ?? {});
+	if (known.some(([taken]) => taken === name)) throw new Failed({ error: 'refused', code: 'conflict', message: `the name ${name} is taken` });
+	const holder = id === config.chat ? 'chat' : known.find(([, taken]) => taken === id)?.[0];
+	if (holder !== undefined) throw new Failed({ error: 'refused', code: 'conflict', message: `the config has chat ${id} as ${holder}` });
+}
+
+const chatAdd = command({
+	name: 'chat add',
+	description: 'Adds a chat for listen and fetch. The bot must be an admin there.',
+	params: [
+		{ name: 'name', type: 'string', required: true, description: 'The name its messages carry.', cli: { positional: true } },
+		{ name: 'id', type: 'integer', required: true, description: 'The chat id.', cli: { positional: true, label: 'chat id' } },
+	],
+	async run({ name, id }, context) {
+		if (!isChatName(name)) return failed({ error: 'usage', message: 'a name is 1 to 32 characters of a-z, 0-9 and -, with a letter first' });
+		if (context.env.TELEGRAM_AGENT_UI_FAKE) return failed({ error: 'usage', message: 'unset TELEGRAM_AGENT_UI_FAKE to add a chat' });
+		const { call, config } = await openSession(context);
+		refuseTaken(config, name, id);
+		const found = await isAdmin(call, id, config.bot.id);
+		if (found.kind !== 'ok') return telegramFailure(found, 'run chat add again');
+		if (!found.admin) return failed({ error: 'refused', code: 'chat', message: `a person must make @${config.bot.username} an admin of chat ${id}` });
+		const { chats } = await changeConfig(context.env, readConfig, (now) => {
+			refuseTaken(now, name, id);
+			return { ...now, chats: { ...now.chats, [name]: id } };
+		});
+		return done({ chats, next: 'Restart telegram-agent-ui listen' });
 	},
 });
 
@@ -894,6 +927,7 @@ export const commands: readonly Command[] = [
 	listenCommand,
 	fetchCommand,
 	reactCommand,
+	chatAdd,
 	topicCreate,
 	topicIconsCommand,
 	topicIcon,

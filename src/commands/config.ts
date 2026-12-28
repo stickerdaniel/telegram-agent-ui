@@ -5,6 +5,8 @@ import { arrayOf, isInt, isRecord, isString } from '../core/check.ts';
 import { parseLabels } from '../core/labels.ts';
 import { isOrigin } from '../core/shape.ts';
 import type { Labels } from '../core/types.ts';
+import { fileStore } from '../store/file.ts';
+import { type Chats, parseChats } from '../telegram/chats.ts';
 import { CLOUD_API } from '../telegram/fetch.ts';
 import { type CssVars, parseTheme } from '../view/theme.ts';
 import { Failed } from './result.ts';
@@ -15,6 +17,7 @@ export type Config = {
 	v: 1;
 	bot: { id: number; username: string };
 	chat: number;
+	chats?: Chats;
 	users: number[];
 	labels: Partial<Labels>;
 	publishRoots: string[];
@@ -70,6 +73,8 @@ export function parseConfig(value: unknown): Config | undefined {
 	if (!isRecord(bot) || !isInt(bot.id) || !isString(bot.username) || !isInt(chat) || !arrayOf(isInt)(users) || !arrayOf(isString)(publishRoots)) return undefined;
 	if (apiUrl !== undefined && !isHttpUrl(apiUrl)) return undefined;
 	if (localFiles !== undefined && !(isString(localFiles) && isAbsolute(localFiles))) return undefined;
+	const chats = value.chats === undefined ? undefined : parseChats(value.chats, chat);
+	if (value.chats !== undefined && !chats) return undefined;
 	const parsedViews = parseViews(views);
 	const labels = parseLabels(value.labels);
 	if (!labels || !parsedViews) return undefined;
@@ -77,6 +82,7 @@ export function parseConfig(value: unknown): Config | undefined {
 		v: 1,
 		bot: { id: bot.id, username: bot.username },
 		chat,
+		...(chats ? { chats } : {}),
 		users: [...users],
 		labels,
 		publishRoots: [...publishRoots],
@@ -171,6 +177,14 @@ export async function writeConfigFile(env: Env, config: Config): Promise<void> {
 	await mkdir(where.config, { recursive: true, mode: 0o700 });
 	await chmod(where.config, 0o700);
 	await writeAtomic(where.configFile, `${JSON.stringify(config, null, '\t')}\n`, 0o600);
+}
+
+export function changeConfig<C extends Config | undefined>(env: Env, read: (env: Env) => Promise<C>, change: (now: C) => Config): Promise<Config> {
+	return fileStore(paths(env).config).lock('config', async () => {
+		const config = change(await read(env));
+		await writeConfigFile(env, config);
+		return config;
+	});
 }
 
 export async function writeConfig(env: Env, config: Config, token: string): Promise<void> {

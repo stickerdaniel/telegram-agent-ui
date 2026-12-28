@@ -17,7 +17,7 @@ import { fileStore } from '../store/file.ts';
 import { memoryStore } from '../store/memory.ts';
 import { type FakeBotApi, fakeBotApi, TOKEN } from './fake-server.ts';
 import { fetchCall } from './fetch.ts';
-import { type Inbound, KEEP_CLOSED, LISTEN, listen, type ListenOptions, parseCursor, POLL_TIMEOUT, type Stopped } from './listen.ts';
+import { type Inbound, type InboundUpdate, KEEP_CLOSED, LISTEN, listen, type ListenOptions, parseCursor, POLL_TIMEOUT, type Stopped } from './listen.ts';
 import { parseStoredMessage } from './messages.ts';
 
 PACING.interval = 0;
@@ -42,7 +42,7 @@ async function until(check: () => boolean | Promise<boolean>, what: string, ms =
 function start(
 	options: {
 		store?: Store;
-		extra?: Partial<Pick<ListenOptions, 'now' | 'push'>>;
+		extra?: Partial<Pick<ListenOptions, 'now' | 'push' | 'allow' | 'chats' | 'onUpdate'>>;
 		messages?: Inbound[];
 		onMessage?: (message: Inbound) => Promise<void>;
 		server?: FakeBotApi;
@@ -488,6 +488,81 @@ test('an ignored message from an allowed user reaches onMessage with the ref of 
 		{ kind: 'message', message: 1004, by: { id: 111, name: 'Dana' }, text: 'plain words', files: [] },
 	]);
 	expect(parseQuestion(await store.get('q:q1'))).toMatchObject({ status: 'open' });
+});
+
+const WEB = { id: -4000, type: 'group', title: 'Web' };
+const PRIVATE = { id: 111, type: 'private', first_name: 'Dana' };
+const DANA = { id: 111, is_bot: false, first_name: 'Dana' };
+
+test('a message, an edit, a tap and a reaction of a named chat reach onUpdate with their own chat id, and an unknown group and a stranger are refused', async () => {
+	const updates: InboundUpdate[] = [];
+	const { server, store } = start({ extra: { chats: { web: WEB.id }, onUpdate: async (update) => void updates.push(update) } });
+	await server.waitFor('getUpdates');
+	const pushed = [
+		server.push({ message: { message_id: 600, from: DANA, chat: WEB, date: 1, text: 'to the web chat' } }),
+		server.push({ edited_message: { message_id: 600, from: DANA, chat: WEB, date: 1, edit_date: 2, text: 'edited' } }),
+		server.push({ callback_query: { id: 'cq-web', from: DANA, chat_instance: '1', data: 'desk:draft:7', message: { message_id: 601, date: 1, chat: WEB } } }),
+		server.push({ message_reaction: { chat: WEB, message_id: 600, user: DANA, date: 3, old_reaction: [], new_reaction: [{ type: 'emoji', emoji: '👍' }] } }),
+		server.push({ message: { message_id: 602, from: DANA, chat: PRIVATE, date: 1, text: 'to the home chat' } }),
+	];
+	server.push({ message: { message_id: 603, from: DANA, chat: { ...WEB, id: -4001 }, date: 1, text: 'from an unknown group' } });
+	const last = server.push({ message: { message_id: 604, from: { ...DANA, id: 999 }, chat: WEB, date: 1, text: 'from a stranger' } });
+	await cursorAfter(store, last.update_id);
+	await until(() => updates.length === pushed.length, 'the admitted updates');
+	const chatOf = ({ update }: InboundUpdate) => (update.message ?? update.edited_message ?? update.callback_query?.message ?? update.message_reaction)?.chat.id;
+	const byId = (a: InboundUpdate, b: InboundUpdate) => a.updateId - b.updateId;
+	expect([...updates].sort(byId).map((update) => [update.updateId, chatOf(update)])).toEqual(pushed.map(({ update_id: id }, index) => [id, index < 4 ? WEB.id : 111]));
+	expect(parseCursor(await store.get('cursor'))?.refused).toBe(2);
+});
+
+test('an onMessage item of a named chat carries its name, stays apart from a home message of the same id and takes no ref of a home question', async () => {
+	const messages: Inbound[] = [];
+	let release = () => {};
+	const gate = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+	const { server, chat, store } = start({
+		extra: { chats: { web: WEB.id }, allow: [111, 112] },
+		onMessage: async (item) => {
+			await gate;
+			messages.push(item);
+		},
+	});
+	await chat.send(SPEC, { ref: 'q1' });
+	await server.waitFor('getUpdates');
+	server.push({ message: { message_id: 1500, from: DANA, chat: PRIVATE, date: 1, text: 'home' } });
+	server.push({ message: { message_id: 1500, from: DANA, chat: WEB, date: 1, text: 'web', reply_to_message: { message_id: 1001, date: 1, chat: WEB } } });
+	server.push({ message: { message_id: 1501, from: DANA, chat: WEB, date: 1, text: 'news', forward_origin: { type: 'hidden_user', sender_user_name: 'A', date: 1 } } });
+	const last = server.push({ message_reaction: { chat: WEB, message_id: 1001, user: DANA, date: 3, old_reaction: [], new_reaction: [{ type: 'emoji', emoji: '👍' }] } });
+	await cursorAfter(store, last.update_id);
+	release();
+	await until(async () => (await store.list('in:')).length === 0, 'the delivered items');
+	expect(messages).toEqual([
+		{ kind: 'message', message: 1500, by: { id: 111, name: 'Dana' }, text: 'home', files: [] },
+		{ kind: 'message', chat: 'web', message: 1500, by: { id: 111 }, text: 'web', replyTo: 1001, files: [] },
+		{ kind: 'forward', chat: 'web', message: 1501, by: { id: 111 }, forwarded: { origin: { type: 'hidden_user', sender_user_name: 'A', date: 1 }, text: 'news', links: [], files: [] } },
+		{ kind: 'reaction', chat: 'web', message: 1001, by: { id: 111 }, emoji: ['👍'] },
+	]);
+});
+
+test('an item that waits for a restart carries the name its chat has then, and its chat id once it has no name', async () => {
+	const store = memoryStore();
+	const push = (server: FakeBotApi, id: number, chat: number) => server.push({ message: { message_id: id, from: DANA, chat: { ...WEB, id: chat }, date: 1, text: 'waiting' } });
+	const first = start({ store, extra: { chats: { web: -4000, docs: -4001 } }, onMessage: async () => Promise.reject(new Error('consumer unavailable')) });
+	await first.server.waitFor('getUpdates');
+	push(first.server, 600, -4000);
+	await cursorAfter(store, push(first.server, 601, -4001).update_id);
+	await first.stop();
+
+	const messages: Inbound[] = [];
+	const second = start({ store, extra: { chats: { site: -4000, web: -5000 } }, messages });
+	await until(async () => (await store.list('in:')).length === 0, 'the delivered items');
+	expect(messages).toMatchObject([{ message: 600, chat: 'site' }, { message: 601, chat: -4001 }]);
+	await second.stop();
+});
+
+test('listen refuses chats that name the target or one id twice', async () => {
+	for (const chats of [{ web: 111 }, { web: -4000, docs: -4000 }]) await expect(start({ extra: { chats } }).stop()).rejects.toThrow(ShapeError);
 });
 
 test('a message whose onMessage fails stays stored after the cursor moved, gets 5 attempts, and reaches the consumer after a restart', async () => {
