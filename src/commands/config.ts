@@ -62,7 +62,7 @@ export function paths(env: Env) {
 	const home = env.HOME || homedir();
 	const config = join(env.XDG_CONFIG_HOME || join(home, '.config'), 'telegram-agent-ui');
 	const data = join(env.XDG_DATA_HOME || join(home, '.local', 'share'), 'telegram-agent-ui');
-	return { config, data, configFile: join(config, 'config.json'), envFile: join(config, '.env'), store: (bot: number) => join(data, String(bot)) };
+	return { config, configFile: join(config, 'config.json'), envFile: join(config, '.env'), store: (bot: number) => join(data, String(bot)) };
 }
 
 const isHttpUrl = (value: unknown): value is string => isString(value) && URL.canParse(value) && /^https?:$/.test(new URL(value).protocol);
@@ -180,7 +180,7 @@ export async function writeConfigFile(env: Env, config: Config): Promise<void> {
 }
 
 export function changeConfig<C extends Config | undefined>(env: Env, read: (env: Env) => Promise<C>, change: (now: C) => Config): Promise<Config> {
-	return fileStore(paths(env).data).lock('config', async () => {
+	return fileStore(paths(env).config).lock('config', async () => {
 		const config = change(await read(env));
 		await writeConfigFile(env, config);
 		return config;
