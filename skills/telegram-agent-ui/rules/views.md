@@ -34,12 +34,12 @@ EOF
 
 ## Each option repeats its tab's label
 
-A pick between variants has one tab per variant. Each option carries the label of its tab, so a tap opens the view on that tab.
+A pick between variants has one tab per variant, with the role `option` and one `recommended`. Each option carries the label of its tab, so a tap opens the view on that tab. The view adds the letters.
 
 **Incorrect:**
 
 ```sh
-telegram-agent-ui view put --tab 'Layout 1' mocks/compact.html --tab 'Layout 2' mocks/wide.html
+telegram-agent-ui view put --tab 'A: Compact' mocks/compact.html --tab 'B: Wide' mocks/wide.html
 telegram-agent-ui ask --view <id> -o Compact -o Wide --strict - <<'EOF'
 Which layout should the settings page keep?
 EOF
@@ -48,7 +48,9 @@ EOF
 **Correct:**
 
 ```sh
-telegram-agent-ui view put --tab Compact mocks/compact.html --tab Wide mocks/wide.html
+telegram-agent-ui view put \
+  --tab-json '{"label":"Compact","file":"mocks/compact.html","role":"option"}' \
+  --tab-json '{"label":"Wide","file":"mocks/wide.html","role":"option","recommended":true}'
 telegram-agent-ui ask --view <id> -o Compact -o Wide --strict - <<'EOF'
 Which layout should the settings page keep?
 EOF

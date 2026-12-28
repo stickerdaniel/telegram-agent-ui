@@ -149,16 +149,25 @@ async function tabsOf(views: ViewClient, view: string): Promise<{ tabs: string[]
 
 const named = (labels: string[]) => labels.map((label) => `"${label}"`).join(', ');
 
-/** The warning for options that match no tab of a view with several, unless every tab only shows something. */
-const optionsWarning = ({ tabs, options }: { tabs: string[]; options?: string[] }, asked: Option[]): Warning[] =>
-	tabs.length < 2 || options?.length === 0 || asked.some((option) => option.tab !== undefined)
-		? []
-		: [
-				{
-					code: 'options-not-tabs',
-					message: `no option is a tab of the view, and its tabs are ${named(tabs)}. A view holds one decision: its options carry the labels of its tabs, and a tab that only shows something has the role comparison. Ask each further decision as a question of its own, with a view of its own`,
-				},
-			];
+/** The warning for options that match no tab of a view with several, unless every tab only shows something, and for a pick between tabs without roles. */
+function optionsWarning({ tabs, options }: { tabs: string[]; options?: string[] }, asked: Option[]): Warning[] {
+	if (tabs.length < 2 || options?.length === 0) return [];
+	if (asked.every((option) => option.tab === undefined))
+		return [
+			{
+				code: 'options-not-tabs',
+				message: `no option is a tab of the view, and its tabs are ${named(tabs)}. A view holds one decision: its options carry the labels of its tabs, and a tab that only shows something has the role comparison. Ask each further decision as a question of its own, with a view of its own`,
+			},
+		];
+	if (options === undefined)
+		return [
+			{
+				code: 'tabs-without-roles',
+				message: `the tabs ${named(tabs)} have no role, so the view shows no letters and marks no recommended option. Publish the view again with the role option or comparison on every tab and recommended on the option you recommend, with --tab-json on the CLI. The view adds the letters A, B, C: a label holds the name alone`,
+			},
+		];
+	return [];
+}
 
 const boundTabs = (question: Question): string[] => (question.spec.answer.type === 'choice' ? question.spec.answer.options.flatMap((option) => (option.tab === option.label ? [option.label] : [])) : []);
 
@@ -425,7 +434,7 @@ const ask = command({
 				]
 			: given.filter(isOptionInput).map((item) => (isString(item) ? { label: item } : { label: item.label, ...(item.tab !== undefined ? { tab: item.tab } : {}) }));
 		if (input.recommend !== undefined && !entries.some((entry) => entry.label === input.recommend)) return failed({ error: 'usage', message: `--recommend names one of the options, and "${input.recommend}" is none` });
-		const shown = !held && !inView && kind === 'choice' && input.view !== undefined && !input.dryRun ? await tabsOf(viewsOf(session), input.view) : undefined;
+		const shown = !held && kind === 'choice' && input.view !== undefined && !input.dryRun ? await tabsOf(viewsOf(session), input.view) : undefined;
 		const tabs = held ? boundTabs(held) : inView ? entries.map((entry) => entry.label) : (shown?.tabs ?? []);
 		const options = entries.map((entry) => ({ ...entry, ...(entry.tab === undefined && tabs.includes(entry.label) ? { tab: entry.label } : {}), ...(entry.label === input.recommend ? { recommended: true as const } : {}) }));
 		const unmatched = shown ? optionsWarning(shown, options) : [];
