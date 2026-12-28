@@ -6,6 +6,7 @@ import type { PreparedView, Publishable, StoredContent, StoredView, TabRole } fr
 import { FileRefused, type FileRefusal, openPublishable, typeOf } from '../files/roots.ts';
 import { downloadAll, type Fetch } from './download.ts';
 import { type Attribute, htmlAttributes, type ImageRef, markdownImages } from './images.ts';
+import { imageSize, orderIssue } from './sizes.ts';
 import { isMediaType, type MediaEntry, type MediaType, mediaIssue, rolesIssue, sniff, VIEW_LIMITS, viewIssue } from './stored.ts';
 
 export type ViewInput = { title?: string; tabs: TabInput[] };
@@ -26,6 +27,7 @@ const KINDS: Record<string, 'markdown' | 'diff' | 'page'> = { '.md': 'markdown',
 const SOURCES = new Set(['src', 'poster']);
 const isShown = ({ element, container }: Attribute) => element === 'img' || element === 'video' || (element === 'source' && (container === 'video' || container === 'picture'));
 const SOURCE_SET = 'srcset';
+const HEAD_CHARS = 1 << 18;
 const ADDRESSES = new Set(['href', 'xlink:href', 'src', 'action', 'formaction', 'data']);
 const HANDLER = /^on[a-z]+$/;
 
@@ -183,6 +185,8 @@ export async function prepareView(input: ViewInput, options: { roots: string[]; 
 			if (!media[index]?.type.startsWith('image/')) return refused(`the Markdown image ${ref} is a video: a Markdown tab shows png, jpg, jpeg, webp and gif images`);
 			map.set(ref, index);
 		}
+		const issue = disordered(label, refs.map((ref) => media[map.get(ref) ?? -1]?.bytes));
+		if (issue) return issue;
 		return map.size > 0 ? { markdown: text, media: Object.fromEntries(map) } : { markdown: text };
 	}
 
@@ -199,7 +203,21 @@ export async function prepareView(input: ViewInput, options: { roots: string[]; 
 		const refs = attributes
 			.filter((attribute) => SOURCES.has(attribute.name) && (!isRemote(attribute.value.trim()) || (isShown(attribute) && !attribute.scripted)))
 			.map(({ start, end, value, scripted }) => ({ start, end, ref: value.trim(), scripted }));
-		return resolveImages(text, base, label, refs);
+		const resolved = await resolveImages(text, base, label, refs);
+		return 'kind' in resolved ? resolved : (disordered(label, shownIn(resolved.text)) ?? resolved);
+	}
+
+	const shownIn = (page: string) =>
+		htmlAttributes(page)
+			.filter(({ element, name, scripted }) => element === 'img' && name === 'src' && !scripted)
+			.map(({ value }) => {
+				const [, index, data] = /^\s*(?:media:(\d+)$|data:image\/[^,]*;base64,(.*))/is.exec(value) ?? [];
+				return data === undefined ? media[Number(index)]?.bytes : Buffer.from(data.slice(0, HEAD_CHARS), 'base64');
+			});
+
+	function disordered(label: string, shown: readonly (Uint8Array | undefined)[]): FileRefusal | undefined {
+		const order = orderIssue(shown.flatMap((bytes) => (bytes && imageSize(bytes)) ?? []));
+		return order === undefined ? undefined : refused(`tab "${label}": ${order}`);
 	}
 
 	const pageContent = (page: string): StoredContent => ({ page, ...(options.raw ? { raw: true } : {}), ...(options.script ? { script: true } : {}) });
@@ -229,7 +247,7 @@ export async function prepareView(input: ViewInput, options: { roots: string[]; 
 			if (typeof index !== 'number') return index;
 			gallery.push({ media: index, type: media[index]?.type ?? '', ...(item.caption !== undefined ? { caption: item.caption } : {}) });
 		}
-		return { gallery };
+		return disordered(label, gallery.map((item) => media[item.media]?.bytes)) ?? { gallery };
 	}
 
 	try {

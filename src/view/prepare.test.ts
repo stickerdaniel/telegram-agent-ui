@@ -1,6 +1,10 @@
 import { expect, jest, test } from 'bun:test';
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { MEDIA } from './fixtures.ts';
 import { type ContentInput, prepareView } from './prepare.ts';
+import { sniff } from './stored.ts';
 
 type Answer = (request: Request, init: { signal: AbortSignal }) => Response | Promise<Response>;
 
@@ -185,4 +189,53 @@ test('a redirect is followed to https alone, and no request carries a cookie or 
 	expect(urls().filter((url) => !url.startsWith('https://') || url.includes('pass'))).toEqual([]);
 	expect(requests.flatMap((request) => ['Cookie', 'Authorization'].filter((name) => request.headers.has(name)))).toEqual([]);
 	expect(requests.every((request) => request.redirect === 'manual')).toBe(true);
+});
+
+const PHONES = {
+	'390 x 844 PNG': 'iVBORw0KGgoAAAANSUhEUgAAAYYAAANMCAIAAADXDp1J',
+	'390 x 844 GIF': 'R0lGODdhhgFMA4AA',
+	'390 x 844 JPEG': '/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////2wBDAf//////////////////////////////////////////////////////////////////////////////////////wAARCANMAYYDASIAAhEBAxEB/8QA',
+	'780 x 1688 WebP': 'UklGRngJAABXRUJQVlA4IGwJAAAQGwGdASoMA5gG',
+	'780 x 1688 lossless WebP': 'UklGRlwAAABXRUJQVlA4TE8AAAAvC8OlAQdQilKUov8BAUnS//9hRP8z/vOf//znP//5z3/+85///Oc///nPf/7zn//85z//+c9//vOf//znP//5z3/+85///Oc///nP/60AAA==',
+	'1170 x 2532 extended WebP': 'UklGRloVAABXRUJQVlA4WAoAAAAIAAAAkQQA4wkA',
+};
+const DESKTOP = 'UklGRloAAABXRUJQVlA4TE0AAAAvn8XgAAdQilKUov8BAUnS//9kRP8z/vOf//znP//5z3/+85///Oc///nPf/7zn//85z//+c9//vOf//znP//5z3/+85///Oc///l/PQA=';
+const LONG_DESKTOP = 'iVBORw0KGgoAAAANSUhEUgAABaAAAAu4CAIAAACYeIg0';
+const picture = (base64: string) => {
+	const bytes = Uint8Array.from(Buffer.from(base64, 'base64'));
+	return { bytes, src: `data:${sniff(bytes)};base64,${base64}` };
+};
+const pageOf = (...pictures: string[]) => ({ page: pictures.map((base64) => `<figure><img alt="" src="${picture(base64).src}"></figure>`).join('') });
+
+test.each(Object.entries(PHONES))('a page with a phone picture of %s before a desktop picture is refused, and the other order goes up', async (name, phone) => {
+	const { put } = site({});
+	for (const desktop of [DESKTOP, LONG_DESKTOP]) {
+		const reason = await reasonOf(put({ A: pageOf(desktop, phone), B: pageOf(phone, desktop) }));
+		expect(reason).toStartWith('tab "B": ');
+		expect(reason).toContain(name.split(' ').slice(0, 3).join(' '));
+		expect(reason).toEndWith('Put the desktop pictures first and the phone pictures after them');
+		expect((await put({ A: pageOf(desktop, phone, desktop, phone), B: pageOf(phone, phone), C: pageOf(desktop) })).kind).toBe('ok');
+	}
+});
+
+test('a gallery and a Markdown document with a phone picture first are refused too', async () => {
+	const answers = { '/phone.webp': typed('image/webp', picture(PHONES['780 x 1688 WebP']).bytes), '/desktop.webp': typed('image/webp', picture(DESKTOP).bytes) };
+	const document = (...names: string[]) => ({ markdown: names.map((name) => `![](${SITE}/${name}.webp)`).join('\n\n') });
+	expect(await reasonOf(site(answers).put({ Doc: document('phone', 'desktop') }))).toStartWith('tab "Doc": a phone picture (780 x 1688)');
+	expect((await site(answers).put({ Doc: document('desktop', 'phone') })).kind).toBe('ok');
+
+	const dir = realpathSync(mkdtempSync(join(tmpdir(), 'order-')));
+	try {
+		const save = (name: string, base64: string) => {
+			const path = join(dir, name);
+			writeFileSync(path, picture(base64).bytes);
+			return { path };
+		};
+		const [phone, desktop] = [save('phone.webp', PHONES['780 x 1688 WebP']), save('desktop.webp', DESKTOP)];
+		const gallery = (...items: { path: string }[]) => prepareView({ tabs: [{ label: 'Shots', content: { gallery: items } }] }, { roots: [dir] });
+		expect(await reasonOf(gallery(phone, desktop))).toStartWith('tab "Shots": a phone picture (780 x 1688)');
+		expect((await gallery(desktop, phone)).kind).toBe('ok');
+	} finally {
+		rmSync(dir, { recursive: true });
+	}
 });
