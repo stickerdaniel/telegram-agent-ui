@@ -193,12 +193,14 @@ test('a rejected token stops the listener, at the start and in handle', async ()
 
 	const { server, chat, running, store } = start();
 	await chat.send(SPEC, { ref: 'q1' });
-	await server.waitFor('getUpdates');
+	await longPoll(server);
+	const polls = server.calls('getUpdates').length;
 	server.revoke();
 	server.tap(1001, 0);
 	expect(await running).toMatchObject({ reason: 'token' });
 	expect(await store.get('listener')).toMatchObject({ stopped: 'token' });
 	expect(parseQuestion(await store.get('q:q1'))).toMatchObject({ status: 'answered' });
+	expect(server.calls('getUpdates')).toHaveLength(polls);
 });
 
 test('the start flush renews an answer whose deliveries were spent', async () => {
