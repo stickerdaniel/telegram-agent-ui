@@ -18,6 +18,7 @@ const { createViewHandler, verifyLaunchData } = await import('telegram-agent-ui/
 const { readPublishable } = await import('telegram-agent-ui/files');
 const { prepareView, viewClient } = await import('telegram-agent-ui/view');
 const { default: worker } = await import('telegram-agent-ui/worker');
+const { labelImage, parseLabel } = await import('telegram-agent-ui/label');
 const mcp = await import('telegram-agent-ui/mcp');
 const { Client, InMemoryTransport } = await import('@modelcontextprotocol/client');
 const { StdioClientTransport } = await import('@modelcontextprotocol/client/stdio');
@@ -83,6 +84,11 @@ bot.use(grammyHandler(hosted));
 await bot.handleUpdate(tap('node3', asked.sent.message));
 assert.equal((await hosted.get('node3')).status, 'answered');
 server.close();
+
+const pixel = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4+vX7fwAJTAPLPvkWdwAAAABJRU5ErkJggg==', 'base64');
+const band = Buffer.from(await labelImage(pixel, parseLabel('After: Header')));
+assert.equal(band.toString('latin1', 1, 4), 'PNG');
+assert.ok(band.readUInt32BE(16) > 100 && band.readUInt32BE(20) > 1);
 
 const pair = await crypto.subtle.generateKey({ name: 'Ed25519' }, true, ['sign', 'verify']);
 const publicKey = Buffer.from(await crypto.subtle.exportKey('raw', pair.publicKey)).toString('hex');
@@ -208,4 +214,4 @@ assert.equal((await stdio.callTool({ name: 'fetch_file', arguments: { id: 'BQACA
 await stdio.close();
 rmSync(root, { recursive: true, force: true });
 
-console.log(`node ${process.version}: 12 entries import and run, and so do the bin, its supervisor and its MCP server`);
+console.log(`node ${process.version}: 13 entries import and run, and so do the bin, its supervisor and its MCP server`);

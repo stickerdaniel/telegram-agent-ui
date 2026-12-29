@@ -11,6 +11,7 @@ import type { Store } from '../core/types.ts';
 import { fileStore } from '../store/file.ts';
 import { type FakeBotApi, fakeBotApi, GROUP, TOKEN } from '../telegram/fake-server.ts';
 import { CLIP } from '../fixtures.ts';
+import { decoded, photo, picture } from '../label/fixtures.ts';
 import { MEDIA } from '../view/fixtures.ts';
 
 setDefaultTimeout(240_000);
@@ -383,6 +384,61 @@ test('send and ask with --file send each file as a reply to the body, after the 
 	const calls = at.server.received.length;
 	expect(await run(at, ['send', '--dry-run', '--file', 'a.png', 'm.md'])).toMatchObject({ code: 0, out: { dryRun: true, files: [join(realpathSync(at.work), 'a.png')] } });
 	expect(at.server.received).toHaveLength(calls);
+});
+
+test('send and ask with --label put a band below each picture, in the order of the files', async () => {
+	const at = await machine();
+	for (const [name, shade] of [['before.png', 10], ['after.png', 20], ['wide.png', 30]] as const) writeFileSync(join(at.work, name), picture(300, 200, () => [shade, shade, shade]));
+	const shown = () =>
+		at.server.received
+			.flatMap((call) => call.files)
+			.map(({ type, bytes }) => {
+				const { width, height, at: pixel, corner } = decoded(bytes);
+				return [type, width, height > 200, pixel(0, 0), pixel(299, 199), corner];
+			});
+	const labelled = ['--file', 'before.png', '--label', 'Before: Header', '--file', 'after.png', '--label', 'After', '--file', 'wide.png', '--label', 'B: Wide'];
+	const body = file(at, 'm.md', 'The header, before and after.');
+	const three = [
+		['image/png', 300, true, '#0A0A0A', '#0A0A0A', '#5F6368'],
+		['image/png', 300, true, '#141414', '#141414', '#1E8E3E'],
+		['image/png', 300, true, '#1E1E1E', '#1E1E1E', '#E8710A'],
+	];
+	expect(await run(at, ['send', '--dry-run', ...labelled, body])).toMatchObject({ code: 0, out: { dryRun: true } });
+	expect(at.server.received).toEqual([]);
+	expect(await run(at, ['send', ...labelled, body])).toMatchObject({ code: 0, out: { message: 1001, files: [1002, 1003, 1004] } });
+	expect(at.server.received.map((call) => call.method)).toEqual(['sendRichMessage', 'sendMediaGroup']);
+	expect(shown()).toEqual(three);
+
+	await at.store.set('listener', { v: 1, heartbeat: Date.now() });
+	const ask = ['ask', '--yes-no', '--ref', 'ship1', '--file', 'wide.png', '--label', 'A: Wide', file(at, 'q.md', 'Ship it?')];
+	expect(await run(at, ask)).toMatchObject({ code: 0, out: { ref: 'ship1', status: 'pending' } });
+	expect(await run(at, ask)).toMatchObject({ code: 0, out: { ref: 'ship1', status: 'pending' } });
+	expect(at.server.calls('sendPhoto')).toHaveLength(1);
+	expect(shown().slice(3)).toEqual([['image/png', 300, true, '#1E1E1E', '#1E1E1E', '#1A73E8']]);
+});
+
+test('labels that do not fit the files are refused before anything is sent, also with --dry-run', async () => {
+	const at = await machine();
+	for (const name of ['a.png', 'b.png']) writeFileSync(join(at.work, name), picture(300, 200));
+	writeFileSync(join(at.work, 'c.webp'), photo('webp'));
+	copyFileSync(CLIP, join(at.work, 'run.mp4'));
+	await at.store.set('listener', { v: 1, heartbeat: Date.now() });
+	const body = file(at, 'm.md', 'Which one?');
+	const cases = [
+		[['--file', 'a.png', '--file', 'b.png', '--label', 'A'], EXIT.usage, '2 files came with 1 labels'],
+		[['--file', 'a.png', '--label', 'A', '--label', 'B'], EXIT.usage, '1 files came with 2 labels'],
+		[['--label', 'A'], EXIT.usage, '0 files came with 1 labels'],
+		[['--file', 'a.png', '--file', './a.png', '--label', 'A', '--label', 'B'], EXIT.usage, 'a.png is named twice'],
+		[['--file', 'run.mp4', '--label', 'A'], EXIT.usage, 'run.mp4 is none'],
+		[['--file', 'a.png', '--label', 'A:Compact'], EXIT.refused, 'has a ":" in its tag'],
+		[['--file', 'a.png', '--file', 'c.webp', '--label', 'A', '--label', 'B'], EXIT.refused, 'c.webp: a label goes below a PNG or JPEG picture, and this file is neither: convert it to .png first'],
+	] as const;
+	for (const [args, code, message] of cases) {
+		for (const command of [['send'], ['send', '--dry-run'], ['ask', '--yes-no']]) {
+			expect(await run(at, [...command, ...args, body]), [...command, ...args].join(' ')).toMatchObject({ code, out: { message: expect.stringContaining(message) } });
+		}
+	}
+	expect(at.server.received).toEqual([]);
 });
 
 test('a file outside the roots or with a secret name is refused before the body, and a files step the server refuses exits 4', async () => {

@@ -8,6 +8,7 @@ import { Client } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { writeConfig } from '../commands/config.ts';
 import { CLIP } from '../fixtures.ts';
+import { picture } from '../label/fixtures.ts';
 import { fakeBotApi, GROUP, TOKEN } from '../telegram/fake-server.ts';
 
 setDefaultTimeout(240_000);
@@ -66,12 +67,16 @@ test('the packed tarball, installed into an empty directory, serves the tools, a
 
 	const bin = join(consumer, 'node_modules', 'telegram-agent-ui', 'dist', 'cli', 'bin.js');
 	const env = { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: root, TELEGRAM_AGENT_UI_FAKE: join(root, 'fake') };
-	const client = await connect({ command: 'node', args: [bin, 'mcp'], cwd: consumer, env });
+	const client = await connect({ command: 'node', args: [bin, 'mcp'], cwd: consumer, env }, [consumer]);
 	const { tools } = await client.listTools();
 	expect(tools.map((tool) => tool.name)).toEqual(['get_status', 'send_message', 'edit_message', 'ask_question', 'get_answer', 'close_question', 'delete_messages', 'publish_view', 'fetch_file']);
 	const ask = tools.find((tool) => tool.name === 'ask_question');
 	expect(tools.find((tool) => tool.name === 'publish_view')?.inputSchema.properties).toHaveProperty('tabs.items.required', ['label', 'file']);
-	expect(Object.keys(ask?.inputSchema.properties ?? {})).toEqual(['answer', 'options', 'recommend', 'once', 'decider', 'files', 'view', 'answerIn', 'chat', 'home', 'topic', 'replyTo', 'meta', 'ref', 'strict', 'dryRun', 'body', 'bodyFile']);
+	expect(Object.keys(ask?.inputSchema.properties ?? {})).toEqual(['answer', 'options', 'recommend', 'once', 'decider', 'files', 'labels', 'view', 'answerIn', 'chat', 'home', 'topic', 'replyTo', 'meta', 'ref', 'strict', 'dryRun', 'body', 'bodyFile']);
+
+	const shot = join(consumer, 'shot.png');
+	writeFileSync(shot, picture(300, 200));
+	expect(json(await client.callTool({ name: 'send_message', arguments: { files: [shot], labels: ['After: Header'], body: 'The header.', dryRun: true } }))).toMatchObject({ dryRun: true });
 
 	const asked = json(await client.callTool({ name: 'ask_question', arguments: { answer: 'choice', options: ['Merge', 'Wait'], body: 'Merge `fix/lock` now?', strict: true } }));
 	expect(asked).toMatchObject({ status: 'pending', next: 'wait' });
