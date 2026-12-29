@@ -51,7 +51,7 @@ export type Question = {
 	| { status: 'closed'; sent?: Sent; resolved?: Body; answer?: Answer; by?: User; answeredAt?: number; previous?: Answer }
 );
 
-export type CallResponse = { ok: true; result: unknown } | { ok: false; status: number; description: string; retryAfter?: number } | { noAnswer: true };
+export type CallResponse = { ok: true; result: unknown } | { ok: false; status: number; description: string; retryAfter?: number; migratedTo?: number } | { noAnswer: true };
 export type CallClass = { kind: 'ok'; result: unknown } | { kind: 'unchanged' } | { kind: 'refused'; code: 'server' | 'token'; reason: string } | { kind: 'retry'; at?: number } | { kind: 'uncertain' };
 
 export type QuestionEvent =
