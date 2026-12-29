@@ -85,11 +85,11 @@ EOF
 
 - Every `ask` carries `--strict`. A refusal names the warning: fix it and ask again.
 - A status line keeps the Sent that `send --silent` printed, and each step runs `edit '<Sent>' -` with the new line.
-- Each `--file` is one file below the project, sent as a reply to the message. 2 or more images and videos arrive as one album:
+- Each `--file` is one file below the project, sent as a reply to the message. 2 or more images and videos arrive as one album. Label pictures the user compares:
 
 ```sh
-telegram-agent-ui send --file shots/header-before.png --file shots/header-after.png - <<'EOF'
-The header keeps the logo at 32 px on phones now: before and after.
+telegram-agent-ui send --file shots/header-before.png --label Before --file shots/header-after.png --label 'After: 32 px logo' - <<'EOF'
+The header keeps the logo at 32 px on phones now.
 EOF
 ```
 
