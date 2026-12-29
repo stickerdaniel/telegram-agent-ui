@@ -476,7 +476,7 @@ const wait = command({
 
 const close = command({
 	name: 'close',
-	description: 'Ends a question. With a body the message shows it, with the question folded below.',
+	description: 'Ends a question. With a body the message shows it, with the question folded below. If the answer arrives again with previous, act on it and close again.',
 	tool: 'close_question',
 	params: [
 		{ name: 'ref', type: 'string', required: true, description: 'The ref of the question.', cli: { positional: true } },

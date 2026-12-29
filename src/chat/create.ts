@@ -692,6 +692,8 @@ export function createChat(io: ChatIO): Chat {
 		});
 	}
 
+	const answerable = (question: Question | undefined) => (question?.correctable && !io.onAnswer ? apply(question, { type: 'close' }) : question);
+
 	async function receives(question: Question): Promise<boolean> {
 		if (io.onAnswer) return true;
 		const listener = await store.get(LISTENER_KEY);
@@ -785,7 +787,7 @@ export function createChat(io: ChatIO): Chat {
 		const key = questionKey(ref);
 		return store.lock(key, async () => {
 			const { question } = await load(ref);
-			const result = reduce(question, { type: 'input', update }, { now: now(), labels });
+			const result = reduce(answerable(question), { type: 'input', update }, { now: now(), labels });
 			const current = result.question ? await save(question, result.question) : undefined;
 			if (current) await index(current);
 			for (const call of result.calls) unlessToken(await request(call));
@@ -801,7 +803,7 @@ export function createChat(io: ChatIO): Chat {
 			const { question } = await load(ref);
 			if (question && question.spec.view !== view) return { kind: 'stale', reason: 'unknown' };
 			if (question && asked !== undefined && asked !== (await askedOf(question.spec.body, bindingOf(question)?.options))) return { kind: 'stale', reason: 'unknown' };
-			const result = reduce(question, { type: 'choice', id, user, index, at, ...(comment !== undefined ? { comment } : {}) }, { now: now(), labels });
+			const result = reduce(answerable(question), { type: 'choice', id, user, index, at, ...(comment !== undefined ? { comment } : {}) }, { now: now(), labels });
 			const current = result.question ? await save(question, result.question) : undefined;
 			if (current) await show(current);
 			return result.handled ?? { kind: 'ignored' };

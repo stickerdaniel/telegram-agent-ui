@@ -308,6 +308,33 @@ test('with a decider the choice of anybody else is a vote that can change, and o
 	expect(g.delivered.at(-1)).toMatchObject({ seq: 3, answer: { label: 'Compact' }, previous: { label: 'Wide' }, by: { id: DANA } });
 });
 
+test('after a close a tap of somebody without a pick changes nothing', async () => {
+	const g = await group();
+	const asked = sentOf(await g.chat.send(choice(QUESTION, PLAIN), { ref: 'mine' }));
+	await g.tap(asked, 1, { name: 'Dana' });
+	await g.chat.close('mine');
+	expect(await g.tap(asked, 0, { user: ELI, name: 'Eli' })).toEqual({ kind: 'stale', reason: 'closed' });
+	expect(g.toast()).toBe(defaultLabels.closed);
+	expect(g.buttons(asked)).toMatchObject([{ text: 'Compact' }, { text: '✓ Wide', style: 'success' }]);
+});
+
+test.each(['a tap', 'a second close'])('once nobody receives a correction any more, %s leaves the pick alone on the message', async (what) => {
+	const store = memoryStore();
+	const g = await group({ store });
+	const asked = sentOf(await g.chat.send(choice(QUESTION, PLAIN), { ref: 'gone' }));
+	await g.tap(asked, 1, { name: 'Dana' });
+	await g.chat.close('gone');
+	const silent = createChat({ call: fetchCall({ token: TOKEN, apiUrl: g.server.url }), store, chat: GROUP, allow: [DANA, ELI] });
+	if (what === 'a tap') {
+		const update: unknown = g.server.tap(asked.message, 0, { name: 'Dana' });
+		if (!isUpdate(update)) throw new Error('the tap is no update');
+		expect(await silent.handle(update)).toEqual({ kind: 'stale', reason: 'closed' });
+	} else await silent.close('gone');
+	expect(g.buttons(asked)).toMatchObject([{ text: '✓ Wide', style: 'success' }]);
+	expect(g.buttons(asked)).toHaveLength(1);
+	expect(await silent.wait('gone', { seconds: 0 })).toMatchObject({ status: 'closed', answer: { label: 'Wide' } });
+});
+
 test('after a close each person in a group corrects only the own pick, and the others keep theirs', async () => {
 	const g = await group();
 	const asked = sentOf(await g.chat.send(choice(QUESTION, PLAIN), { ref: 'fixed' }));

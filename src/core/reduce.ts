@@ -69,7 +69,7 @@ function close(question: Question, resolved: Body | undefined, received = false)
 }
 
 function reopened(question: Question, user: number): Question {
-	if (question.status !== 'closed' || !question.correctable || !decides(question, { id: user })) return question;
+	if (question.status !== 'closed' || !question.correctable || !decides(question, { id: user }) || !choicesOf(question).some(({ by }) => by.id === user)) return question;
 	const { correctable: _correctable, resolved: _resolved, sent, answer, by, answeredAt, ...rest } = question;
 	return sent && answer && by && answeredAt !== undefined ? { ...rest, status: 'answered', sent, answer, by, answeredAt } : question;
 }
@@ -392,8 +392,9 @@ export function reduce(question: Question | undefined, event: QuestionEvent, ctx
 				checkQuestionBody(body);
 				if (!sameForm(body, current.spec.body)) throw new ShapeError('a resolved body needs the form of the question body');
 			}
-			if (current.status === 'closed') return { question: body ? { ...current, resolved: body, shown: raise(current.shown) } : current, calls: [] };
-			return { question: close(current, body, event.correctable), calls: [] };
+			const received = event.correctable === true && (current.status !== 'closed' || current.correctable === true);
+			const same = current.status === 'closed' && !body && received === (current.correctable === true);
+			return { question: same ? current : close(current, body, received), calls: [] };
 		}
 		case 'shown':
 			return { question: shown(current, event, ctx.now), calls: [] };
