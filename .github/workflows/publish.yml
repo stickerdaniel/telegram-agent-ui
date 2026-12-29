@@ -5,7 +5,7 @@ name: Publish
 # is already on npm without a tag gets only the release. When only the release
 # or the listing fails, rerun the failed jobs of the original run.
 #
-# Any other merge that changes the package publishes a preview under the
+# Any other merge that changes the code publishes a preview under the
 # dist-tag next, such as 0.3.1-next.11: the next patch version and the number of
 # commits since the last release. A preview gets no tag, release or listing.
 on:
@@ -13,6 +13,7 @@ on:
     branches: [main]
     paths:
       - package.json
+      - tsconfig.json
       - tsconfig.build.json
       - src/**
       - '!src/**/*.test.ts'
@@ -84,7 +85,7 @@ jobs:
           # Only the commit that set the version may release it: after a failed
           # release, a later merge would else publish or tag its own code.
           if [ "$release" = true ] && [ "$GITHUB_EVENT_NAME" = push ] && [ "$(git log -1 --format=%H -G '^\s*"version":' -- package.json)" != "$(git rev-parse HEAD)" ]; then
-            fail "$version has no tag yet: rerun the failed jobs of the merge that set it."
+            fail "$version has no tag yet: rerun the Publish run of the merge that set it."
           fi
           if [ "$release" = false ]; then
             version="${version%.*}.$((${version##*.} + 1))-next.$(git rev-list --count "v$version..HEAD")"
@@ -225,7 +226,10 @@ jobs:
             echo "::error::$tarball is not the tarball the pack job checked."
             exit 1
           }
-          npm publish "$tarball" --access public --tag "$DIST_TAG" --ignore-scripts --registry https://registry.npmjs.org/
+          # Without --tag, npm refuses to move latest back to an older version.
+          tag=()
+          [ "$DIST_TAG" = latest ] || tag=(--tag "$DIST_TAG")
+          npm publish "$tarball" --access public "${tag[@]}" --ignore-scripts --registry https://registry.npmjs.org/
           echo "Published telegram-agent-ui@$VERSION" >> "$GITHUB_STEP_SUMMARY"
 
   # Logs in to the MCP Registry with the GitHub OIDC token of this run and
