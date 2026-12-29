@@ -762,7 +762,7 @@ test('init refuses while a listener of the bot runs, and holds the lease while i
 
 test('init pairs again through the configured apiUrl and keeps it with the labels, the roots and a chat added while it waits', async () => {
 	const at = await machine();
-	const kept = { ...CONFIG, apiUrl: at.server.url, chats: { web: -4000 }, labels: { yes: 'Ja' }, publishRoots: [join(at.root, 'shared')] };
+	const kept = { ...CONFIG, apiUrl: at.server.url, chats: { web: -4000 }, projects: { '/work/web': 'web' }, labels: { yes: 'Ja' }, publishRoots: [join(at.root, 'shared')] };
 	await writeConfig(at.env, kept, TOKEN);
 	const pairing = spawn(at, ['init'], { env: { TELEGRAM_AGENT_UI_API_URL: '' } });
 	await until(() => /start=([a-z2-7]{12})/.test(pairing.err()), 'the pairing link');

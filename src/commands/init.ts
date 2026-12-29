@@ -106,7 +106,7 @@ export async function init(context: Context): Promise<Result> {
 	await writeSecrets(env, { TELEGRAM_BOT_TOKEN: token });
 	const config = await changeConfig(env, existing, (now): Config => {
 		const chats = Object.entries(now?.chats ?? {}).filter(([, other]) => other !== chat);
-		const kept = now?.bot.id === id ? { ...(chats.length > 0 ? { chats: Object.fromEntries(chats) } : {}), labels: now.labels, publishRoots: now.publishRoots, views: now.views } : { labels: {}, publishRoots: [], views: {} };
+		const kept = now?.bot.id === id ? { ...(chats.length > 0 ? { chats: Object.fromEntries(chats) } : {}), ...(now.projects ? { projects: now.projects } : {}), labels: now.labels, publishRoots: now.publishRoots, views: now.views } : { labels: {}, publishRoots: [], views: {} };
 		return { v: 1, bot: { id, username }, chat, users: [user], ...kept, ...(apiUrl !== undefined ? { apiUrl } : {}) };
 	});
 	const where = paths(env);

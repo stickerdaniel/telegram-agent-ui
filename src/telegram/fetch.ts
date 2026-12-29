@@ -74,8 +74,9 @@ export function readAnswer(status: number, text: string, at: number, scrub: (tex
 	if (isRecord(body) && body.ok === true && 'result' in body) return { ok: true, result: body.result };
 	if (isRecord(body) && body.ok === false) {
 		const retry = isRecord(body.parameters) && isInt(body.parameters.retry_after) && body.parameters.retry_after >= 0 ? body.parameters.retry_after : undefined;
+		const migratedTo = isRecord(body.parameters) && isInt(body.parameters.migrate_to_chat_id) ? body.parameters.migrate_to_chat_id : undefined;
 		const code = status >= 400 ? status : isInt(body.error_code) ? body.error_code : status;
-		return { ok: false, status: code, description: isString(body.description) ? scrub(body.description) : `HTTP ${status}`, ...(retry !== undefined ? { retryAfter: at + retry * 1000 } : {}) };
+		return { ok: false, status: code, description: isString(body.description) ? scrub(body.description) : `HTTP ${status}`, ...(retry !== undefined ? { retryAfter: at + retry * 1000 } : {}), ...(migratedTo !== undefined ? { migratedTo } : {}) };
 	}
 	return status >= 200 && status < 300 ? NO_ANSWER : { ok: false, status, description: `HTTP ${status}` };
 }

@@ -71,7 +71,7 @@ test('the packed tarball, installed into an empty directory, serves the tools, a
 	expect(tools.map((tool) => tool.name)).toEqual(['get_status', 'send_message', 'edit_message', 'ask_question', 'get_answer', 'close_question', 'delete_messages', 'publish_view', 'fetch_file']);
 	const ask = tools.find((tool) => tool.name === 'ask_question');
 	expect(tools.find((tool) => tool.name === 'publish_view')?.inputSchema.properties).toHaveProperty('tabs.items.required', ['label', 'file']);
-	expect(Object.keys(ask?.inputSchema.properties ?? {})).toEqual(['answer', 'options', 'recommend', 'once', 'decider', 'files', 'view', 'answerIn', 'topic', 'replyTo', 'meta', 'ref', 'strict', 'dryRun', 'body', 'bodyFile']);
+	expect(Object.keys(ask?.inputSchema.properties ?? {})).toEqual(['answer', 'options', 'recommend', 'once', 'decider', 'files', 'view', 'answerIn', 'chat', 'home', 'topic', 'replyTo', 'meta', 'ref', 'strict', 'dryRun', 'body', 'bodyFile']);
 
 	const asked = json(await client.callTool({ name: 'ask_question', arguments: { answer: 'choice', options: ['Merge', 'Wait'], body: 'Merge `fix/lock` now?', strict: true } }));
 	expect(asked).toMatchObject({ status: 'pending', next: 'wait' });
@@ -276,6 +276,24 @@ test('ask_question binds options to tabs of other labels, refuses a tab the view
 	expect(json(await client.callTool({ name: 'ask_question', arguments: question([{ label: 'Use compact', tab: 'Compact' }, { label: 'Use grid', tab: 'Grid' }]) }))).toMatchObject({ error: 'no-view-host', message: expect.stringContaining('"Grid"') });
 	expect(json(await client.callTool({ name: 'ask_question', arguments: question([{ label: 'Use compact', tab: 'Compact' }, { label: 'Also compact', tab: 'Compact' }]) }))).toMatchObject({ error: 'refused', code: 'shape' });
 	expect(json(await client.callTool({ name: 'ask_question', arguments: question([{ label: 'Use compact', tab: 'Compact', style: 'primary' }, 'Wide']) }))).toMatchObject({ error: 'usage' });
+});
+
+test('a client with a root sends to the group of its project, and one without a root to the private chat, wherever the server runs', async () => {
+	const root = temp('tau-mcp-');
+	const server = fakeBotApi();
+	cleanups.push(() => server.stop());
+	const project = join(root, 'web');
+	execFileSync('git', ['init', '--quiet', project]);
+	const env = { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: root, XDG_CONFIG_HOME: join(root, 'config'), XDG_DATA_HOME: join(root, 'data') };
+	await writeConfig(env, { v: 1, bot: { id: 222, username: 'probe_bot' }, chat: 111, chats: { web: GROUP }, projects: { [project]: 'web' }, users: [111], labels: {}, publishRoots: [], views: {}, apiUrl: server.url }, TOKEN);
+	const [rooted, rootless] = await Promise.all([connect({ command: process.execPath, args: [BIN, 'mcp'], cwd: root, env }, [project]), connect({ command: process.execPath, args: [BIN, 'mcp'], cwd: project, env })]);
+	const sent = async (client: Client, input: Record<string, unknown> = {}) => json(await client.callTool({ name: 'send_message', arguments: { body: 'Build passed.', ...input } }));
+	expect(await sent(rooted)).toMatchObject({ chat: GROUP });
+	expect(await sent(rooted, { home: true })).toMatchObject({ chat: 111 });
+	expect(await sent(rootless)).toMatchObject({ chat: 111 });
+	expect(await sent(rootless, { chat: 'web' })).toMatchObject({ chat: GROUP });
+	expect(json(await rooted.callTool({ name: 'get_status', arguments: {} }))).toMatchObject({ project, sendsTo: { chat: GROUP, name: 'web' } });
+	expect(json(await rootless.callTool({ name: 'get_status', arguments: {} }))).toMatchObject({ project: null, sendsTo: { chat: 111, reason: expect.stringMatching(/root.*chat takes a name/) } });
 });
 
 test('in a group send_message, ask_question and edit_message refuse the name of a stranger, and nothing is sent', async () => {

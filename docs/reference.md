@@ -117,7 +117,7 @@ telegram-agent-ui send --file shots/before.png --file shots/after.png --file rep
 # {"chat":111,"message":632,"files":[633,634,635]}
 ```
 
-`delete <message id>...` deletes messages that the bot sent, in a private chat or a group. `send` prints the ids: `message` is the text, and `files` lists its files, each a message of its own. A deletion cannot be undone, and Telegram allows it for 48 hours after the send.
+`delete <message id>...` deletes messages that the bot sent, in a private chat or a group. With several chats it needs `--home` or `--chat <name>`, see [Several chats](#several-chats). `send` prints the ids: `message` is the text, and `files` lists its files, each a message of its own. A deletion cannot be undone, and Telegram allows it for 48 hours after the send.
 
 ```sh
 telegram-agent-ui delete 633 634
@@ -264,9 +264,28 @@ An `--on-message` item of a named chat carries its name as `chat`. An item of th
 # {"kind":"message","message":640,"by":{"id":111,"name":"Dana"},"text":"Ship it","files":[],"chat":"web"}
 ```
 
-`send`, `ask` and `react` write to the home chat only.
+A project is a git repository with all its worktrees; a submodule is a project of its own. `chat add <name> <id> --here`, run inside the repository, makes the group the place for what an agent sends from there. For a name and id that are in `chats` already, it only binds the repository:
 
-Telegram gives a group a new id when it becomes a supergroup. `listen` refuses its updates until `chats` holds the new id.
+```sh
+telegram-agent-ui chat add web -1001234567890 --here
+# {"chats":{"web":-1001234567890},"project":"/work/web","next":"Restart telegram-agent-ui listen"}
+```
+
+The config keeps the binding under `projects`, which maps the path of the repository to a name in `chats`, such as `{ "/work/web": "web" }`. The path is the common git directory without a trailing `/.git`, so a repository that moved needs `--here` again. An entry whose name is gone from `chats` is ignored, and the repository sends to the home chat.
+
+| Command | Chat |
+| --- | --- |
+| `send`, `ask`, `react`, `delete` | the group of the project of this directory, else the home chat |
+| `edit`, `close`, `wait`, `pick` | the chat of the message or question, from any directory |
+| `topic`, `secret ask`, the hooks | the home chat |
+
+`--chat <name>` picks a chat of `chats` for the first row, and `--home` the home chat. The `chat` that `send` prints tells where the message went. `info` prints `project` and `sendsTo`, with the reason when the directory belongs to no project. An MCP client's first `file://` root counts as its directory; without one, messages go to the home chat unless the tool gets `chat`.
+
+Two chats can hold the same message id. Once `chats` has an entry, `react`, `delete` and `--reply-to` therefore need `--home` or `--chat <name>` from any directory and are refused with `chat` otherwise. A `--ref` belongs to one chat: asking with it again in another is refused with `ref-conflict`. `--topic` works in the home chat only.
+
+`ask` exits 3 and sends nothing while the running `listen` does not hear the group: restart it.
+
+Telegram gives a group a new id when it becomes a supergroup. `listen` refuses its updates until `chats` holds the new id. `send` and `ask` then fail with a message that names the new id and the config key. When the group is gone or the bot was removed, the message names `--home`; without the entry in `chats`, the repository sends to the home chat again.
 
 ### In a program
 
@@ -298,7 +317,7 @@ The form opens only with launch data signed by Telegram for an allowed user. The
 
 ## MCP
 
-`telegram-agent-ui mcp` serves the tools `get_status`, `send_message`, `edit_message`, `ask_question`, `get_answer`, `close_question`, `delete_messages`, `publish_view` and `fetch_file` over stdio, one per command above. `send_message` and `ask_question` take a `topic`. A tool takes its command's input and returns the command's JSON as text and as `structuredContent`, with `isError` on a failure. `ask_question` refuses without a live listener, and takes `answerIn: 'view'` for a pick inside the view, with each option a label or `{ label, tab }`, and `get_answer` waits 10 s by default, at most 50 s. A body file is an absolute path in `bodyFile`, below a root the client reports or a directory of `publishRoots`, and so is each attachment in `files` of `send_message` and `ask_question`. `publish_view` uploads files to the view host in your Cloudflare account, each tab's `file` an absolute path below those roots; the picture files of one label form a gallery tab, each with an optional `caption`.
+`telegram-agent-ui mcp` serves the tools `get_status`, `send_message`, `edit_message`, `ask_question`, `get_answer`, `close_question`, `delete_messages`, `publish_view` and `fetch_file` over stdio, one per command above. `send_message` and `ask_question` take a `topic`. `send_message`, `ask_question` and `delete_messages` take `chat` and `home`, see [Several chats](#several-chats). A tool takes its command's input and returns the command's JSON as text and as `structuredContent`, with `isError` on a failure. `ask_question` refuses without a live listener, and takes `answerIn: 'view'` for a pick inside the view, with each option a label or `{ label, tab }`, and `get_answer` waits 10 s by default, at most 50 s. A body file is an absolute path in `bodyFile`, below a root the client reports or a directory of `publishRoots`, and so is each attachment in `files` of `send_message` and `ask_question`. `publish_view` uploads files to the view host in your Cloudflare account, each tab's `file` an absolute path below those roots; the picture files of one label form a gallery tab, each with an optional `caption`.
 
 `mcp init --client <claude|cursor|vscode|codex|opencode>` writes the entry `npx telegram-agent-ui@latest mcp` into the client's user config and installs nothing. A config that cannot take the entry with every other setting kept is refused with `client-config` and left as it was. A second run changes nothing.
 
