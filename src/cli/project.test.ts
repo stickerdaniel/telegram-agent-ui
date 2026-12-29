@@ -24,6 +24,7 @@ const git = (cwd: string, ...args: string[]) => void execFileSync('git', ['-c', 
 
 async function machine(change: (root: string) => Partial<Config> = (root) => ({ chats: { web: GROUP }, projects: { [join(root, 'web')]: 'web' } })) {
 	const server = fakeBotApi();
+	server.setMember(111, 'Dana');
 	const root = realpathSync(mkdtempSync(join(tmpdir(), 'tau-cli-project-')));
 	cleanups.push(() => rmSync(root, { recursive: true, force: true }));
 	cleanups.push(() => server.stop());
@@ -101,7 +102,7 @@ test('the questions and notifications of the hooks stay in the private chat', as
 	await listen(at);
 	const asked = at.run(at.web, ['hook', 'permission-request', '--client', 'claude'], JSON.stringify({ hook_event_name: 'PermissionRequest', tool_name: 'Bash', tool_input: { command: 'git push' } }));
 	await at.server.waitFor('sendRichMessage');
-	await at.run(at.web, ['hook', 'notification', '--client', 'claude'], JSON.stringify({ hook_event_name: 'Notification', notification_type: 'idle_prompt', message: 'Waiting' }));
+	await at.run(at.web, ['hook', 'notification', '--client', 'claude'], JSON.stringify({ hook_event_name: 'Notification', notification_type: 'permission_prompt', message: 'Waiting' }));
 	expect(at.chats()).toEqual([HOME, HOME]);
 	at.server.tap(1001, 0, { chat: HOME });
 	expect(await asked).toMatchObject({ code: 0, out: { hookSpecificOutput: { decision: { behavior: 'allow' } } } });
