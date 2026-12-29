@@ -168,6 +168,32 @@ test('a question in a group shows each option with the people who picked it, the
 	expect(g.body(asked)).toEqual(settled('Wide ships.', row(b('✓ Wide'), `${b('Dana S')}, ${b('Eli S')}`)));
 });
 
+test('a question with buttons on its message can also be picked in its view, and both show the last pick', async () => {
+	const g = await group();
+	named(g);
+	const asked = sentOf(await g.chat.send(choice(QUESTION, OPTIONS, { view: g.view }), { ref: 'both' }));
+	expect(g.buttons(asked)).toMatchObject([{ text: 'Compact' }, { text: 'Wide' }, { text: defaultLabels.view }]);
+	expect(await g.opened('both')).toMatchObject({ choice: { options: [{ index: 0, tab: 'Compact' }, { index: 1, tab: 'Wide' }] } });
+	expect(await g.pick('both', 1, 1, { comment: 'Less padding' })).toBe(200);
+	expect(g.buttons(asked)).toMatchObject([{ text: 'Compact' }, { text: '✓ Wide', style: 'success' }, { text: defaultLabels.view }]);
+	expect(await g.chat.wait('both', { seconds: 0 })).toMatchObject({ status: 'answered', answer: { label: 'Wide', comment: 'Less padding' }, by: { id: DANA } });
+	expect(await g.tap(asked, 0, { name: 'Dana' })).toMatchObject({ kind: 'answered', answer: { label: 'Compact' } });
+	expect(await g.opened('both')).toMatchObject({ picks: [{ label: 'Compact' }, { by: 'Eli', label: 'Not yet' }] });
+	expect(await g.chat.close('both')).toMatchObject({ kind: 'ok' });
+	expect(await g.opened('both')).toMatchObject({ choice: { closed: true } });
+	expect(await g.pick('both', 1, 2)).toBe(410);
+});
+
+test('a view host that refuses the options of a question still gets its text, and the buttons of the message answer it', async () => {
+	const g = await group();
+	named(g);
+	const asked = sentOf(await g.chat.send(choice(QUESTION, [...OPTIONS].reverse(), { view: g.view }), { ref: 'order' }));
+	const opened = await g.opened('order');
+	expect(opened).toMatchObject({ context: QUESTION, picks: [{ by: 'Dana' }, { by: 'Eli' }] });
+	expect(opened).not.toHaveProperty('choice');
+	expect(await g.tap(asked, 0)).toMatchObject({ kind: 'answered', answer: { label: 'Wide' } });
+});
+
 test('the button of the recommended option is blue from the first message on, until somebody picks', async () => {
 	const g = await group();
 	named(g);

@@ -523,6 +523,7 @@ test('ask --answer-in view binds each option to its tab, fake mode answers it, a
 	expect(markup(calls[0])).toMatchObject({ inline_keyboard: [[{ text: 'Open view' }]] });
 	expect(markup(calls.at(-1))).toMatchObject({ inline_keyboard: [[{ text: '✓ Compact' }]] });
 	expect((await run(at, ['close', ref], { env })).code).toBe(0);
+	expect(await ask('--view', id, '-o', 'Compact', '-o', 'Wide')).toMatchObject({ code: 0, out: { status: 'pending' } });
 	expect(await replace(['Compact', 'Notes'], 1)).toMatchObject({ code: 0, out: { id } });
 });
 

@@ -54,7 +54,7 @@ describe('render', () => {
 			expect(renderEdit(step(open, { type: 'close' })).payload.reply_markup).toEqual(row(defaultLabels.view));
 		});
 
-		test('bindingOf names each option with its tab, once and the expiry, and nothing for any other question', () => {
+		test('bindingOf names each option with its tab, once and the expiry, wherever the question is answered', () => {
 			expect(bindingOf(asked(spec, { expiresAt: NOW + 1 }))).toEqual({
 				options: [
 					{ index: 0, label: 'Compact', tab: 'Compact' },
@@ -63,7 +63,9 @@ describe('render', () => {
 				once: true,
 				expiresAt: NOW + 1,
 			});
-			expect(bindingOf(asked(choice({ markdown: 'Which?' }, options, { view: VIEW })))).toBeUndefined();
+			expect(bindingOf(asked(choice({ markdown: 'Which?' }, [...options, { label: 'Neither' }], { view: VIEW })))).toMatchObject({ options: [{ tab: 'Compact' }, { tab: 'Wide' }] });
+			expect(bindingOf(asked(choice({ markdown: 'Which?' }, [{ label: 'Compact' }, { label: 'Wide' }], { view: VIEW })))).toBeUndefined();
+			expect(bindingOf(asked(choice({ markdown: 'Which?' }, [{ label: 'Both', tab: 'Compact' }, ...options], { view: VIEW })))).toBeUndefined();
 			expect(bindingOf(step(asked(spec), { type: 'close' }))).toMatchObject({ closed: true });
 		});
 	});

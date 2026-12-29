@@ -2,7 +2,7 @@ import type { InlineKeyboardButton, InputRichBlock } from '@grammyjs/types';
 import { isRecord } from './check.ts';
 import { checkLabels } from './labels.ts';
 import { chooserOf, choicesOf, deciderOf, isGroup, isShared, nameOf, PICK_LIMITS, placed, plainText, waitingOf } from './people.ts';
-import { checkSpec, messageBodyIssue, specWarnings } from './shape.ts';
+import { checkSpec, LIMITS, messageBodyIssue, specWarnings } from './shape.ts';
 import { type AnswerSpec, type Attachment, type Body, type Call, type ChoiceBinding, defaultLabels, type Labels, type Question, type Sent, ShapeError, type Spec, type Step, type Vote, type Warning } from './types.ts';
 import type { VideoShape } from './video.ts';
 
@@ -33,8 +33,9 @@ export const inView = (answer: AnswerSpec | undefined) => answer?.type === 'choi
 
 export function bindingOf(question: Pick<Question, 'spec' | 'expiresAt' | 'status'>): ChoiceBinding | undefined {
 	const { answer } = question.spec;
-	if (answer.type !== 'choice' || answer.in !== 'view') return undefined;
+	if (answer.type !== 'choice' || question.spec.view === undefined) return undefined;
 	const options = answer.options.flatMap((option, index) => (option.tab !== undefined ? [{ index, label: option.label, tab: option.tab }] : []));
+	if (options.length < LIMITS.options[0] || new Set(options.map(({ tab }) => tab)).size < options.length) return undefined;
 	return {
 		options,
 		once: answer.once === true,
