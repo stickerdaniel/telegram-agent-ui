@@ -2,7 +2,7 @@ import { homedir } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
 import { within } from '../chat/calls.ts';
 import { deliveryKey, questionKey } from '../chat/create.ts';
-import { attemptsSince, LISTENER_KEY, listenerStatus, parseListener, spent } from '../chat/listener.ts';
+import { attemptsSince, LISTENER_KEY, listenerStatus, parseListener, pushes, spent } from '../chat/listener.ts';
 import { choice, message, text, yesNo } from '../core/builders.ts';
 import { isBool, isRecord, isString, optional } from '../core/check.ts';
 import { isSent } from '../core/guards.ts';
@@ -248,12 +248,8 @@ const dry = (outcome: Extract<Outcome, { kind: 'dry' }>, session: Session) => ({
 });
 
 async function nextOf(session: Session, ref: string | undefined): Promise<'push' | 'wait'> {
-	const value = await session.store.get(LISTENER_KEY);
-	const record = parseListener(value);
-	if (!record?.push || !listenerStatus(value, Date.now()).alive || ref === undefined) return 'wait';
-	const meta = (await session.chat.get(ref))?.meta;
-	const keys = isRecord(meta) ? meta : {};
-	return record.push.metaKeys.every((key) => Object.hasOwn(keys, key)) ? 'push' : 'wait';
+	if (ref === undefined) return 'wait';
+	return pushes(await session.store.get(LISTENER_KEY), (await session.chat.get(ref))?.meta, Date.now()) ? 'push' : 'wait';
 }
 
 const info = command({

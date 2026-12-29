@@ -41,7 +41,7 @@ import {
 } from '../core/types.ts';
 import { type VideoShape, videoShape } from '../core/video.ts';
 import { DEADLINES, dateOf, deadlineOf, messageIds, NAME_WAIT, NO_ANSWER, paced, RETRY_WINDOW, replyingTo, START_WINDOW, sleep, within } from './calls.ts';
-import { parseListener, DELIVERY_ATTEMPTS, LISTENER_KEY, listenerStatus, readRenewed, renew, spent } from './listener.ts';
+import { parseListener, DELIVERY_ATTEMPTS, LISTENER_KEY, listenerStatus, pushes, readRenewed, renew, spent } from './listener.ts';
 import { deleteCall, isGone, ownershipOf, probeCall } from './ownership.ts';
 
 export type Delivered = Extract<Handled, { kind: 'answered' }> & { delivery: string };
@@ -401,7 +401,7 @@ export function createChat(io: ChatIO): Chat {
 	}
 
 	function owing(question: Question): Question {
-		return question.status === 'closed' && inView(question.spec.answer) ? { ...question, bindingOwed: true } : question;
+		return question.status === 'closed' && !question.correctable && inView(question.spec.answer) ? { ...question, bindingOwed: true } : question;
 	}
 
 	function settled(question: Question): Question {
@@ -692,6 +692,12 @@ export function createChat(io: ChatIO): Chat {
 		});
 	}
 
+	async function receives(question: Question): Promise<boolean> {
+		if (io.onAnswer) return true;
+		const listener = await store.get(LISTENER_KEY);
+		return parseListener(listener)?.corrections === true && pushes(listener, question.meta, now());
+	}
+
 	async function close(ref: string, body?: Body): Promise<Outcome> {
 		if (!isString(ref) || !REF.test(ref)) return refused('shape', `the ref "${String(ref)}" is not 1 to 32 characters of [A-Za-z0-9_-]`);
 		if (body !== undefined && !isBody(body)) return refused('shape', 'the body breaks its type');
@@ -702,7 +708,7 @@ export function createChat(io: ChatIO): Chat {
 			if (!question) return refused('unknown-ref', `no question ${ref} is stored`);
 			let next: Question;
 			try {
-				next = apply(question, { type: 'close', ...(body !== undefined ? { body } : {}) });
+				next = apply(question, { type: 'close', ...(body !== undefined ? { body } : {}), ...((await receives(question)) ? { correctable: true } : {}) });
 			} catch (error) {
 				return shapeRefusal(error);
 			}
@@ -875,7 +881,7 @@ export function createChat(io: ChatIO): Chat {
 		const loaded = (await load(ref)).question;
 		if (!loaded) return undefined;
 		let question = loaded;
-		if (question.status !== 'closed' && expired(question)) {
+		if ((question.status !== 'closed' || question.correctable) && expired(question)) {
 			question = await save(question, apply(question, { type: 'delivered', seq: question.delivery.seq }));
 		}
 		await index(question);

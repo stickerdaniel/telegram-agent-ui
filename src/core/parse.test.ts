@@ -178,7 +178,7 @@ describe('every state reduce produces passes parseQuestion', () => {
 		},
 		{ arbitrary: user.map((user): Make => () => ok({ type: 'clear', user })), weight: 2 },
 		{ arbitrary: fc.constantFrom(...bodies).map((body): Make => () => ok({ type: 'edit', body })), weight: 1 },
-		{ arbitrary: fc.boolean().map((withBody): Make => (question) => ok(withBody ? { type: 'close', body: bodyLike(question.spec.body, 'Done.') } : { type: 'close' })), weight: 1 },
+		{ arbitrary: fc.record({ withBody: fc.boolean(), received: fc.boolean() }).map(({ withBody, received }): Make => (question) => ok({ type: 'close', ...(withBody ? { body: bodyLike(question.spec.body, 'Done.') } : {}), ...(received ? { correctable: true } : {}) })), weight: 1 },
 		{ arbitrary: fc.record({ ahead: fc.nat(2), outcome: fc.constantFrom(...outcomes) }).map(({ ahead, outcome }): Make => (question) => ok({ type: 'shown', want: Math.max(0, question.shown.want - ahead), outcome })), weight: 2 },
 		{
 			arbitrary: fc.record({ back: fc.nat(1), error: fc.option(fc.constant('exit 1'), { nil: undefined }) }).map(({ back, error }): Make => (question) => ok({ type: 'delivered', seq: Math.max(0, question.seq - back), ...(error ? { error } : {}) })),

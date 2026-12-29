@@ -3,8 +3,8 @@ import { arrayOf, isInt, isNat, isRecord, isString, optional, storable } from '.
 import { isBody, isCallClass, isSent, isSpec, isUser } from './guards.ts';
 import { checkLabels } from './labels.ts';
 import { choicesOf, deciderOf, identity, isShared, placed, votesOf } from './people.ts';
-import { bodyLike, inView } from './render.ts';
-import { CHOICE_ID, checkQuestionBody, checkSpec, metaIssue, sameForm } from './shape.ts';
+import { bodyLike, inView, pickedIn } from './render.ts';
+import { CHOICE_ID, checkQuestionBody, checkSpec, isHookRef, metaIssue, sameForm } from './shape.ts';
 import { type Answer, type Body, type Call, type CallClass, defaultLabels, type Handled, type Labels, type Question, type QuestionEvent, type Sent, ShapeError, type StoredVote, type User, type Vote } from './types.ts';
 
 export const APPLIED_WINDOW = 32;
@@ -61,13 +61,22 @@ function reveal(question: Question, message: number): Question {
 	return question;
 }
 
-function close(question: Question, resolved: Body | undefined): Question {
-	return { ...question, status: 'closed', ...(resolved ? { resolved } : {}), shown: raise(question.shown), ...(inView(question.spec.answer) ? { bindingOwed: true as const } : {}) };
+function close(question: Question, resolved: Body | undefined, received = false): Question {
+	const { correctable: _correctable, ...rest } = question;
+	const closed: Question = { ...rest, status: 'closed', ...(resolved ? { resolved } : {}), shown: raise(question.shown) };
+	if (received && !question.spec.answer.once && !isHookRef(question.ref) && pickedIn(closed) !== undefined) return { ...closed, correctable: true };
+	return inView(question.spec.answer) ? { ...closed, bindingOwed: true } : closed;
+}
+
+function reopened(question: Question, user: number): Question {
+	if (question.status !== 'closed' || !question.correctable || !decides(question, { id: user })) return question;
+	const { correctable: _correctable, resolved: _resolved, sent, answer, by, answeredAt, ...rest } = question;
+	return sent && answer && by && answeredAt !== undefined ? { ...rest, status: 'answered', sent, answer, by, answeredAt } : question;
 }
 
 function expire(question: Question, now: number, labels: Labels): Question {
-	if (question.status === 'closed' || question.expiresAt === undefined || now < question.expiresAt) return question;
-	return close(question, question.status === 'answered' ? undefined : bodyLike(question.spec.body, labels.expired));
+	if ((question.status === 'closed' && !question.correctable) || question.expiresAt === undefined || now < question.expiresAt) return question;
+	return close(question, question.status === 'answered' || question.status === 'closed' ? undefined : bodyLike(question.spec.body, labels.expired));
 }
 
 function answered(question: Extract<Question, { status: 'open' | 'answered' }>, answer: Answer, by: User, now: number, key: string): Extract<Question, { status: 'answered' }> {
@@ -131,7 +140,7 @@ function clear(question: Question, user: number): Question {
 	return { ...open, status: 'answered', answer: last.answer, by: last.by, answeredAt: last.at, seq, delivery: { seq: owed ? question.delivery.seq : seq, attempts: 0 }, ...keeping(votes) };
 }
 
-const decides = (question: Taking, by: User) => [undefined, by.id].includes(deciderOf(question.spec));
+const decides = (question: Question, by: User) => [undefined, by.id].includes(deciderOf(question.spec));
 
 const lastOf = (question: Taking, by: User): Answer | undefined => (question.status === 'answered' && question.by.id === by.id ? question.answer : question.votes?.find((vote) => vote.by.id === by.id)?.answer);
 
@@ -153,14 +162,15 @@ function tap(question: Question, callback: CallbackQuery, now: number, labels: L
 		return stale(question, 'unknown', toast(callback, labels.unknown));
 	}
 	if (!question.allow.includes(callback.from.id)) return stale(question, 'forbidden', toast(callback, labels.forbidden));
-	const current = reveal(question, message.message_id);
-	if (current.status === 'closed' || current.status === 'sending') return stale(current, 'closed', toast(callback, labels.closed));
+	const held = reveal(question, message.message_id);
+	const current = reopened(held, callback.from.id);
+	if (current.status === 'closed' || current.status === 'sending') return stale(held, 'closed', toast(callback, labels.closed));
 	const key = `cq:${callback.id}`;
-	if (current.applied.includes(key)) return stale(current, 'repeat', []);
+	if (current.applied.includes(key)) return stale(held, 'repeat', []);
 	const user = userOf(callback.from);
 	const last = lastOf(current, user);
 	if ((current.status === 'answered' && current.spec.answer.once) || (last?.kind === 'choice' && last.index === at.button && !last.entered)) {
-		return stale(current, 'repeat', toast(callback, labels.repeat));
+		return stale(held, 'repeat', toast(callback, labels.repeat));
 	}
 	const answer: Choice = { kind: 'choice', index: at.button, label: option.label, ...(option.value !== undefined ? { value: option.value } : {}) };
 	const taken = take(current, answer, user, now, key);
@@ -188,15 +198,16 @@ function choose(question: Question, event: Extract<QuestionEvent, { type: 'choic
 	const option = answer.type === 'choice' ? answer.options[event.index] : undefined;
 	if (!option || (option.tab === undefined && !event.entered)) return stale(question, 'unknown', []);
 	if (!question.allow.includes(event.user.id)) return stale(question, 'forbidden', []);
-	if (question.status === 'closed' || question.status === 'sending') return stale(question, 'closed', []);
+	const current = reopened(question, event.user.id);
+	if (current.status === 'closed' || current.status === 'sending') return stale(question, 'closed', []);
 	const key = `view:${event.id}`;
-	if (question.applied.includes(key)) return stale(question, 'repeat', []);
-	const last = lastOf(question, event.user);
-	const later = choicesOf(question).some(({ by, at }) => by.id === event.user.id && at > event.at);
-	if (later || (question.status === 'answered' && answer.once) || (last?.kind === 'choice' && last.index === event.index && last.comment === event.comment && (event.entered || !last.entered))) return stale(question, 'repeat', []);
+	if (current.applied.includes(key)) return stale(question, 'repeat', []);
+	const last = lastOf(current, event.user);
+	const later = choicesOf(current).some(({ by, at }) => by.id === event.user.id && at > event.at);
+	if (later || (current.status === 'answered' && answer.once) || (last?.kind === 'choice' && last.index === event.index && last.comment === event.comment && (event.entered || !last.entered))) return stale(question, 'repeat', []);
 	const picked: Choice = { kind: 'choice', index: event.index, label: option.label, ...(option.value !== undefined ? { value: option.value } : {}), ...(event.comment !== undefined ? { comment: event.comment } : {}), ...(event.entered ? { entered: true } : {}) };
 	const user: User = { id: event.user.id, ...(event.user.name !== undefined ? { name: event.user.name } : {}) };
-	return { ...take(question, picked, user, event.at, key), calls: [] };
+	return { ...take(current, picked, user, event.at, key), calls: [] };
 }
 
 function orphan(update: Update, labels: Labels): Result {
@@ -311,6 +322,7 @@ function checkEvent(event: QuestionEvent): void {
 			return;
 		case 'close':
 			if (!optional(isBody)(event.body)) refuse('the body of the close breaks its type');
+			if (event.correctable !== undefined && event.correctable !== true) refuse('correctable of the close is not true');
 			return;
 		case 'shown':
 			if (!isNat(event.want) || !isCallClass(event.outcome)) refuse('the shown event breaks its type');
@@ -381,7 +393,7 @@ export function reduce(question: Question | undefined, event: QuestionEvent, ctx
 				if (!sameForm(body, current.spec.body)) throw new ShapeError('a resolved body needs the form of the question body');
 			}
 			if (current.status === 'closed') return { question: body ? { ...current, resolved: body, shown: raise(current.shown) } : current, calls: [] };
-			return { question: close(current, body), calls: [] };
+			return { question: close(current, body, event.correctable), calls: [] };
 		}
 		case 'shown':
 			return { question: shown(current, event, ctx.now), calls: [] };

@@ -180,8 +180,9 @@ test('a question with buttons on its message can also be picked in its view, and
 	expect(await g.tap(asked, 0, { name: 'Dana' })).toMatchObject({ kind: 'answered', answer: { label: 'Compact' } });
 	expect(await g.opened('both')).toMatchObject({ picks: [{ label: 'Compact' }, { by: 'Eli', label: 'Not yet' }] });
 	expect(await g.chat.close('both')).toMatchObject({ kind: 'ok' });
-	expect(await g.opened('both')).toMatchObject({ choice: { closed: true } });
-	expect(await g.pick('both', 1, 2)).toBe(410);
+	expect(await g.pick('both', 1, 2)).toBe(200);
+	expect(await g.chat.wait('both', { seconds: 0 })).toMatchObject({ status: 'answered', answer: { label: 'Wide' }, by: { id: DANA } });
+	expect(g.buttons(asked)).toMatchObject([{ text: 'Compact' }, { text: '✓ Wide', style: 'success' }, { text: defaultLabels.view }]);
 });
 
 test('a view host that refuses the options of a question still gets its text, and the buttons of the message answer it', async () => {
@@ -263,7 +264,7 @@ test('the settled table marks the option that everybody chose or that the decide
 		await g.chat.close(asked.ref ?? '');
 		return g.buttons(asked).map((button) => button.text);
 	};
-	expect(await marked(1, 1)).toEqual(['✓ Wide']);
+	expect(await marked(1, 1)).toEqual(['Compact', '✓ Wide']);
 	expect(await marked(1, 0)).toEqual([]);
 });
 
@@ -300,8 +301,22 @@ test('with a decider the choice of anybody else is a vote that can change, and o
 	await g.chat.flush();
 	expect(g.delivered.at(-1)).toMatchObject({ seq: 2, answer: { label: 'Wide' }, by: { id: DANA } });
 	await g.chat.close('last');
-	expect(await g.pick('last', 0, 6)).toBe(410);
-	expect(await g.pick('last', 0, 7, { userId: ELI })).toBe(410);
+	expect(await g.pick('last', 1, 6, { userId: ELI })).toBe(200);
+	expect(await g.chat.wait('last', { seconds: 0 })).toMatchObject({ status: 'closed', votes: [{ by: { id: ELI }, answer: { label: 'Compact' } }] });
+	expect(await g.pick('last', 0, 7)).toBe(200);
+	await g.chat.flush();
+	expect(g.delivered.at(-1)).toMatchObject({ seq: 3, answer: { label: 'Compact' }, previous: { label: 'Wide' }, by: { id: DANA } });
+});
+
+test('after a close each person in a group corrects only the own pick, and the others keep theirs', async () => {
+	const g = await group();
+	const asked = sentOf(await g.chat.send(choice(QUESTION, PLAIN), { ref: 'fixed' }));
+	await g.tap(asked, 1, { name: 'Dana' });
+	await g.tap(asked, 1, { user: ELI, name: 'Eli' });
+	await g.chat.close('fixed', { markdown: 'Wide ships.' });
+	expect(g.buttons(asked)).toMatchObject([{ text: 'Compact' }, { text: '✓ Wide', style: 'success' }]);
+	expect(await g.tap(asked, 0, { name: 'Dana' })).toMatchObject({ kind: 'answered', answer: { label: 'Compact' }, previous: { label: 'Wide' }, by: { id: DANA }, votes: [{ by: { id: ELI }, answer: { label: 'Wide' } }] });
+	expect(g.body(asked)).toEqual(seats(row(b('Compact'), b('Dana')), row(b('Wide'), b('Eli'))));
 });
 
 test('a tap tells a voter that it is a vote, and repeats it once, before and after the decision', async () => {
