@@ -1,4 +1,3 @@
-import captionRefused from '../../facts/records/08-caption-1025.json';
 import { isRecord } from '../core/check.ts';
 import { NOT_MODIFIED } from '../core/classify.ts';
 
@@ -18,6 +17,9 @@ export type Scripted = { status: number; description?: string; retryAfter?: numb
 type Message = Record<string, unknown> & { message_id: number; chat: { id: number; type: string } };
 export type FakeUpdate = Record<string, unknown> & { update_id: number };
 
+declare const Bun: { serve(options: { port: number; hostname: string; idleTimeout: number; fetch(request: Request): Response | Promise<Response> }): { port: number; stop(force: boolean): Promise<void> } };
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const json = (status: number, body: unknown) => Response.json(body, { status });
 const ok = (result: unknown) => json(200, { ok: true, result });
 const refusal = (status: number, description: string, retryAfter?: number) =>
@@ -132,7 +134,7 @@ export function fakeBotApi() {
 
 	function sendFiles(method: string, payload: Record<string, unknown>, files: Upload[]): Response {
 		const items = itemsOf(method, payload, files);
-		if (items.some((item) => typeof item.caption === 'string' && item.caption.length > CAPTION_LIMIT)) return refusal(captionRefused.status, captionRefused.body.description);
+		if (items.some((item) => typeof item.caption === 'string' && item.caption.length > CAPTION_LIMIT)) return refusal(400, 'Bad Request: message caption is too long');
 		const group = method === 'sendMediaGroup' ? { media_group_id: String(++nextGroup) } : {};
 		const sent = items.map((item) =>
 			newMessage(payload, {
@@ -240,7 +242,7 @@ export function fakeBotApi() {
 					const part = parts.shift();
 					if (!part) return controller.close();
 					controller.enqueue(part);
-					await Bun.sleep(20);
+					await sleep(20);
 				},
 			});
 			return new Response(body, { headers: { 'content-type': 'application/octet-stream' } });
@@ -287,6 +289,7 @@ export function fakeBotApi() {
 	const url = `http://127.0.0.1:${server.port}`;
 	return {
 		url,
+		token: TOKEN,
 		file(id: string, options: { unique: string; path: string; bytes: Uint8Array<ArrayBuffer>; size?: number; end?: 'redirect' | 'cut' | 'unsized' }) {
 			served.set(id, options);
 		},
@@ -375,7 +378,7 @@ export function fakeBotApi() {
 				const found = received.find((call) => call.method === method && match(call));
 				if (found) return found;
 				if (Date.now() > deadline) throw new Error(`no ${method} call arrived within ${ms} ms; calls: ${received.map((call) => call.method).join(', ')}`);
-				await Bun.sleep(20);
+				await sleep(20);
 			}
 		},
 		stop() {
