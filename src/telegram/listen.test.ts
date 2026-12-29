@@ -615,17 +615,22 @@ test('a new message under the update id of a stored one gets its own entry, and 
 	await store.set('cursor', { v: 1, offset: old.update_id + 1, at: Date.now() - 7 * 86_400_000 });
 	const fresh = first.server.say('the new note', { update: old.update_id });
 	expect(fresh.update_id).toBe(old.update_id);
-	const offered = new Set<number>();
+	let release = () => {};
+	const gate = new Promise<void>((resolve) => {
+		release = resolve;
+	});
 	const received: Inbound[] = [];
 	start({
 		store,
 		server: first.server,
 		onMessage: async (message) => {
-			offered.add(message.message);
-			if (offered.size < 2) throw new Error('waiting for the second message');
+			await gate;
 			received.push(message);
 		},
 	});
+	cleanups.push(() => release());
+	await until(async () => (await store.list('in:')).length === 2, 'an entry for each message');
+	release();
 	await until(() => received.length === 2, 'both messages');
 	expect(received.map((message) => [message.message, message.kind === 'message' ? message.text : undefined]).sort()).toEqual([
 		[1001, 'the old note'],
