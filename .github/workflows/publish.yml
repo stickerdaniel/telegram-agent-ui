@@ -81,6 +81,11 @@ jobs:
           dist_tag=latest
           if [ -n "$(git ls-remote --tags origin "refs/tags/v$version")" ]; then release=false; else release=true; fi
           [ "$publish" = false ] || [ "$release" = true ] || fail "v$version is tagged, but npm lacks telegram-agent-ui@$version."
+          # Only the commit that set the version may release it: after a failed
+          # release, a later merge would else publish or tag its own code.
+          if [ "$release" = true ] && [ "$GITHUB_EVENT_NAME" = push ] && [ "$(git log -1 --format=%H -G '^\s*"version":' -- package.json)" != "$(git rev-parse HEAD)" ]; then
+            fail "$version has no tag yet: rerun the failed jobs of the merge that set it."
+          fi
           if [ "$release" = false ]; then
             version="${version%.*}.$((${version##*.} + 1))-next.$(git rev-list --count "v$version..HEAD")"
             dist_tag=next
