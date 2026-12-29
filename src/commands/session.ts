@@ -7,12 +7,14 @@ import { isNat, isRecord, isString } from '../core/check.ts';
 import { LIMITS } from '../core/shape.ts';
 import type { Call, CallResponse, Readable, Store, Update, ViewClient } from '../core/types.ts';
 import { openPublishable, readTextInRoots } from '../files/roots.ts';
+import type { Label } from '../label/index.ts';
 import { fileStore } from '../store/file.ts';
 import { type Download, fetchCall, fileDownload, scrubber, type Transport } from '../telegram/fetch.ts';
 import { isUpdate } from '../telegram/listen.ts';
 import { viewClient } from '../view/client.ts';
 import { bytesMedia, createViewHandler, type ViewStorage } from '../view/handler.ts';
 import { apiUrlOf, type Config, type Env, FILE_LIMITS, findSecret, findToken, KEY_NAMES, originOf, paths, readConfig } from './config.ts';
+import { labelled } from './labels.ts';
 import { Failed, type Failure } from './result.ts';
 
 export type Context = {
@@ -42,7 +44,7 @@ export type Session = {
 };
 
 export type ChooseChat = (found: { config: Config; store: Store }) => number | Promise<number>;
-export type SessionOptions = { onAnswer?: (answer: Delivered) => Promise<void>; chat?: ChooseChat };
+export type SessionOptions = { onAnswer?: (answer: Delivered) => Promise<void>; chat?: ChooseChat; labels?: readonly Label[] };
 
 export const FAKE_SCENARIOS = ['no-listener', 'no-view-host', 'uncertain', 'refused', 'token'] as const;
 type Scenario = (typeof FAKE_SCENARIOS)[number];
@@ -146,11 +148,14 @@ function personAnswer(ref: string, message: number, answer: { kind: 'choice' } |
 	return update;
 }
 
-function fileReader(roots: readonly string[], context: Pick<Context, 'env' | 'cwd'>): (paths: string[]) => Promise<Readable> {
-	return (paths) => openPublishable(paths, { roots, cwd: context.cwd ?? '/', home: context.env.HOME || homedir() });
+function fileReader(roots: readonly string[], context: Pick<Context, 'env' | 'cwd'>, labels: SessionOptions['labels']): (paths: string[]) => Promise<Readable> {
+	return async (paths) => {
+		const read = await openPublishable(paths, { roots, cwd: context.cwd ?? '/', home: context.env.HOME || homedir() });
+		return read.kind === 'ok' && labels ? labelled(read.files, labels) : read;
+	};
 }
 
-async function fakeSession(context: Context, dir: string, { onAnswer, chat: choose }: SessionOptions): Promise<Session> {
+async function fakeSession(context: Context, dir: string, { onAnswer, chat: choose, labels }: SessionOptions): Promise<Session> {
 	const name = context.env.TELEGRAM_AGENT_UI_FAKE_SCENARIO;
 	if (name !== undefined && name !== '' && !isScenario(name)) {
 		throw new Failed({ error: 'usage', message: `TELEGRAM_AGENT_UI_FAKE_SCENARIO "${name}" is none of ${FAKE_SCENARIOS.join(', ')}` });
@@ -164,7 +169,7 @@ async function fakeSession(context: Context, dir: string, { onAnswer, chat: choo
 	const config: Config = views ? FAKE_CONFIG : { ...FAKE_CONFIG, views: {} };
 	const roots = await rootsOf(context);
 	const chatId = choose ? await choose({ config, store }) : config.chat;
-	const chat = createChat({ call, store, chat: chatId, allow: config.users, files: fileReader(roots, context), ...(views ? { viewOrigin: FAKE_VIEW_ORIGIN, views } : {}), ...(onAnswer ? { onAnswer } : {}) });
+	const chat = createChat({ call, store, chat: chatId, allow: config.users, files: fileReader(roots, context, labels), ...(views ? { viewOrigin: FAKE_VIEW_ORIGIN, views } : {}), ...(onAnswer ? { onAnswer } : {}) });
 	return {
 		config,
 		where: { config: 'built in: fake mode', store: join(dir, 'store') },
@@ -246,7 +251,7 @@ export async function openSession(context: Context, options: SessionOptions = {}
 		botUsername: config.bot.username,
 		...(origin !== undefined ? { viewOrigin: origin } : {}),
 		...(views ? { views } : {}),
-		files: fileReader(roots, context),
+		files: fileReader(roots, context, options.labels),
 		fileLimit: apiUrl !== undefined ? FILE_LIMITS.local : FILE_LIMITS.cloud,
 		...(options.onAnswer ? { onAnswer: options.onAnswer } : {}),
 	});

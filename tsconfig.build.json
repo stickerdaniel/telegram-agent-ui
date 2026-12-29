@@ -21,6 +21,7 @@
 		"src/view/index.ts",
 		"src/view/handler.ts",
 		"src/worker/index.ts",
+		"src/label/index.ts",
 		"src/commands/index.ts",
 		"src/commands/supervise.ts",
 		"src/secret/holder.ts",

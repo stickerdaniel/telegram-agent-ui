@@ -28,6 +28,7 @@ import { viewDeploy } from './deploy.ts';
 import { denial, HOOK_CLIENTS, HOOK_SECONDS, notification, permissionRequest } from './hook.ts';
 import { hookInit } from './hook-init.ts';
 import { init } from './init.ts';
+import { labelsOf } from './labels.ts';
 import { MCP_CLIENTS, mcpInit } from './mcp-init.ts';
 import { miniAppOf } from './mini-app.ts';
 import { type InputOf, inputIssue, isInput, type Param, usage } from './params.ts';
@@ -121,6 +122,14 @@ const FILES = {
 	description:
 		'A file below the roots that goes out as a reply to the message, 1 to 10 of them, as an absolute path for an MCP client: png, jpg, jpeg and webp as photos, mp4 as videos, any other file as a document. 2 or more photos and videos form one album, 2 or more documents another.',
 	cli: { flag: 'file', label: 'path' },
+} as const;
+const LABELS = {
+	name: 'labels',
+	type: 'string',
+	many: true,
+	description:
+		'A label for each file, in the order of the files, for pictures the user compares: "<tag>" or "<tag>: <title>", with a tag of 1 to 12 characters and a title of up to 40. It stands in a band below the picture, grey for Before, green for After, and a colour of its own for each tag that ends in A to E or 1 to 5. Every file is then a png or jpg.',
+	cli: { flag: 'label', label: 'tag: title' },
 } as const;
 const CHAT = { name: 'chat', type: 'string', description: 'The name of a chat in chats of the config. Without it, and without home, the chat is the group of the project of this directory, else the home chat. info prints it as sendsTo.', cli: { label: 'name' } } as const;
 const HOME = { name: 'home', type: 'boolean', description: 'Takes the home chat, also in a directory whose project has a group.' } as const;
@@ -343,10 +352,10 @@ const send = command({
 	name: 'send',
 	description: 'Sends a message that asks nothing, from Markdown, with its files as replies. Prints its Sent, which edit takes.',
 	tool: 'send_message',
-	params: [FILES, VIEW, CHAT, HOME, TOPIC, REPLY_TO, { name: 'silent', type: 'boolean', description: 'Sends without a notification sound.' }, STRICT, DRY_RUN, BODY],
+	params: [FILES, LABELS, VIEW, CHAT, HOME, TOPIC, REPLY_TO, { name: 'silent', type: 'boolean', description: 'Sends without a notification sound.' }, STRICT, DRY_RUN, BODY],
 	async run(input, context) {
 		const attach = attachOf(input.files, context);
-		const session = await openSession(context, { chat: recipient(input, context, replyIn(input)) });
+		const session = await openSession(context, { chat: recipient(input, context, replyIn(input)), ...labelsOf(input.labels, attach.attach) });
 		const spec = message({ markdown: input.body }, { ...attach, ...viewHost(session, input.view), ...(input.silent ? { silent: true } : {}) });
 		const outcome = await session.chat.send(spec, { ...placeOf(input), ...(input.strict ? { strict: true } : {}), ...(input.dryRun ? { dryRun: true } : {}) });
 		if (outcome.kind === 'ok' || outcome.kind === 'dry') report(context, outcome.warnings);
@@ -410,6 +419,7 @@ const ask = command({
 			cli: { label: 'user id' },
 		},
 		FILES,
+		LABELS,
 		VIEW,
 		ANSWER_IN,
 		CHAT,
@@ -434,7 +444,7 @@ const ask = command({
 		if (inView && input.view === undefined) return failed({ error: 'refused', code: 'shape', message: '--answer-in view needs --view with the view whose tabs the options name' });
 		if (input.ref !== undefined && isHookRef(input.ref)) return hookRefused(input.ref);
 		const attach = attachOf(input.files, context);
-		const session = await openSession(context, { chat: recipient(input, context, replyIn(input)) });
+		const session = await openSession(context, { chat: recipient(input, context, replyIn(input)), ...labelsOf(input.labels, attach.attach) });
 		const body = { markdown: input.body };
 		const extras = { ...attach, ...viewHost(session, input.view), ...(input.once ? { once: true } : {}) };
 		const held = input.ref !== undefined ? await session.chat.get(input.ref) : undefined;
