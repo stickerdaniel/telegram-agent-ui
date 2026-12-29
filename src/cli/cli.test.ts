@@ -1,5 +1,5 @@
 import { afterEach, expect, setDefaultTimeout, spyOn, test } from 'bun:test';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { type Config, paths, writeConfig } from '../commands/config.ts';
@@ -422,6 +422,8 @@ test('labels that do not fit the files are refused before anything is sent, also
 	for (const name of ['a.png', 'b.png']) writeFileSync(join(at.work, name), picture(300, 200));
 	writeFileSync(join(at.work, 'c.webp'), photo('webp'));
 	copyFileSync(CLIP, join(at.work, 'run.mp4'));
+	writeFileSync(join(at.work, 'huge.png'), picture(1, 1));
+	truncateSync(join(at.work, 'huge.png'), 50_000_001);
 	await at.store.set('listener', { v: 1, heartbeat: Date.now() });
 	const body = file(at, 'm.md', 'Which one?');
 	const cases = [
@@ -430,6 +432,7 @@ test('labels that do not fit the files are refused before anything is sent, also
 		[['--label', 'A'], EXIT.usage, '0 files came with 1 labels'],
 		[['--file', 'a.png', '--file', './a.png', '--label', 'A', '--label', 'B'], EXIT.usage, 'a.png is named twice'],
 		[['--file', 'run.mp4', '--label', 'A'], EXIT.usage, 'run.mp4 is none'],
+		[['--file', 'huge.png', '--label', 'A'], EXIT.refused, 'huge.png has 50000001 bytes, more than 50000000'],
 		[['--file', 'a.png', '--label', 'A:Compact'], EXIT.refused, 'has a ":" in its tag'],
 		[['--file', 'a.png', '--file', 'c.webp', '--label', 'A', '--label', 'B'], EXIT.refused, 'c.webp: a label goes below a PNG or JPEG picture, and this file is neither: convert it to .png first'],
 	] as const;

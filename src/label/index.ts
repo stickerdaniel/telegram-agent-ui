@@ -95,6 +95,7 @@ const TAG = 1.2;
 const MAX_RATIO = 1.4;
 const MAX_SIDE = 2560;
 const LAYOUT_ROUNDS = 8;
+const INPUT = { side: 50_000, pixels: 100_000_000 } as const;
 
 function layout(w: number, h: number, view: { width: number; height: number }): { width: number; height: number; font: number; band: number } {
 	let width = w;
@@ -167,16 +168,13 @@ function draw(renderer: Renderer, href: string, image: { width: number; height: 
 export async function labelImage(input: Uint8Array, label: Label, options: { album?: boolean } = {}): Promise<Uint8Array<ArrayBuffer>> {
 	const format = formatOf(input);
 	if (!format) throw new ShapeError('a label goes below a PNG or JPEG picture, and this file is neither: convert it to .png first');
-	const { mime, orientation = 1 } = format;
+	const { mime, width, height, orientation = 1 } = format;
+	if (Math.min(width, height) < 1 || Math.max(width, height) > INPUT.side || width * height > INPUT.pixels) {
+		throw new ShapeError(`a label goes below a picture of 1 to ${INPUT.side} px per side and at most ${INPUT.pixels / 1e6} megapixels, and this one has ${width} x ${height} px: scale it first`);
+	}
 	if (orientation !== 1) throw new ShapeError(`the JPEG has the EXIF orientation ${orientation}, which a label does not apply: export it as .png with the rotation applied first`);
 	loading ??= load();
-	const renderer = await loading;
-	let png: Uint8Array | undefined;
-	try {
-		png = draw(renderer, `data:${mime};base64,${Buffer.from(input).toString('base64')}`, format, label, options.album === true);
-	} catch (error) {
-		throw new ShapeError(`the picture of ${format.width} x ${format.height} px cannot be drawn: scale it down, or convert it to .png first`, { cause: error });
-	}
+	const png = draw(await loading, `data:${mime};base64,${Buffer.from(input).toString('base64')}`, format, label, options.album === true);
 	if (!png) throw new ShapeError('the picture shows nothing once it is drawn, so it is damaged or fully transparent: convert it to .png first');
 	return new Uint8Array(png);
 }

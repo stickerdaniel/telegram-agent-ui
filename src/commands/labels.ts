@@ -2,6 +2,7 @@ import { kindOf } from '../core/render.ts';
 import { type Attachment, type Publishable, type Readable, ShapeError } from '../core/types.ts';
 import { FileRefused } from '../files/roots.ts';
 import { type Label, labelImage, parseLabel } from '../label/index.ts';
+import { FILE_LIMITS } from './config.ts';
 import { Failed } from './result.ts';
 
 const usage = (message: string) => new Failed({ error: 'usage', message });
@@ -22,6 +23,7 @@ export async function labelled(files: readonly Publishable[], labels: readonly L
 		for (const [index, file] of files.entries()) {
 			const label = labels[index];
 			if (!label) throw new Error(`unreachable: ${file.path} has no label`);
+			if (file.size > FILE_LIMITS.cloud) return { kind: 'refused', code: 'shape', reason: `${file.path} has ${file.size} bytes, more than ${FILE_LIMITS.cloud}` };
 			try {
 				const bytes = await labelImage(await file.bytes(), label, { album: files.length > 1 });
 				drawn.push({ path: file.path, type: 'image/png', size: bytes.length, bytes: async () => bytes, stream: () => new Blob([bytes]).stream(), close: async () => {} });

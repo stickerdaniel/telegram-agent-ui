@@ -1,5 +1,4 @@
 import { describe, expect, setDefaultTimeout, test } from 'bun:test';
-import { crc32 } from 'node:zlib';
 import { ShapeError } from '../core/types.ts';
 import { decoded, photo, picture, turnedPhoto } from './fixtures.ts';
 import { labelImage, parseLabel } from './index.ts';
@@ -116,7 +115,6 @@ describe('labelImage', () => {
 		const bytes = picture(1, 1);
 		bytes.writeUInt32BE(width, 16);
 		bytes.writeUInt32BE(height, 20);
-		bytes.writeUInt32BE(crc32(bytes.subarray(12, 29)), 29);
 		return bytes;
 	};
 	test.each([
@@ -124,7 +122,9 @@ describe('labelImage', () => {
 		['a file that is no picture', () => Buffer.from('not a picture'), 'this file is neither: convert it to .png first'],
 		['a truncated PNG', () => picture(400, 200).subarray(0, 64), 'damaged or fully transparent'],
 		['a fully transparent PNG', () => picture(300, 200, () => [0, 0, 0, 0]), 'damaged or fully transparent'],
-		['a PNG too large to decode', () => claiming(30_000, 30_000), 'cannot be drawn: scale it down'],
+		['a PNG of too many pixels', () => claiming(10_001, 10_000), 'this one has 10001 x 10000 px: scale it first'],
+		['a PNG with too long a side', () => claiming(1, 50_001), 'this one has 1 x 50001 px: scale it first'],
+		['a PNG without a width', () => claiming(0, 200), 'this one has 0 x 200 px'],
 		['a JPEG that EXIF rotates', () => turnedPhoto(6), 'EXIF orientation 6'],
 	])('refuses %s, and draws the next picture', async (_, input, message) => {
 		const refused = labelImage(input(), parseLabel('A'));
