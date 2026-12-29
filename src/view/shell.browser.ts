@@ -359,6 +359,18 @@ for (const engine of [chromium, webkit])
 			}
 		});
 
+		test('a page with a script neither changes the grid of the others nor follows it, whatever it reports', async () => {
+			const loud = pictures('B', [244, 900]);
+			const html = 'page' in loud.content ? loud.content.page : '';
+			const { page: tab } = await open([pictures('A', [244, 244]), { label: 'B', content: { page: `${html}<script>parent.postMessage({ type: 'view-rows', rows: [5000, 5000, 5000] }, '*');</script>`, script: true } }, pictures('C', [300, 244])], { device: 'phone' });
+			await preview(tab, 0);
+			await retry(async () => expect(await tops(tab, 0)).toEqual(await tops(tab, 2)));
+			const [first = 0, second = 0] = await tops(tab, 0);
+			expect([first < 100, second - first]).toEqual([true, 324]);
+			const [own = 0, next = 0] = await tops(tab, 1);
+			expect(next - own).toBe(268);
+		});
+
 		test('a turned phone gets a new grid', async () => {
 			const scaled = (label: string, shapes: number[]): Tab => ({ label, content: page(`<style>body { margin: 0; } img { display: block; width: 100%; margin-bottom: 24px; }</style><h1 hidden>${label}</h1>${shapes.map((shape) => `<img src="${PICTURE}" style="aspect-ratio: 1 / ${shape}">`).join('')}`) });
 			const { page: tab } = await open([scaled('A', [1, 1, 1, 1, 1]), scaled('B', [1, 2, 1, 1, 1])], { device: 'phone' });

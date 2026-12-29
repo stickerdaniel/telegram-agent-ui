@@ -1203,8 +1203,8 @@ function place(entry) {
 // so the same picture starts at the same height in all of them. A page with --script keeps its layout.
 function align() {
 	frames.forEach(function (entry) {
-		if (!entry.rows || entry.script) return;
-		var alike = frames.filter(function (other) { return other.rows && !other.script && other.rows.length === entry.rows.length; });
+		if (!entry.rows) return;
+		var alike = frames.filter(function (other) { return other.rows && other.rows.length === entry.rows.length; });
 		var grid = entry.rows.map(function (_, row) { return Math.max.apply(null, alike.map(function (other) { return other.rows[row]; })); });
 		if (JSON.stringify(grid) === entry.grid) return;
 		entry.grid = JSON.stringify(grid);
@@ -1770,7 +1770,7 @@ function draw(answer) {
 		if (!entry || !data) return;
 		var side = data.key === 'ArrowLeft' || data.key === 'ArrowRight';
 		if (data.type === 'view-key' && side) move(data.key);
-		if (data.type === 'view-rows' && Array.isArray(data.rows) && data.rows.length <= 1000 && data.rows.every(function (row) { return row >= 0 && row < 1e6; })) {
+		if (data.type === 'view-rows' && !entry.script && Array.isArray(data.rows) && data.rows.length <= 1000 && data.rows.every(function (row) { return row >= 0 && row < 1e6; })) {
 			entry.rows = data.rows;
 			entry.grid = null;
 			align();
