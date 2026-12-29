@@ -535,7 +535,7 @@ export function createChat(io: ChatIO): Chat {
 			const first = await store.lock(questionKey(ref), async (): Promise<Outcome | { kind: 'sent'; sent: Sent; shown: Question; files: Map<string, Publishable>; steps: Step[] }> => {
 				if ((await store.get(tombstoneKey(ref))) !== undefined) return refused('ref-conflict', `the ref ${ref} belonged to a question that is gone`);
 				const { question: stored, held: taken } = await load(ref);
-				if (taken) return stored && sameJson(stored.spec, asked.spec) ? held(stored, steps, warnings) : refused('ref-conflict', `the ref ${ref} belongs to another question`);
+				if (taken) return stored?.chat === chat && sameJson(stored.spec, asked.spec) ? held(stored, steps, warnings) : refused('ref-conflict', `the ref ${ref} belongs to another question${stored && stored.chat !== chat ? `, in chat ${stored.chat}` : ''}`);
 				if (asked.status === 'closed') return refused('closed', 'expiresAt has passed');
 				const listener = await store.get(LISTENER_KEY);
 				const { alive } = listenerStatus(listener, now());

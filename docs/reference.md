@@ -117,7 +117,7 @@ telegram-agent-ui send --file shots/before.png --file shots/after.png --file rep
 # {"chat":111,"message":632,"files":[633,634,635]}
 ```
 
-`delete <message id>...` deletes messages that the bot sent, in a private chat or a group. In a repository with a group it needs `--home` or `--chat <name>`, see [Several chats](#several-chats). `send` prints the ids: `message` is the text, and `files` lists its files, each a message of its own. A deletion cannot be undone, and Telegram allows it for 48 hours after the send.
+`delete <message id>...` deletes messages that the bot sent, in a private chat or a group. With several chats it needs `--home` or `--chat <name>`, see [Several chats](#several-chats). `send` prints the ids: `message` is the text, and `files` lists its files, each a message of its own. A deletion cannot be undone, and Telegram allows it for 48 hours after the send.
 
 ```sh
 telegram-agent-ui delete 633 634
@@ -281,7 +281,7 @@ The config keeps the binding under `projects`, which maps the path of the reposi
 
 `--chat <name>` picks a chat of `chats` for the first row, and `--home` the home chat. The `chat` that `send` prints tells where the message went. `info` prints `project` and `sendsTo`, with the reason when the directory belongs to no project. An MCP client's first `file://` root counts as its directory; without one, messages go to the home chat unless the tool gets `chat`.
 
-Two chats can hold the same message id. In a repository with a group, `react`, `delete` and `--reply-to` therefore need `--home` or `--chat <name>` and are refused with `chat` otherwise. `--topic` works in the home chat only.
+Two chats can hold the same message id. Once `chats` has an entry, `react`, `delete` and `--reply-to` therefore need `--home` or `--chat <name>` from any directory and are refused with `chat` otherwise. A `--ref` belongs to one chat: asking with it again in another is refused with `ref-conflict`. `--topic` works in the home chat only.
 
 `ask` exits 3 and sends nothing while the running `listen` does not hear the group: restart it.
 

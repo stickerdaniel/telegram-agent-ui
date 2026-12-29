@@ -41,10 +41,10 @@ async function chosen({ chat: name, home }: Recipient, context: Context, config:
 		if (chat === undefined) throw refused(`the config has no chat ${name}: chat add adds one`);
 		return chat;
 	}
-	if (home || !config.projects) return config.chat;
-	const { sendsTo } = await routeOf(context, config);
-	if (names !== undefined && sendsTo.name !== undefined) throw refused(`the home chat and chat ${sendsTo.name} of this project can both hold ${names}: add --chat ${sendsTo.name} or --home. Nothing changed`);
-	return sendsTo.chat;
+	if (home) return config.chat;
+	const others = Object.keys(config.chats ?? {});
+	if (names !== undefined && others.length > 0) throw refused(`the home chat and each chat of chats can hold ${names}: add --chat ${others.join(' or --chat ')} or --home. Nothing changed`);
+	return config.projects ? (await routeOf(context, config)).sendsTo.chat : config.chat;
 }
 
 export const chatOfQuestion =
@@ -54,9 +54,10 @@ export const chatOfQuestion =
 
 export const chatOfMessage =
 	(message: { ref: string } | { sent: Sent | undefined }): ChooseChat =>
-	async (found) => {
+	(found) => {
+		if ('ref' in message) return chatOfQuestion(message.ref)(found);
 		const { config } = found;
-		const chat = 'ref' in message ? await chatOfQuestion(message.ref)(found) : message.sent?.chat;
+		const chat = message.sent?.chat;
 		return chat !== undefined && Object.values(config.chats ?? {}).includes(chat) ? chat : config.chat;
 	};
 

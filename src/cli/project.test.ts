@@ -108,7 +108,7 @@ test('the questions and notifications of the hooks stay in the private chat', as
 	expect(await asked).toMatchObject({ code: 0, out: { hookSpecificOutput: { decision: { behavior: 'allow' } } } });
 });
 
-test('without projects in the config, or with one whose chat is gone, every command of a repository uses the private chat', async () => {
+test('without projects in the config, or with one whose chat is gone, a repository sends to the private chat', async () => {
 	const bare = await machine(() => ({ chats: { web: GROUP } }));
 	const gone = await machine();
 	const file = paths(gone.env).configFile;
@@ -118,22 +118,38 @@ test('without projects in the config, or with one whose chat is gone, every comm
 		[bare, gone].map(async (at) => {
 			await at.heard({});
 			expect(await at.run(at.web, ['send', '-'])).toMatchObject({ code: 0, out: { chat: HOME, message: 1001 } });
-			expect(await at.run(at.web, ['send', '--reply-to', '1001', '--topic', '7', '-'])).toMatchObject({ code: 0, out: { chat: HOME, topic: 7 } });
+			expect(await at.run(at.web, ['send', '--topic', '7', '-'])).toMatchObject({ code: 0, out: { chat: HOME, topic: 7 } });
 			expect(await at.run(at.web, ['ask', '--yes-no', '-'])).toMatchObject({ code: 0 });
-			expect(await at.run(at.web, ['react', '1001', '👍'])).toMatchObject({ code: 0 });
-			expect(await at.run(at.web, ['delete', '1001'])).toMatchObject({ code: 0, out: { deleted: [1001] } });
 			expect(new Set(at.server.received.map((call) => call.payload.chat_id))).toEqual(new Set([HOME]));
 		}),
 	);
 });
 
-test('in a repository with a group a message id needs --home or --chat, which reach the right one of two messages with that id', async () => {
+test('with the private chat alone a message id needs no chat', async () => {
+	const at = await machine(() => ({}));
+	expect(await at.run(at.web, ['send', '-'])).toMatchObject({ out: { chat: HOME, message: 1001 } });
+	expect(await at.run(at.web, ['send', '--reply-to', '1001', '-'])).toMatchObject({ code: 0 });
+	expect(await at.run(at.web, ['react', '1001', '👍'])).toMatchObject({ code: 0 });
+	expect(await at.run(at.web, ['delete', '1001'])).toMatchObject({ code: 0, out: { deleted: [1001] } });
+});
+
+test('a ref asked in one group is refused in another chat, so no project gets the answer of another', async () => {
+	const at = await machine((root) => ({ chats: { web: GROUP, shop: -4000 }, projects: { [join(root, 'web')]: 'web', [join(root, 'web-shop')]: 'shop' } }));
+	await at.heard({ chats: [HOME, GROUP, -4000] });
+	const ask = (cwd: string, ...where: string[]) => at.run(cwd, ['ask', '--ref', 'release', '--yes-no', ...where, '-'], 'Release now?');
+	expect(await ask(at.web)).toMatchObject({ code: 0 });
+	for (const again of [await ask(at.shop), await ask(at.web, '--home')]) expect(again).toMatchObject({ code: EXIT.refused, out: { code: 'ref-conflict', message: expect.stringContaining(String(GROUP)) } });
+	expect(await ask(at.web)).toMatchObject({ code: 0, out: { status: 'pending' } });
+	expect(at.chats()).toEqual([GROUP]);
+});
+
+test('with several chats a message id needs --home or --chat from any directory, which reach the right one of two messages with that id', async () => {
 	const at = await machine();
 	expect(await at.run(at.web, ['send', '-'])).toMatchObject({ out: { chat: GROUP, message: 1001 } });
 	expect(await at.run(at.web, ['send', '--home', '-'])).toMatchObject({ out: { chat: HOME, message: 1001 } });
 	const before = at.server.received.length;
 	const both = expect.stringMatching(/--chat web .*--home/);
-	const refusals = await Promise.all([['delete', '1001'], ['react', '1001', '👍'], ['send', '--reply-to', '1001', '-'], ['ask', '--text', '--reply-to', '1001', '-']].map((args) => at.run(at.web, args)));
+	const refusals = await Promise.all([at.web, at.plain].flatMap((cwd) => [['delete', '1001'], ['react', '1001', '👍'], ['send', '--reply-to', '1001', '-'], ['ask', '--text', '--reply-to', '1001', '-']].map((args) => at.run(cwd, args))));
 	for (const refusal of refusals) expect(refusal).toMatchObject({ code: EXIT.refused, out: { code: 'chat', message: both } });
 	expect(at.server.received).toHaveLength(before);
 
@@ -214,4 +230,16 @@ test('a group with a new id is named with its config key, and a group that is go
 	for (const args of [['send', '-'], ['ask', '--text', '-']]) expect(await at.run(at.web, args)).toMatchObject({ code: EXIT.refused, out: { code: 'server', message: expect.stringMatching(/-1009.*chats\.web/) } });
 	for (const args of [['send', '-'], ['ask', '--text', '-']]) expect(await at.run(at.web, args)).toMatchObject({ code: EXIT.refused, out: { code: 'server', message: expect.stringMatching(/--home.*chats\.web/) } });
 	expect(at.chats()).toEqual([GROUP, GROUP, GROUP, GROUP]);
+});
+
+test('a question of a group that left the config is edited and closed in that group', async () => {
+	const at = await machine();
+	await at.heard();
+	expect(await at.run(at.web, ['ask', '--ref', 'q1', '--yes-no', '-'])).toMatchObject({ code: 0 });
+	const file = paths(at.env).configFile;
+	const { chats: _chats, projects: _projects, ...left } = JSON.parse(readFileSync(file, 'utf8'));
+	writeFileSync(file, JSON.stringify(left));
+	expect(await at.run(at.plain, ['edit', '--ref', 'q1', '-'], 'Merge it now?')).toMatchObject({ code: 0 });
+	expect(await at.run(at.plain, ['close', 'q1'])).toMatchObject({ code: 0 });
+	expect(new Set(at.server.calls('editMessageText').map((call) => call.payload.chat_id))).toEqual(new Set([GROUP]));
 });
