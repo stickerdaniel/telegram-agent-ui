@@ -888,6 +888,26 @@ test('chat add names a group that listen and fetch then take, and refuses a chat
 	await listening.result();
 });
 
+test('chat photo uploads the image to the named group, and refuses an unknown name, a file outside the roots and a group without the bot as admin', async () => {
+	const at = await machine();
+	for (const chat of [-4000, -4001]) at.server.setAdmin(chat);
+	for (const [name, id] of [['web', '-4000'], ['docs', '-4001']] as const) await run(at, ['chat', 'add', name, id]);
+	const logo = file(at, 'logo.png', 'the logo');
+	expect(await run(at, ['chat', 'photo', 'docs', logo])).toMatchObject({ code: 0, out: { chat: 'docs' } });
+	const [set, ...more] = at.server.calls('setChatPhoto');
+	expect(more).toEqual([]);
+	expect(set).toMatchObject({ payload: { chat_id: -4001 }, files: [{ field: 'photo', name: 'logo.png', type: 'image/png' }] });
+	expect(new TextDecoder().decode(set?.files[0]?.bytes)).toBe('the logo');
+	const outside = join(at.root, 'other.png');
+	writeFileSync(outside, 'another logo');
+	for (const [name, path, code] of [['toString', logo, 'chat'], ['web', outside, 'outside-roots']] as const) {
+		expect(await run(at, ['chat', 'photo', name, path]), name).toMatchObject({ code: EXIT.refused, out: { code } });
+	}
+	expect(at.server.calls('setChatPhoto')).toHaveLength(1);
+	at.server.fail('setChatPhoto', { status: 400, description: 'Bad Request: not enough rights to change chat photo' });
+	expect(await run(at, ['chat', 'photo', 'web', logo])).toMatchObject({ code: EXIT.refused, out: { code: 'server', message: expect.stringContaining('not enough rights') } });
+});
+
 test('a listener killed after its update command ran and before the receipt was cleared hands the update over again under the same key', async () => {
 	const at = await machine();
 	const first = await listener(at, ['--on-update', 'cat >> updates.jsonl; sleep 60']);

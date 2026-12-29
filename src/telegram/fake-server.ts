@@ -190,6 +190,8 @@ export function fakeBotApi() {
 				if (!file) return refusal(400, 'Bad Request: invalid file_id');
 				return ok({ file_id: payload.file_id, file_unique_id: file.unique, file_size: file.size ?? file.bytes.length, file_path: file.path });
 			}
+			case 'setChatPhoto':
+				return adminIn.has(Number(payload.chat_id)) && files.some((file) => file.field === 'photo') ? ok(true) : refusal(400, 'Bad Request: not enough rights to change chat photo');
 			case 'createForumTopic':
 				return ok({ message_thread_id: ++nextTopic, name: payload.name, icon_color: 7322096 });
 			case 'getForumTopicIconStickers':
