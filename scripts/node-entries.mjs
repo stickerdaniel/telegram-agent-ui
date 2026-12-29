@@ -85,7 +85,7 @@ await bot.handleUpdate(tap('node3', asked.sent.message));
 assert.equal((await hosted.get('node3')).status, 'answered');
 server.close();
 
-const pixel = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4+vX7fwAJTAPLPvkWdwAAAABJRU5ErkJggg==', 'base64');
+const pixel = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4+u3HfwAJqgPjUnICQgAAAABJRU5ErkJggg==', 'base64');
 const band = Buffer.from(await labelImage(pixel, parseLabel('After: Header')));
 assert.equal(band.toString('latin1', 1, 4), 'PNG');
 assert.ok(band.readUInt32BE(16) > 100 && band.readUInt32BE(20) > 1);
