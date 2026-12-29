@@ -36,6 +36,8 @@ EOF
 
 A pick between variants has one tab per variant, with the role `option` and one `recommended`. Each option carries the label of its tab, so a tap opens the view on that tab. The view adds the letters.
 
+Show the same states in the same order in every tab, one picture per state.
+
 **Incorrect:**
 
 ```sh
