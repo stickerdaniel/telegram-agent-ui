@@ -14,7 +14,7 @@ test('a chat asks on the fake Bot API and takes the tap a user makes there', asy
 	api = fakeBotApi();
 	const chat = createChat({ call: fetchCall({ token: api.token, apiUrl: api.url }), store: memoryStore(), chat: 111 });
 	const sent = await chat.send(choice({ markdown: 'Merge now?' }, [{ label: 'Merge' }, { label: 'Wait' }]), { ref: 'merge001' });
-	if (sent.kind !== 'ok') throw new Error(sent.kind);
+	if (sent.kind !== 'ok' || !sent.sent) throw new Error(sent.kind);
 	const tap = api.tap(sent.sent.message, 1);
 	await chat.handle(tap as unknown as Parameters<typeof chat.handle>[0]);
 	expect(await chat.get('merge001')).toMatchObject({ status: 'answered' });
