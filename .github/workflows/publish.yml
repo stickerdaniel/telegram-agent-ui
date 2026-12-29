@@ -84,9 +84,8 @@ jobs:
           [ "$publish" = false ] || [ "$release" = true ] || fail "v$version is tagged, but npm lacks telegram-agent-ui@$version."
           # Only the commit that set the version may release it: after a failed
           # release, a later run would else publish or tag its own code.
-          if [ "$release" = true ] && [ "$(git show HEAD^:package.json | jq -r .version)" = "$version" ]; then
-            fail "$version has no tag yet: rerun the Publish run of the merge that set it."
-          fi
+          parent="$(git show HEAD^:package.json | jq -er .version)"
+          [ "$release" = false ] || [ "$parent" != "$version" ] || fail "$version has no tag yet: rerun the Publish run of the merge that set it."
           if [ "$release" = false ]; then
             version="${version%.*}.$((${version##*.} + 1))-next.$(git rev-list --count "v$version..HEAD")"
             dist_tag=next
