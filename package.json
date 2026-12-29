@@ -107,7 +107,6 @@
 		"!src/secret/machine.ts",
 		"!src/secret/probe.ts",
 		"!src/store/lock-child.ts",
-		"!src/telegram/fake-server.ts",
 		"!src/telegram/fetch-child.ts",
 		"!src/view/fixtures.ts"
 	],

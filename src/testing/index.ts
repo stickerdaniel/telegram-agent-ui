@@ -1,5 +1,8 @@
 import type { Call, CallResponse, Store } from '../core/types.ts';
 
+export { type FakeBotApi, fakeBotApi } from '../telegram/fake-server.ts';
+export { launchKey, memoryStorage } from './views.ts';
+
 export type Scripted = CallResponse | ((call: Call) => CallResponse);
 
 const DATE = 1794908513;
