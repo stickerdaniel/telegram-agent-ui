@@ -4,11 +4,14 @@ import { basename, dirname, join, resolve } from 'node:path';
 const isDirectory = async (path: string) => (await stat(path).catch(() => undefined))?.isDirectory() === true;
 
 async function commonDirectory(gitDirectory: string): Promise<string | undefined> {
-	const linked = await readFile(join(gitDirectory, 'commondir'), 'utf8').catch(() => undefined);
-	const common = linked === undefined ? gitDirectory : resolve(gitDirectory, linked.replace(/[\r\n]+$/, ''));
-	const head = await lstat(join(gitDirectory, 'HEAD')).catch(() => undefined);
+	const own = await realpath(gitDirectory).catch(() => undefined);
+	if (own === undefined) return undefined;
+	const linked = await readFile(join(own, 'commondir'), 'utf8').catch(() => undefined);
+	const common = linked === undefined ? own : await realpath(resolve(own, linked.replace(/[\r\n]+$/, ''))).catch(() => undefined);
+	if (common === undefined || (linked !== undefined && dirname(own) !== join(common, 'worktrees'))) return undefined;
+	const head = await lstat(join(own, 'HEAD')).catch(() => undefined);
 	if (!head || !(await isDirectory(join(common, 'objects'))) || !(await isDirectory(join(common, 'refs')))) return undefined;
-	return realpath(common);
+	return common;
 }
 
 const keyOf = (common: string) => (basename(common) === '.git' ? dirname(common) : common);

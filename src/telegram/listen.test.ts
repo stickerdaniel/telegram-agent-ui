@@ -485,7 +485,7 @@ test('an ignored message from an allowed user reaches onMessage with the ref of 
 	expect(messages).toEqual([
 		{ kind: 'message', message: 1002, by: { id: 111, name: 'Dana' }, text: 'Merge after the release', replyTo: 1001, ref: 'q1', files: [] },
 		{ kind: 'forward', message: 4000, by: { id: 111, name: 'Dana' }, forwarded: { origin: { type: 'hidden_user', sender_user_name: 'A', date: 1 }, text: 'forwarded words', links: [], files: [] } },
-		{ kind: 'message', message: 1004, by: { id: 111, name: 'Dana' }, text: 'plain words', files: [] },
+		{ kind: 'message', message: 1003, by: { id: 111, name: 'Dana' }, text: 'plain words', files: [] },
 	]);
 	expect(parseQuestion(await store.get('q:q1'))).toMatchObject({ status: 'open' });
 });

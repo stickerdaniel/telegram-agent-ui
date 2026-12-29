@@ -678,7 +678,7 @@ export function createChat(io: ChatIO): Chat {
 			const { question } = await load(ref);
 			if (!question) return refused('unknown-ref', `no question ${ref} is stored`);
 			const known = sentOf(question);
-			if (known && known.message !== sent.message) return refused('unknown-ref', `message ${sent.message} is not the message of question ${ref}`);
+			if (question.chat !== chat || (known && known.message !== sent.message)) return refused('unknown-ref', `message ${sent.message} is not the message of question ${ref}`);
 			if (question.status === 'closed') return refused('closed', `question ${ref} is closed`);
 			let next: Question;
 			try {
