@@ -48,7 +48,7 @@ await chat.flush(); // onAnswer gets { ref, seq, answer, by, meta, delivery: 'k7
 await chat.wait('k7q2m4xa', { seconds: 10 }); // { status: 'answered', answer: { kind: 'choice', index: 0, label: 'Yes', value: 'yes' }, ... }
 ```
 
-Bun imports the TypeScript sources. Node 20 and newer import the JavaScript and declarations in `dist/`, which `bun run build` writes; `bun run test:node` builds them, imports all 12 entries with `node` and runs the bin and its MCP server.
+Bun imports the TypeScript sources. Node 20 and newer import the JavaScript and declarations in `dist/`, which `bun run build` writes; `bun run test:node` builds them, imports all 13 entries with `node` and runs the bin and its MCP server.
 
 ## CLI
 
@@ -116,6 +116,24 @@ A body comes from a file or from `-` for stdin. A file must lie below the workin
 telegram-agent-ui send --file shots/before.png --file shots/after.png --file report.pdf result.md
 # {"chat":111,"message":632,"files":[633,634,635]}
 ```
+
+`--label "<tag>"` or `--label "<tag>: <title>"` puts a band with that text below a picture. With labels every `--file` is a png or jpg, and each takes one label, in the order of the files:
+
+```sh
+telegram-agent-ui send --file shots/before.png --label Before --file shots/after.png --label 'After: 32 px logo' result.md
+```
+
+A tag has 1 to 12 characters and a title up to 40, in Latin letters, digits and common punctuation. The band is grey for `Before` and `Old`, green for `After` and `New`, the same for the German `Vorher`, `Alt`, `Heute`, `Nachher` and `Neu`, a colour of its own for a tag that ends in `A` to `E` or `1` to `5`, and grey for any other. The picture goes out as a PNG of at most 2,560 px on its long side. A tall picture gets wider sides in the colours of its edges, so that the buttons of Telegram's full-screen viewer leave the band free. Any other file type, a JPEG that EXIF rotates and a picture that cannot be drawn are refused before the message is sent, also with `--dry-run`.
+
+`telegram-agent-ui/label` draws the same band for a program that sends with its own bot. `album: true` sizes it for a picture of an album, and both functions throw the core's `ShapeError` for what they refuse:
+
+```ts
+import { labelImage, parseLabel } from 'telegram-agent-ui/label';
+
+const png = await labelImage(await readFile('after.png'), parseLabel('After: 32 px logo'), { album: true });
+```
+
+It needs a file system and WebAssembly. The renderer and its font load with the first label.
 
 `delete <message id>...` deletes messages that the bot sent, in a private chat or a group. With several chats it needs `--home` or `--chat <name>`, see [Several chats](#several-chats). `send` prints the ids: `message` is the text, and `files` lists its files, each a message of its own. A deletion cannot be undone, and Telegram allows it for 48 hours after the send.
 
@@ -317,7 +335,7 @@ The form opens only with launch data signed by Telegram for an allowed user. The
 
 ## MCP
 
-`telegram-agent-ui mcp` serves the tools `get_status`, `send_message`, `edit_message`, `ask_question`, `get_answer`, `close_question`, `delete_messages`, `publish_view` and `fetch_file` over stdio, one per command above. `send_message` and `ask_question` take a `topic`. `send_message`, `ask_question` and `delete_messages` take `chat` and `home`, see [Several chats](#several-chats). A tool takes its command's input and returns the command's JSON as text and as `structuredContent`, with `isError` on a failure. `ask_question` refuses without a live listener, and takes `answerIn: 'view'` for a pick inside the view, with each option a label or `{ label, tab }`, and `get_answer` waits 10 s by default, at most 50 s. A body file is an absolute path in `bodyFile`, below a root the client reports or a directory of `publishRoots`, and so is each attachment in `files` of `send_message` and `ask_question`. `publish_view` uploads files to the view host in your Cloudflare account, each tab's `file` an absolute path below those roots; the picture files of one label form a gallery tab, each with an optional `caption`.
+`telegram-agent-ui mcp` serves the tools `get_status`, `send_message`, `edit_message`, `ask_question`, `get_answer`, `close_question`, `delete_messages`, `publish_view` and `fetch_file` over stdio, one per command above. `send_message` and `ask_question` take a `topic`. `send_message` and `ask_question` take `labels`, one for each entry of `files`. `send_message`, `ask_question` and `delete_messages` take `chat` and `home`, see [Several chats](#several-chats). A tool takes its command's input and returns the command's JSON as text and as `structuredContent`, with `isError` on a failure. `ask_question` refuses without a live listener, and takes `answerIn: 'view'` for a pick inside the view, with each option a label or `{ label, tab }`, and `get_answer` waits 10 s by default, at most 50 s. A body file is an absolute path in `bodyFile`, below a root the client reports or a directory of `publishRoots`, and so is each attachment in `files` of `send_message` and `ask_question`. `publish_view` uploads files to the view host in your Cloudflare account, each tab's `file` an absolute path below those roots; the picture files of one label form a gallery tab, each with an optional `caption`.
 
 `mcp init --client <claude|cursor|vscode|codex|opencode>` writes the entry `npx telegram-agent-ui@latest mcp` into the client's user config and installs nothing. A config that cannot take the entry with every other setting kept is refused with `client-config` and left as it was. A second run changes nothing.
 
