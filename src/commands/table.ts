@@ -1,3 +1,4 @@
+import { homedir } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
 import { within } from '../chat/calls.ts';
 import { deliveryKey, questionKey } from '../chat/create.ts';
@@ -10,8 +11,8 @@ import { parseQuestion } from '../core/parse.ts';
 import { bindingOf } from '../core/render.ts';
 import { HOOK_REF_PREFIX, isHookRef, LIMITS, REF, VIEW_ID } from '../core/shape.ts';
 import type { Attachment, Option, Outcome, Question, TabRole, ViewClient, Warning } from '../core/types.ts';
-import { typeOf } from '../files/roots.ts';
-import { isAdmin, isChatName } from '../telegram/chats.ts';
+import { openPublishable, typeOf } from '../files/roots.ts';
+import { isAdmin, isChatName, setChatPhoto } from '../telegram/chats.ts';
 import { fetchFile, type FileSource } from '../telegram/fetch-file.ts';
 import { CURSOR_KEY, listen, parseCursor } from '../telegram/listen.ts';
 import { MESSAGE_PREFIX, parseStoredMessage, type StoredMessage, storedKey } from '../telegram/messages.ts';
@@ -660,6 +661,30 @@ const chatAdd = command({
 	},
 });
 
+const chatPhoto = command({
+	name: 'chat photo',
+	description: 'Sets the photo of a group from chats in the config. The bot must be an admin there.',
+	params: [
+		{ name: 'name', type: 'string', required: true, description: 'The name of the group in chats.', cli: { positional: true } },
+		{ name: 'image', type: 'string', required: true, description: 'A square png or jpg below the roots. Telegram shows it as a circle.', cli: { positional: true, label: 'file' } },
+	],
+	async run({ name, image }, context) {
+		const { call, config, roots } = await openSession(context);
+		const chat = new Map(Object.entries(config.chats ?? {})).get(name);
+		if (chat === undefined) return failed({ error: 'refused', code: 'chat', message: `the config has no chat ${name}: chat add adds one` });
+		const read = await openPublishable([image], { roots, cwd: context.cwd ?? '/', home: context.env.HOME || homedir() });
+		if (read.kind === 'refused') return failed({ error: 'refused', code: read.code, message: read.reason });
+		const [photo] = read.files;
+		if (!photo) return failed({ error: 'refused', code: 'shape', message: `cannot open ${image}` });
+		try {
+			const set = await setChatPhoto(call, chat, photo);
+			return set.kind === 'ok' ? done({ chat: name, photo: photo.path }) : telegramFailure(set, 'the photo may be set: look at the group before you run chat photo again');
+		} finally {
+			await photo.close();
+		}
+	},
+});
+
 const topicCreate = command({
 	name: 'topic create',
 	description: 'Makes a topic in the private chat and prints its id, which send and ask take as --topic. Needs topic mode.',
@@ -928,6 +953,7 @@ export const commands: readonly Command[] = [
 	fetchCommand,
 	reactCommand,
 	chatAdd,
+	chatPhoto,
 	topicCreate,
 	topicIconsCommand,
 	topicIcon,

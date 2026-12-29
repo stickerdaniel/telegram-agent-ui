@@ -250,6 +250,13 @@ telegram-agent-ui chat add web -1001234567890
 
 `chat add` asks Telegram whether the chat exists and the bot is an admin there, since Telegram sends group reactions only to a group admin bot. A name has 1 to 32 characters of a-z, 0-9 and `-`, with a letter first. A chat without the bot as admin is refused with `chat`, and a name or id the config already has with `conflict`. A running `listen` reads the new chat after a restart. To rename or remove a chat, edit `chats` in the config.
 
+`chat photo` sets the photo of a named group from a png or jpg below the roots. Telegram shows it as a circle and writes a line about the change into the group:
+
+```sh
+telegram-agent-ui chat photo web logo.png
+# {"chat":"web","photo":"/work/web/logo.png"}
+```
+
 An `--on-message` item of a named chat carries its name as `chat`. An item of the home chat has no `chat`. An item that waited while its chat left the config carries the chat id as a number. An `--on-update` item holds the chat id in `update`. `users` decides who may write, in every chat. `fetch` reads the files of all configured chats.
 
 ```sh

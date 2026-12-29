@@ -1,5 +1,6 @@
 import { isInt, isRecord } from '../core/check.ts';
 import { classify } from '../core/classify.ts';
+import type { Publishable } from '../core/types.ts';
 import type { Transport } from './fetch.ts';
 import { failure, type TopicRefused, type TopicUncertain } from './topics.ts';
 
@@ -25,4 +26,9 @@ export async function isAdmin(call: Transport, chat: number, bot: number): Promi
 	const member = classify('getChatMember', await call({ method: 'getChatMember', payload: { chat_id: chat, user_id: bot } }));
 	if (member.kind !== 'ok') return failure(member, 'getChatMember');
 	return { kind: 'ok', admin: isRecord(member.result) && member.result.status === 'administrator' };
+}
+
+export async function setChatPhoto(call: Transport, chat: number, photo: Publishable): Promise<{ kind: 'ok' } | TopicRefused | TopicUncertain> {
+	const set = classify('setChatPhoto', await call({ method: 'setChatPhoto', payload: { chat_id: chat }, files: [{ field: 'photo', path: photo.path }] }, { photo }));
+	return set.kind === 'ok' ? { kind: 'ok' } : failure(set, 'setChatPhoto');
 }
