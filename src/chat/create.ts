@@ -60,6 +60,7 @@ export type ChatIO = {
 	fileLimit?: number;
 	guards?: ((spec: Spec) => string | undefined)[];
 	onAnswer?: (answer: Delivered) => Promise<void>;
+	replies?: boolean;
 };
 
 export type SendOptions = { ref?: string; topic?: number; replyTo?: number; meta?: Json; expiresAt?: number; strict?: boolean; dryRun?: boolean; needsListener?: boolean };
@@ -69,7 +70,7 @@ export type Waited = { status: 'pending' | 'answered' | 'closed'; answer?: Answe
 export type Chat = {
 	send(spec: Spec, options?: SendOptions): Promise<Outcome>;
 	edit(sent: Sent, body: Body): Promise<Outcome>;
-	close(ref: string, body?: Body): Promise<Outcome>;
+	close(ref: string, body?: Body, options?: { answer?: string }): Promise<Outcome>;
 	delete(messages: number[], options?: { dryRun?: boolean }): Promise<Deletion>;
 	handle(update: Update): Promise<Handled>;
 	choose(choice: StoredChoice): Promise<Handled>;
@@ -700,7 +701,7 @@ export function createChat(io: ChatIO): Chat {
 
 	const answerable = async (question: Question | undefined) => (question?.correctable && !(await receives(question)) ? apply(question, { type: 'close' }) : question);
 
-	async function close(ref: string, body?: Body): Promise<Outcome> {
+	async function close(ref: string, body?: Body, { answer }: { answer?: string } = {}): Promise<Outcome> {
 		if (!isString(ref) || !REF.test(ref)) return refused('shape', `the ref "${String(ref)}" is not 1 to 32 characters of [A-Za-z0-9_-]`);
 		if (body !== undefined && !isBody(body)) return refused('shape', 'the body breaks its type');
 		const stranger = body && (await mentionRefusal(body));
@@ -710,7 +711,7 @@ export function createChat(io: ChatIO): Chat {
 			if (!question) return refused('unknown-ref', `no question ${ref} is stored`);
 			let next: Question;
 			try {
-				next = apply(question, { type: 'close', ...(body !== undefined ? { body } : {}), ...((await receives(question)) ? { correctable: true } : {}) });
+				next = apply(question, { type: 'close', ...(body !== undefined ? { body } : {}), ...((await receives(question)) ? { correctable: true } : {}), ...(answer !== undefined ? { mark: answer } : {}) });
 			} catch (error) {
 				return shapeRefusal(error);
 			}
@@ -787,7 +788,7 @@ export function createChat(io: ChatIO): Chat {
 		const key = questionKey(ref);
 		return store.lock(key, async () => {
 			const { question } = await load(ref);
-			const result = reduce(await answerable(question), { type: 'input', update }, { now: now(), labels });
+			const result = reduce(await answerable(question), { type: 'input', update }, { now: now(), labels, replies: io.replies === true });
 			const current = result.question ? await save(question, result.question) : undefined;
 			if (current) await index(current);
 			for (const call of result.calls) unlessToken(await request(call));

@@ -157,8 +157,21 @@ function settledOption(question: Question, choices: Vote[]): number | undefined 
 }
 
 export function pickedIn(question: Question): number | undefined {
+	if (question.mark !== undefined) {
+		const index = optionsOf(question.spec.answer).findIndex((option) => option.label === question.mark);
+		return index < 0 ? undefined : index;
+	}
 	if (question.status === 'closed' && isShared(question)) return settledOption(question, choicesOf(question));
 	return 'answer' in question && question.answer?.kind === 'choice' ? question.answer.index : undefined;
+}
+
+export const isAnsweredInChat = (question: Question) => question.status === 'closed' && (question.mark !== undefined || question.answer?.kind === 'text');
+
+export const optionsOf = (answer: AnswerSpec) => (answer.type === 'choice' ? answer.options : []);
+
+function markRows(question: Question, labels: Labels): InlineKeyboardButton[][] {
+	if (!isAnsweredInChat(question)) return [];
+	return [[{ text: `✓ ${question.mark ?? labels.answered}`, callback_data: callbackData(question.ref, optionsOf(question.spec.answer).length), style: 'success' }]];
 }
 
 function tableRows(question: Question, labels: Labels): Row[] {
@@ -167,7 +180,7 @@ function tableRows(question: Question, labels: Labels): Row[] {
 	const choices = choicesOf(question);
 	const options = answer.options.map((option, index) => ({ index, label: plainText(option.label), picked: choices.filter((choice) => choice.answer.index === index) }));
 	if (question.status === 'closed') {
-		const settled = settledOption(question, choices);
+		const settled = pickedIn(question);
 		return options
 			.filter(({ picked }) => picked.length > 0)
 			.sort((one, other) => Number(other.index === settled) - Number(one.index === settled))
@@ -250,7 +263,7 @@ export function renderEdit(target: { sent: Sent; body: Body } | Question, labels
 	const shown = questionBody(question, labels, table);
 	const pickedInView = option !== undefined && inView(spec.answer) && !shown.table;
 	const rows = [
-		...(closed && picked === undefined ? [] : answerRows(question.ref, spec.answer, picked, closed && !question.correctable, question.recommended)),
+		...(closed && picked === undefined ? markRows(question, labels) : answerRows(question.ref, spec.answer, picked, closed && !question.correctable, question.recommended)),
 		...(sent.view ? [viewRow({ chat: sent.chat, botUsername }, sent.view, labels, question.ref, option?.tab, pickedInView ? `✓ ${option.label}` : labels.view, pickedInView)] : []),
 	];
 	const issue = messageBodyIssue(shown.body);

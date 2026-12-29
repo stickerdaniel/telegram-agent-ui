@@ -481,11 +481,12 @@ const close = command({
 	params: [
 		{ name: 'ref', type: 'string', required: true, description: 'The ref of the question.', cli: { positional: true } },
 		{ ...BODY, required: false, description: 'The resolved form of the question, in Markdown.' },
+		{ name: 'answer', type: 'string', description: `Button label for an answer given as text or as a reaction, at most ${LIMITS.label} characters.`, cli: { label: 'label' } },
 	],
 	async run(input, context) {
 		if (isHookRef(input.ref)) return hookRefused(input.ref);
 		const session = await openSession(context);
-		const outcome = await session.chat.close(input.ref, ...(input.body !== undefined ? [{ markdown: input.body }] : []));
+		const outcome = await session.chat.close(input.ref, input.body !== undefined ? { markdown: input.body } : undefined, input.answer !== undefined ? { answer: input.answer } : {});
 		return fromOutcome(outcome, ({ kind: _kind, ...result }) => result);
 	},
 });
@@ -560,7 +561,7 @@ const listenCommand = command({
 		const { onAnswer, onMessage, onUpdate, onViewChoice } = input;
 		if (input.metaKey && onAnswer === undefined) return failed({ error: 'usage', message: '--meta-key belongs to --on-answer' });
 		if (context.env.TELEGRAM_AGENT_UI_FAKE) return failed({ error: 'usage', message: 'fake mode has a built-in listener' });
-		const session = await openSession(context, onAnswer !== undefined ? { onAnswer: (answer) => runShell(onAnswer, answer) } : {});
+		const session = await openSession(context, { ...(onAnswer !== undefined ? { onAnswer: (answer) => runShell(onAnswer, answer) } : {}), replies: onMessage !== undefined || onUpdate !== undefined });
 		const { chat, call, store, config } = session;
 		context.log(`listening for @${config.bot.username}`);
 		const stopped = await listen({

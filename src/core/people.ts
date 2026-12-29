@@ -1,3 +1,4 @@
+import { LIMITS } from './shape.ts';
 import type { Labels, Question, ShownPick, User, Vote } from './types.ts';
 
 export const PICK_LIMITS = { name: 32, comment: 200 } as const;
@@ -8,6 +9,8 @@ export function plainText(text: string, most = Number.POSITIVE_INFINITY): string
 	const letters = [...text.replace(UNSEEN, ' ').replace(/\s+/g, ' ').trim()];
 	return letters.length > most ? `${letters.slice(0, most - 1).join('').trimEnd()}…` : letters.join('');
 }
+
+export const isMark = (text: string) => text !== '' && text.length <= LIMITS.label && plainText(text) === text;
 
 export const placed = (label: string, slot: string, value: string) => (label.includes(slot) ? label.replaceAll(slot, () => value) : `${label} ${value}`);
 

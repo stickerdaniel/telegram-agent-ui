@@ -200,7 +200,7 @@ export async function readBodyFile(path: string, options: { roots: readonly stri
 	return read.kind === 'ok' ? { ok: true, text: read.text } : { ok: false, failure: { error: 'refused', code: read.code, message: read.reason } };
 }
 
-export async function openSession(context: Context, options: { onAnswer?: (answer: Delivered) => Promise<void> } = {}): Promise<Session> {
+export async function openSession(context: Context, options: { onAnswer?: (answer: Delivered) => Promise<void>; replies?: boolean } = {}): Promise<Session> {
 	const { env } = context;
 	if (env.TELEGRAM_AGENT_UI_FAKE) return fakeSession(context, env.TELEGRAM_AGENT_UI_FAKE, options.onAnswer);
 	const config = await readConfig(env);
@@ -227,6 +227,7 @@ export async function openSession(context: Context, options: { onAnswer?: (answe
 		files: fileReader(roots, context),
 		fileLimit: apiUrl !== undefined ? FILE_LIMITS.local : FILE_LIMITS.cloud,
 		...(options.onAnswer ? { onAnswer: options.onAnswer } : {}),
+		replies: options.replies === true,
 	});
 	return { config, where, store, call, origin: originOf(env, config), download, scrub: scrubber(token), chat, ...(views ? { views } : {}), roots };
 }
