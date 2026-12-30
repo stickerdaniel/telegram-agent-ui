@@ -64,6 +64,7 @@ describe('render', () => {
 				expiresAt: NOW + 1,
 			});
 			expect(bindingOf(asked(choice({ markdown: 'Which?' }, [...options, { label: 'Neither' }], { view: VIEW })))).toMatchObject({ options: [{ tab: 'Compact' }, { tab: 'Wide' }] });
+			expect(bindingOf(asked(choice({ markdown: 'Which?' }, [{ label: 'Compact', tab: 'Compact' }, { label: 'Neither' }], { view: VIEW })))).toMatchObject({ options: [{ index: 0, tab: 'Compact' }] });
 			expect(bindingOf(asked(choice({ markdown: 'Which?' }, [{ label: 'Compact' }, { label: 'Wide' }], { view: VIEW })))).toBeUndefined();
 			expect(bindingOf(asked(choice({ markdown: 'Which?' }, [{ label: 'Both', tab: 'Compact' }, ...options], { view: VIEW })))).toBeUndefined();
 			expect(bindingOf(step(asked(spec), { type: 'close' }))).toMatchObject({ closed: true });
