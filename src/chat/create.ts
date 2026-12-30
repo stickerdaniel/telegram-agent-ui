@@ -8,6 +8,7 @@ import { parseQuestion } from '../core/parse.ts';
 import { choicesOf, identity, isGroup, isNamed, isShared, picksOf, votesOf } from '../core/people.ts';
 import { isFrom, locate, RECHECK_DELAY, reduce, userOf } from '../core/reduce.ts';
 import { type AppButton, bindingOf, callbackData, inView, kindOf, questionBody, recommendedIn, render, renderEdit, withAppButton, withShapes } from '../core/render.ts';
+import { groupPlace, replacement, replacementBody } from '../core/replace.ts';
 import { isHookRef, isOrigin, LIMITS as SHAPE, REF, VIEW_ID } from '../core/shape.ts';
 import {
 	type Answer,
@@ -62,7 +63,7 @@ export type ChatIO = {
 	onAnswer?: (answer: Delivered) => Promise<void>;
 };
 
-export type SendOptions = { ref?: string; topic?: number; replyTo?: number; meta?: Json; expiresAt?: number; strict?: boolean; dryRun?: boolean; needsListener?: boolean };
+export type SendOptions = { ref?: string; topic?: number; replyTo?: number; meta?: Json; expiresAt?: number; strict?: boolean; dryRun?: boolean; needsListener?: boolean; versionOf?: string };
 export type PickOptions = { label: string; user?: number; comment?: string };
 export type Waited = { status: 'pending' | 'answered' | 'closed'; answer?: Answer; by?: User; votes?: Vote[]; listener: { alive: boolean; stopped?: string } };
 
@@ -117,6 +118,7 @@ function withRecheck(question: Question, recheckAt: number | undefined): Questio
 	const { recheckAt: _recheckAt, ...shown } = question.shown;
 	return { ...question, shown: recheckAt === undefined ? shown : { ...shown, recheckAt } };
 }
+const answerText = (answer: Answer) => (answer.kind === 'text' ? answer.text : answer.label);
 const describe = (error: unknown) => (error instanceof Error ? error.message : String(error)).slice(0, 500) || 'no reason given';
 
 function shapeRefusal(error: unknown): Refused {
@@ -528,7 +530,7 @@ export function createChat(io: ChatIO): Chat {
 		}
 	}
 
-	async function ask(asked: Question, steps: Step[], warnings: Warning[], needsListener: boolean): Promise<Outcome> {
+	async function ask(asked: Question, steps: Step[], warnings: Warning[], needsListener: boolean, versionOf?: string): Promise<Outcome> {
 		const { ref } = asked;
 		const [body] = steps;
 		if (!body) throw new Error('render returned no body step');
@@ -537,8 +539,13 @@ export function createChat(io: ChatIO): Chat {
 			const first = await store.lock(questionKey(ref), async (): Promise<Outcome | { kind: 'sent'; sent: Sent; shown: Question; files: Map<string, Publishable>; steps: Step[] }> => {
 				if ((await store.get(tombstoneKey(ref))) !== undefined) return refused('ref-conflict', `the ref ${ref} belonged to a question that is gone`);
 				const { question: stored, held: taken } = await load(ref);
-				if (taken) return stored && sameJson(stored.spec, asked.spec) ? held(stored, steps, warnings) : refused('ref-conflict', `the ref ${ref} belongs to another question`);
+				if (taken) {
+					if (stored?.chat !== chat || !sameJson(stored.spec, asked.spec)) return refused('ref-conflict', `the ref ${ref} belongs to another question${stored && stored.chat !== chat ? `, in chat ${stored.chat}` : ''}`);
+					return (versionOf !== undefined ? await markAgain(versionOf, stored) : undefined) ?? held(stored, steps, warnings);
+				}
 				if (asked.status === 'closed') return refused('closed', 'expiresAt has passed');
+				const settledAlready = versionOf !== undefined ? await replaceRefusal(versionOf, ref, await questionOf(versionOf)) : undefined;
+				if (settledAlready) return settledAlready;
 				const listener = await store.get(LISTENER_KEY);
 				const { alive } = listenerStatus(listener, now());
 				if (needsListener && !alive) return refused('no-listener', 'no listener is alive to receive the answer');
@@ -554,6 +561,16 @@ export function createChat(io: ChatIO): Chat {
 				const bound = viewOnly ? await bindView(named) : named;
 				if ('kind' in bound) return bound;
 				let question = await save(undefined, bound);
+				if (versionOf !== undefined) {
+					let marked = false;
+					try {
+						const beaten = await mark(versionOf, ref);
+						if (beaten) return beaten;
+						marked = true;
+					} finally {
+						if (!marked) await store.delete(questionKey(ref));
+					}
+				}
 				if (!viewOnly && (await writeContext(question)).kind !== 'ok') {
 					question = await save(question, apply(question, { type: 'edit', body: question.spec.body }));
 				}
@@ -586,7 +603,8 @@ export function createChat(io: ChatIO): Chat {
 				}
 				return { kind: 'sent', sent, shown: question, files: opened.files, steps: opened.steps };
 			});
-			if (first.kind !== 'sent') return first;
+			const late = versionOf !== undefined && ['sent', 'ok', 'partial'].includes(first.kind) ? await replaced(versionOf) : [];
+			if (first.kind !== 'sent') return 'warnings' in first ? { ...first, warnings: [...first.warnings, ...late] } : first;
 			let latest = first.shown;
 			const done = await sendFiles(first.steps, first.files, first.sent, async (sent) => {
 				await store
@@ -596,21 +614,88 @@ export function createChat(io: ChatIO): Chat {
 					})
 					.catch(() => {});
 			});
-			const all = [...warnings, ...stateWarnings(latest)];
+			const all = [...warnings, ...stateWarnings(latest), ...late];
 			return done.failed ? { kind: 'partial', sent: done.sent, ref, failed: done.failed, warnings: all } : { kind: 'ok', sent: done.sent, ref, status: statusOf(latest), warnings: all };
 		} finally {
 			await closeAll(owned);
 		}
 	}
 
+	function versionIssue(old: string, ref: string): Refused | undefined {
+		if (!REF.test(old)) return refused('shape', `the ref "${old}" is not 1 to 32 characters of [A-Za-z0-9_-]`);
+		if (old === ref) return refused('shape', `question ${ref} cannot replace itself: leave out ref, or name a new one`);
+		return isHookRef(old) ? refused('shape', `question ${old} belongs to a permission hook, which ends it itself`) : undefined;
+	}
+
+	async function successorOf({ replacedBy }: Question): Promise<Question | undefined> {
+		const next = replacedBy !== undefined ? await questionOf(replacedBy) : undefined;
+		return next?.status === 'closed' && next.answer === undefined && next.replacedBy === undefined ? undefined : next;
+	}
+
+	async function replaceRefusal(old: string, ref: string, question: Question | undefined): Promise<Refused | undefined> {
+		if (!question) return refused('unknown-ref', `no question ${old} is stored`);
+		const other = question.replacedBy !== ref ? await successorOf(question) : undefined;
+		if (other) return refused('closed', `question ${other.ref} already replaces question ${old}: ${other.status === 'sending' ? `no message of it is known yet. If its send is over, close ${other.ref} and ask again` : `replace ${other.ref}`}`);
+		if (question.status === 'sending') return refused('unconfirmed-message', `no message of question ${old} is known yet`);
+		if (question.status === 'closed' || expired(question)) return refused('closed', `question ${old} is closed, so nothing waits to be replaced: ask without versionOf`);
+		return question.status === 'answered' ? refused('closed', `question ${old} was answered with "${answerText(question.answer)}": act on it, then ask without versionOf`) : undefined;
+	}
+
+	const mark = (old: string, ref: string): Promise<Refused | undefined> =>
+		store.lock(questionKey(old), async () => {
+			const { question } = await load(old);
+			const lacking = await replaceRefusal(old, ref, question);
+			if (question && !lacking) await save(question, { ...question, replacedBy: ref });
+			return lacking;
+		});
+
+	async function markAgain(old: string, next: Question): Promise<Refused | undefined> {
+		if ((await questionOf(old))?.replacedBy === next.ref || (await store.get(tombstoneKey(old))) !== undefined) return undefined;
+		return next.status === 'closed' ? refused('ref-conflict', `question ${next.ref} is closed and did not replace question ${old}`) : mark(old, next.ref);
+	}
+
+	async function replaced(old: string): Promise<Warning[]> {
+		try {
+			const question = await store.lock(questionKey(old), async () => {
+				const { question } = await load(old);
+				return question && retire(question);
+			});
+			if (!question) return [];
+			const late: Warning[] = 'answer' in question && question.answer ? [{ code: 'replaced-answered', message: `question ${old} was answered with "${answerText(question.answer)}" before the new question replaced it` }] : [];
+			const { want, done } = question.shown;
+			const owed: Warning[] = question.status === 'closed' && want > done ? [{ code: 'not-shown', message: `Telegram did not confirm that the message of question ${old} says it was replaced: the next flush repeats the edit` }] : [];
+			return [...late, ...owed, ...stateWarnings(question)];
+		} catch (error) {
+			if (error instanceof TokenRefused) throw error;
+			return [{ code: 'not-shown', message: `question ${old} is still open, and the next flush closes it: ${describe(error)}` }];
+		}
+	}
+
+	async function retire(question: Question): Promise<Question> {
+		const next = question.status !== 'closed' ? await successorOf(question) : undefined;
+		const sent = next && sentOf(next);
+		if (!sent) return question;
+		const place = sent.chat === question.chat ? undefined : await placeOf(sent.chat);
+		const body = replacementBody(question.spec.body, replacement(question, { ...sent, ...(place !== undefined ? { place } : {}) }, labels));
+		return settle(await show(await save(question, apply(question, { type: 'close', body }))));
+	}
+
+	async function placeOf(id: number): Promise<string | undefined> {
+		if (!isGroup(id)) return io.botUsername !== undefined ? `@${io.botUsername}` : undefined;
+		const found = await told({ method: 'getChat', payload: { chat_id: id } });
+		return isRecord(found) && isString(found.title) && found.title.trim() !== '' ? groupPlace(found.title) : undefined;
+	}
+
 	async function send(spec: Spec, options: SendOptions = {}, button?: AppButton): Promise<Outcome> {
-		const { topic, replyTo, meta, expiresAt, strict, dryRun, needsListener } = options;
+		const { topic, replyTo, meta, expiresAt, strict, dryRun, needsListener, versionOf } = options;
 		if (!isRecord(spec)) return refused('shape', 'the spec is not an object');
 		if (!optional(isInt)(topic)) return refused('shape', 'the topic is not an integer');
 		if (replyTo !== undefined && !(isInt(replyTo) && replyTo > 0)) return refused('shape', 'replyTo is no message id');
 		const asks = isQuestionSpec(spec);
-		if (!asks && (options.ref !== undefined || meta !== undefined || expiresAt !== undefined)) return refused('shape', 'ref, meta and expiresAt belong to a question, and the spec has no answer');
+		if (!asks && (options.ref !== undefined || meta !== undefined || expiresAt !== undefined || versionOf !== undefined)) return refused('shape', 'ref, meta, expiresAt and versionOf belong to a question, and the spec has no answer');
 		const ref = asks ? (options.ref ?? randomId(8)) : undefined;
+		const issue = versionOf !== undefined && ref !== undefined ? versionIssue(versionOf, ref) : undefined;
+		if (issue) return issue;
 		let rendered: { steps: Step[]; warnings: Warning[] };
 		try {
 			rendered = render(spec, { chat, ...(topic !== undefined ? { topic } : {}), ...(replyTo !== undefined ? { replyTo } : {}), ...(ref !== undefined ? { ref } : {}), ...origin, ...(io.botUsername !== undefined ? { botUsername: io.botUsername } : {}), labels });
@@ -637,6 +722,8 @@ export function createChat(io: ChatIO): Chat {
 			if (!asked) throw new Error('ask left no question');
 		}
 		if (dryRun) {
+			const lacking = versionOf !== undefined && ref !== undefined ? await replaceRefusal(versionOf, ref, await questionOf(versionOf)) : undefined;
+			if (lacking) return lacking;
 			const stranger = await mentionRefusal(spec.body, spec.attach);
 			if (stranger) return stranger;
 			const owned: Publishable[] = [];
@@ -649,7 +736,7 @@ export function createChat(io: ChatIO): Chat {
 				await closeAll(owned);
 			}
 		}
-		return asked ? ask(asked, steps, warnings, needsListener === true) : post(spec, button ? withAppButton(steps, button) : steps, warnings, topic);
+		return asked ? ask(asked, steps, warnings, needsListener === true, versionOf) : post(spec, button ? withAppButton(steps, button) : steps, warnings, topic);
 	}
 
 	async function editPlain(sent: Sent, body: Body): Promise<Outcome> {
@@ -680,7 +767,7 @@ export function createChat(io: ChatIO): Chat {
 			const { question } = await load(ref);
 			if (!question) return refused('unknown-ref', `no question ${ref} is stored`);
 			const known = sentOf(question);
-			if (known && known.message !== sent.message) return refused('unknown-ref', `message ${sent.message} is not the message of question ${ref}`);
+			if (question.chat !== chat || (known && known.message !== sent.message)) return refused('unknown-ref', `message ${sent.message} is not the message of question ${ref}`);
 			if (question.status === 'closed') return refused('closed', `question ${ref} is closed`);
 			let next: Question;
 			try {
@@ -887,7 +974,7 @@ export function createChat(io: ChatIO): Chat {
 			question = await save(question, apply(question, { type: 'delivered', seq: question.delivery.seq }));
 		}
 		await index(question);
-		question = await settle(await show(question, true));
+		question = await settle(await show(await retire(question), true));
 		const owed = question.delivery.seq < question.seq && !spent(question.delivery.attempts, baseline[deliveryKey(question)]);
 		return io.onAnswer && owed ? delivered(question) : undefined;
 	}

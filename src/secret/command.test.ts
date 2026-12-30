@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { changeConfig, readConfig } from '../commands/config.ts';
 import { GROUP } from '../telegram/fake-server.ts';
 import { ORIGIN, UPLOAD_KEY, USER } from '../view/fixtures.ts';
 import { holds, newSid, pageOf, SPEC, until } from './fixtures.ts';
@@ -94,6 +95,16 @@ if (NODE_MAJOR !== undefined && NODE_MAJOR < 22) {
 			const got = join(at.work, 'got.jsonl');
 			await until(() => existsSync(got) && readFileSync(got, 'utf8').endsWith('\n'), 15_000, 'the command');
 			expect(JSON.parse(readFileSync(got, 'utf8'))).toEqual({ sent: asked.sent, fields: ['password'] });
+		});
+
+		test('goes to the private chat from a repository whose project has a group', async () => {
+			const at = await prepared();
+			spawnSync('git', ['init', '--quiet', at.work]);
+			await changeConfig(at.env, readConfig, (now) => ({ ...now, chats: { web: GROUP }, projects: { [realpathSync(at.work)]: 'web' } }));
+			writeFileSync(join(at.work, 'hello.md'), 'Hello');
+			expect(parsed(await at.start(['send', 'hello.md']).result)).toMatchObject({ exit: 0, chat: GROUP });
+			expect(parsed(await at.ask(SPEC).result)).toMatchObject({ status: 'waiting', sent: { chat: USER } });
+			expect(at.server.calls('sendRichMessage').at(-1)?.payload).toMatchObject({ chat_id: USER });
 		});
 
 		test('the holder may write no memory dump, also where the shell that asks allows one', async () => {

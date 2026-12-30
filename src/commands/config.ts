@@ -18,6 +18,7 @@ export type Config = {
 	bot: { id: number; username: string };
 	chat: number;
 	chats?: Chats;
+	projects?: Record<string, string>;
 	users: number[];
 	labels: Partial<Labels>;
 	publishRoots: string[];
@@ -67,6 +68,16 @@ export function paths(env: Env) {
 
 const isHttpUrl = (value: unknown): value is string => isString(value) && URL.canParse(value) && /^https?:$/.test(new URL(value).protocol);
 
+function parseProjects(value: unknown, chats: Chats): Record<string, string> | undefined {
+	if (!isRecord(value)) return undefined;
+	const projects: Record<string, string> = {};
+	for (const [project, name] of Object.entries(value)) {
+		if (!isAbsolute(project) || !isString(name)) return undefined;
+		if (Object.hasOwn(chats, name)) projects[project] = name;
+	}
+	return projects;
+}
+
 export function parseConfig(value: unknown): Config | undefined {
 	if (!isRecord(value) || value.v !== 1) return undefined;
 	const { bot, chat, users, publishRoots, apiUrl, localFiles, views } = value;
@@ -75,6 +86,8 @@ export function parseConfig(value: unknown): Config | undefined {
 	if (localFiles !== undefined && !(isString(localFiles) && isAbsolute(localFiles))) return undefined;
 	const chats = value.chats === undefined ? undefined : parseChats(value.chats, chat);
 	if (value.chats !== undefined && !chats) return undefined;
+	const projects = parseProjects(value.projects === undefined ? {} : value.projects, chats ?? {});
+	if (!projects) return undefined;
 	const parsedViews = parseViews(views);
 	const labels = parseLabels(value.labels);
 	if (!labels || !parsedViews) return undefined;
@@ -83,6 +96,7 @@ export function parseConfig(value: unknown): Config | undefined {
 		bot: { id: bot.id, username: bot.username },
 		chat,
 		...(chats ? { chats } : {}),
+		...(Object.keys(projects).length > 0 ? { projects } : {}),
 		users: [...users],
 		labels,
 		publishRoots: [...publishRoots],
@@ -174,9 +188,11 @@ export async function writeSecrets(env: Env, values: Record<string, string>): Pr
 
 export async function writeConfigFile(env: Env, config: Config): Promise<void> {
 	const where = paths(env);
+	const parsed = parseConfig(JSON.parse(JSON.stringify(config)));
+	if (!parsed) throw new Failed({ error: 'refused', code: 'shape', message: `this change would break the config at ${where.configFile}, so the file stays as it was` });
 	await mkdir(where.config, { recursive: true, mode: 0o700 });
 	await chmod(where.config, 0o700);
-	await writeAtomic(where.configFile, `${JSON.stringify(config, null, '\t')}\n`, 0o600);
+	await writeAtomic(where.configFile, `${JSON.stringify(parsed, null, '\t')}\n`, 0o600);
 }
 
 export function changeConfig<C extends Config | undefined>(env: Env, read: (env: Env) => Promise<C>, change: (now: C) => Config): Promise<Config> {

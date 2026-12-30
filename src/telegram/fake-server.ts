@@ -1,4 +1,3 @@
-import captionRefused from '../../facts/records/08-caption-1025.json';
 import { isRecord } from '../core/check.ts';
 import { NOT_MODIFIED } from '../core/classify.ts';
 
@@ -14,14 +13,41 @@ const FILE_SENDS: Record<string, 'photo' | 'video' | 'document'> = { sendPhoto: 
 const CAPTION_LIMIT = 1_024;
 
 export type Received = { method: string; payload: Record<string, unknown>; files: { field: string; name: string; type: string; bytes: Uint8Array }[]; at: number };
-export type Scripted = { status: number; description?: string; retryAfter?: number };
+export type Scripted = { status: number; description?: string; retryAfter?: number; migrateTo?: number };
 type Message = Record<string, unknown> & { message_id: number; chat: { id: number; type: string } };
+class Messages {
+	readonly #held = new Map<string, Message>();
+	get size() {
+		return this.#held.size;
+	}
+	get(id: number, chat?: number): Message | undefined {
+		if (chat !== undefined) return this.#held.get(`${chat}:${id}`);
+		const [found, ...others] = this.values().filter((message) => message.message_id === id);
+		if (others.length > 0) throw new Error(`message ${id} exists in several chats: name the chat`);
+		return found;
+	}
+	set(message: Message): void {
+		this.#held.set(`${message.chat.id}:${message.message_id}`, message);
+	}
+	delete({ chat, message_id: id }: Message): void {
+		this.#held.delete(`${chat.id}:${id}`);
+	}
+	values(): Message[] {
+		return [...this.#held.values()];
+	}
+	keys(): number[] {
+		return this.values().map((message) => message.message_id);
+	}
+}
+
 export type FakeUpdate = Record<string, unknown> & { update_id: number };
 
+declare const Bun: { serve(options: { port: number; hostname: string; idleTimeout: number; fetch(request: Request): Response | Promise<Response> }): { port: number; stop(force: boolean): Promise<void> } };
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const json = (status: number, body: unknown) => Response.json(body, { status });
 const ok = (result: unknown) => json(200, { ok: true, result });
-const refusal = (status: number, description: string, retryAfter?: number) =>
-	json(status, { ok: false, error_code: status, description, ...(retryAfter !== undefined ? { parameters: { retry_after: retryAfter } } : {}) });
+const refusal = (status: number, description: string, parameters?: Record<string, number>) => json(status, { ok: false, error_code: status, description, ...(parameters ? { parameters } : {}) });
 const parsed = (value: string): unknown => {
 	try {
 		return JSON.parse(value);
@@ -69,16 +95,16 @@ async function read(request: Request): Promise<Pick<Received, 'payload' | 'files
 }
 
 export function fakeBotApi() {
-	const messages = new Map<number, Message>();
-	const others = new Map<number, Message>();
-	const old = new Set<number>();
+	const messages = new Messages();
+	const others = new Messages();
+	const old = new Set<Message>();
 	const queue: FakeUpdate[] = [];
 	const received: Received[] = [];
 	const scripts = new Map<string, Scripted[]>();
 	const stalls = new Map<string, Promise<void>>();
 	let nextUpdate = 125546275;
 	let batching = false;
-	let nextMessage = 1000;
+	const lastIds = new Map<number, number>();
 	let nextTopic = 40;
 	let nextGroup = 14359268162828234;
 	let webhook = '';
@@ -97,23 +123,31 @@ export function fakeBotApi() {
 	const chatOf = (id: unknown) => (typeof id === 'number' && id < 0 ? { id, title: 'Crew', type: id === CHANNEL ? 'channel' : 'supergroup' } : { id: typeof id === 'number' ? id : 111, first_name: PERSON.first_name, type: 'private' });
 	const opensNowhere = (payload: Record<string, unknown>) => chatOf(payload.chat_id).type !== 'private' && isRecord(payload.reply_markup) && JSON.stringify(payload.reply_markup).includes('"web_app"');
 
+	const lastId = (chat: number) => lastIds.get(chat) ?? 1000;
+	function nextId(chat: number): number {
+		const id = lastId(chat) + 1;
+		lastIds.set(chat, id);
+		return id;
+	}
+
 	function newMessage(payload: Record<string, unknown>, content: Record<string, unknown>): Message {
-		const stored: Message = { message_id: ++nextMessage, from: BOT, chat: chatOf(payload.chat_id), date: DATE, ...content };
-		messages.set(stored.message_id, stored);
+		const chat = chatOf(payload.chat_id);
+		const stored: Message = { message_id: nextId(chat.id), from: BOT, chat, date: DATE, ...content };
+		messages.set(stored);
 		return stored;
 	}
 
 	const isMessage = (value: unknown): value is Message => isRecord(value) && typeof value.message_id === 'number' && isRecord(value.chat);
 
 	function named(payload: Record<string, unknown>): Message | undefined {
-		const message = messages.get(Number(payload.message_id)) ?? others.get(Number(payload.message_id));
-		return message?.chat.id === payload.chat_id ? message : undefined;
+		const at = [Number(payload.message_id), Number(payload.chat_id)] as const;
+		return messages.get(...at) ?? others.get(...at);
 	}
 
 	function editable(payload: Record<string, unknown>): Message | Response {
 		const message = named(payload);
 		if (!message) return refusal(400, 'Bad Request: message to edit not found');
-		return messages.has(message.message_id) || message.chat.type === 'channel' ? message : refusal(400, "Bad Request: message can't be edited");
+		return messages.get(message.message_id, message.chat.id) || message.chat.type === 'channel' ? message : refusal(400, "Bad Request: message can't be edited");
 	}
 
 	function edited(message: Message, change: Record<string, unknown>, markup: unknown): Response {
@@ -126,19 +160,19 @@ export function fakeBotApi() {
 	}
 
 	function replied(payload: Record<string, unknown>): Record<string, unknown> {
-		const message = isRecord(payload.reply_parameters) ? messages.get(Number(payload.reply_parameters.message_id)) : undefined;
+		const message = isRecord(payload.reply_parameters) ? messages.get(Number(payload.reply_parameters.message_id), chatOf(payload.chat_id).id) : undefined;
 		return message ? { reply_to_message: structuredClone(message) } : {};
 	}
 
 	function sendFiles(method: string, payload: Record<string, unknown>, files: Upload[]): Response {
 		const items = itemsOf(method, payload, files);
-		if (items.some((item) => typeof item.caption === 'string' && item.caption.length > CAPTION_LIMIT)) return refusal(captionRefused.status, captionRefused.body.description);
+		if (items.some((item) => typeof item.caption === 'string' && item.caption.length > CAPTION_LIMIT)) return refusal(400, 'Bad Request: message caption is too long');
 		const group = method === 'sendMediaGroup' ? { media_group_id: String(++nextGroup) } : {};
 		const sent = items.map((item) =>
 			newMessage(payload, {
 				...replied(payload),
 				...group,
-				...contentOf(item, `${item.kind}-${nextMessage + 1}`),
+				...contentOf(item, `${item.kind}-${lastId(chatOf(payload.chat_id).id) + 1}`),
 				...(typeof item.caption === 'string' ? { caption: item.caption } : {}),
 			}),
 		);
@@ -213,9 +247,9 @@ export function fakeBotApi() {
 			case 'deleteMessage': {
 				const message = named(payload);
 				if (!message) return refusal(400, 'Bad Request: message to delete not found');
-				if (old.has(message.message_id)) return refusal(400, `Bad Request: message can't be deleted${message.chat.type === 'private' ? ' for everyone' : ''}`);
-				messages.delete(message.message_id);
-				others.delete(message.message_id);
+				if (old.has(message)) return refusal(400, `Bad Request: message can't be deleted${message.chat.type === 'private' ? ' for everyone' : ''}`);
+				messages.delete(message);
+				others.delete(message);
 				return ok(true);
 			}
 			case 'sendRichMessage':
@@ -240,7 +274,7 @@ export function fakeBotApi() {
 					const part = parts.shift();
 					if (!part) return controller.close();
 					controller.enqueue(part);
-					await Bun.sleep(20);
+					await sleep(20);
 				},
 			});
 			return new Response(body, { headers: { 'content-type': 'application/octet-stream' } });
@@ -271,14 +305,14 @@ export function fakeBotApi() {
 			await stalls.get(method);
 			if (revoked || token !== TOKEN) return refusal(401, 'Unauthorized');
 			const scripted = scripts.get(method)?.shift();
-			if (scripted) return refusal(scripted.status, scripted.description ?? (scripted.status === 429 ? `Too Many Requests: retry after ${scripted.retryAfter ?? 1}` : 'Bad Request'), scripted.retryAfter);
+			if (scripted) return refusal(scripted.status, scripted.description ?? (scripted.status === 429 ? `Too Many Requests: retry after ${scripted.retryAfter ?? 1}` : 'Bad Request'), { ...(scripted.retryAfter !== undefined ? { retry_after: scripted.retryAfter } : {}), ...(scripted.migrateTo !== undefined ? { migrate_to_chat_id: scripted.migrateTo } : {}) });
 			return answer(method, payload, files);
 		},
 	});
 
 	function push(update: Record<string, unknown>, id?: number): FakeUpdate {
 		const full: FakeUpdate = { ...update, update_id: id ?? nextUpdate++ };
-		if (isMessage(update.message)) others.set(update.message.message_id, update.message);
+		if (isMessage(update.message)) others.set(update.message);
 		queue.push(full);
 		deliver();
 		return full;
@@ -287,6 +321,7 @@ export function fakeBotApi() {
 	const url = `http://127.0.0.1:${server.port}`;
 	return {
 		url,
+		token: TOKEN,
 		file(id: string, options: { unique: string; path: string; bytes: Uint8Array<ArrayBuffer>; size?: number; end?: 'redirect' | 'cut' | 'unsized' }) {
 			served.set(id, options);
 		},
@@ -305,8 +340,9 @@ export function fakeBotApi() {
 		received,
 		messages,
 		others,
-		age(id: number) {
-			old.add(id);
+		age(id: number, chat?: number) {
+			const message = messages.get(id, chat);
+			if (message) old.add(message);
 		},
 		calls: (method: string) => received.filter((call) => call.method === method),
 		push,
@@ -319,8 +355,8 @@ export function fakeBotApi() {
 				deliver();
 			}
 		},
-		tap(id: number, button: number, options: { user?: number; name?: string; callback?: string } = {}): FakeUpdate {
-			const shown = messages.get(id);
+		tap(id: number, button: number, options: { user?: number; name?: string; callback?: string; chat?: number } = {}): FakeUpdate {
+			const shown = messages.get(id, options.chat);
 			if (!shown) throw new Error(`message ${id} does not exist`);
 			const markup = shown.reply_markup;
 			const rows = isRecord(markup) && Array.isArray(markup.inline_keyboard) ? markup.inline_keyboard.flat() : [];
@@ -330,17 +366,17 @@ export function fakeBotApi() {
 			const from = { ...PERSON, id: options.user ?? PERSON.id, first_name: options.name ?? PERSON.first_name };
 			return push({ callback_query: { id: options.callback ?? String(nextUpdate), from, message: structuredClone(shown), chat_instance: '-3510754414410900789', data } });
 		},
-		reply(id: number, text: string, options: { user?: number; name?: string } = {}): FakeUpdate {
-			const shown = messages.get(id);
+		reply(id: number, text: string, options: { user?: number; name?: string; chat?: number } = {}): FakeUpdate {
+			const shown = messages.get(id, options.chat);
 			if (!shown) throw new Error(`message ${id} does not exist`);
 			const from = { ...PERSON, id: options.user ?? PERSON.id, first_name: options.name ?? PERSON.first_name };
-			const message = { message_id: ++nextMessage, from, chat: shown.chat, date: DATE + 2, reply_to_message: structuredClone(shown), text };
+			const message = { message_id: nextId(shown.chat.id), from, chat: shown.chat, date: DATE + 2, reply_to_message: structuredClone(shown), text };
 			return push({ message });
 		},
 		say(text: string, options: { user?: number; chat?: { id: number; type: string }; update?: number } = {}): FakeUpdate {
 			const from = { ...PERSON, id: options.user ?? PERSON.id };
 			const chat = options.chat ? { ...options.chat, first_name: PERSON.first_name } : chatOf(from.id);
-			return push({ message: { message_id: ++nextMessage, from, chat, date: DATE + 2, text } }, options.update);
+			return push({ message: { message_id: nextId(chat.id), from, chat, date: DATE + 2, text } }, options.update);
 		},
 		fail(method: string, ...answers: Scripted[]) {
 			scripts.set(method, [...(scripts.get(method) ?? []), ...answers]);
@@ -375,7 +411,7 @@ export function fakeBotApi() {
 				const found = received.find((call) => call.method === method && match(call));
 				if (found) return found;
 				if (Date.now() > deadline) throw new Error(`no ${method} call arrived within ${ms} ms; calls: ${received.map((call) => call.method).join(', ')}`);
-				await Bun.sleep(20);
+				await sleep(20);
 			}
 		},
 		stop() {

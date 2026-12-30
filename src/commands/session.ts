@@ -7,12 +7,14 @@ import { isNat, isRecord, isString } from '../core/check.ts';
 import { LIMITS } from '../core/shape.ts';
 import type { Call, CallResponse, Readable, Store, Update, ViewClient } from '../core/types.ts';
 import { openPublishable, readTextInRoots } from '../files/roots.ts';
+import type { Label } from '../label/index.ts';
 import { fileStore } from '../store/file.ts';
 import { type Download, fetchCall, fileDownload, scrubber, type Transport } from '../telegram/fetch.ts';
 import { isUpdate } from '../telegram/listen.ts';
 import { viewClient } from '../view/client.ts';
 import { bytesMedia, createViewHandler, type ViewStorage } from '../view/handler.ts';
 import { apiUrlOf, type Config, type Env, FILE_LIMITS, findSecret, findToken, KEY_NAMES, originOf, paths, readConfig } from './config.ts';
+import { labelled } from './labels.ts';
 import { Failed, type Failure } from './result.ts';
 
 export type Context = {
@@ -35,10 +37,14 @@ export type Session = {
 	download?: Download;
 	scrub: (text: string) => string;
 	chat: Chat;
+	chatId: number;
 	views?: ViewClient;
 	roots: string[];
 	fake?: { answer(ref: string): Promise<void> };
 };
+
+export type ChooseChat = (found: { config: Config; store: Store }) => number | Promise<number>;
+export type SessionOptions = { onAnswer?: (answer: Delivered) => Promise<void>; chat?: ChooseChat; labels?: readonly Label[] };
 
 export const FAKE_SCENARIOS = ['no-listener', 'no-view-host', 'uncertain', 'refused', 'token'] as const;
 type Scenario = (typeof FAKE_SCENARIOS)[number];
@@ -142,11 +148,14 @@ function personAnswer(ref: string, message: number, answer: { kind: 'choice' } |
 	return update;
 }
 
-function fileReader(roots: readonly string[], context: Pick<Context, 'env' | 'cwd'>): (paths: string[]) => Promise<Readable> {
-	return (paths) => openPublishable(paths, { roots, cwd: context.cwd ?? '/', home: context.env.HOME || homedir() });
+function fileReader(roots: readonly string[], context: Pick<Context, 'env' | 'cwd'>, labels: SessionOptions['labels']): (paths: string[]) => Promise<Readable> {
+	return async (paths) => {
+		const read = await openPublishable(paths, { roots, cwd: context.cwd ?? '/', home: context.env.HOME || homedir() });
+		return read.kind === 'ok' && labels ? labelled(read.files, labels) : read;
+	};
 }
 
-async function fakeSession(context: Context, dir: string, onAnswer: ((answer: Delivered) => Promise<void>) | undefined): Promise<Session> {
+async function fakeSession(context: Context, dir: string, { onAnswer, chat: choose, labels }: SessionOptions): Promise<Session> {
 	const name = context.env.TELEGRAM_AGENT_UI_FAKE_SCENARIO;
 	if (name !== undefined && name !== '' && !isScenario(name)) {
 		throw new Failed({ error: 'usage', message: `TELEGRAM_AGENT_UI_FAKE_SCENARIO "${name}" is none of ${FAKE_SCENARIOS.join(', ')}` });
@@ -159,7 +168,8 @@ async function fakeSession(context: Context, dir: string, onAnswer: ((answer: De
 	const views = scenario === 'no-view-host' ? undefined : fakeViews(join(dir, 'views'), join(dir, 'views.jsonl'), context.command, scenario);
 	const config: Config = views ? FAKE_CONFIG : { ...FAKE_CONFIG, views: {} };
 	const roots = await rootsOf(context);
-	const chat = createChat({ call, store, chat: config.chat, allow: config.users, files: fileReader(roots, context), ...(views ? { viewOrigin: FAKE_VIEW_ORIGIN, views } : {}), ...(onAnswer ? { onAnswer } : {}) });
+	const chatId = choose ? await choose({ config, store }) : config.chat;
+	const chat = createChat({ call, store, chat: chatId, allow: config.users, files: fileReader(roots, context, labels), ...(views ? { viewOrigin: FAKE_VIEW_ORIGIN, views } : {}), ...(onAnswer ? { onAnswer } : {}) });
 	return {
 		config,
 		where: { config: 'built in: fake mode', store: join(dir, 'store') },
@@ -168,6 +178,7 @@ async function fakeSession(context: Context, dir: string, onAnswer: ((answer: De
 		origin: FAKE_API,
 		scrub: (text) => text,
 		chat,
+		chatId,
 		...(views ? { views } : {}),
 		roots,
 		fake: {
@@ -200,17 +211,33 @@ export async function readBodyFile(path: string, options: { roots: readonly stri
 	return read.kind === 'ok' ? { ok: true, text: read.text } : { ok: false, failure: { error: 'refused', code: read.code, message: read.reason } };
 }
 
-export async function openSession(context: Context, options: { onAnswer?: (answer: Delivered) => Promise<void> } = {}): Promise<Session> {
+function explained(call: Transport, config: Config, configFile: string): Transport {
+	return async (request, files) => {
+		const response = await call(request, files);
+		if ('noAnswer' in response || response.ok) return response;
+		const { chat_id: chat } = request.payload;
+		const name = Object.entries(config.chats ?? {}).find(([, id]) => id === chat)?.[0];
+		if (name === undefined && chat !== config.chat) return response;
+		const key = name === undefined ? 'chat' : `chats.${name}`;
+		const { status, description, migratedTo } = response;
+		if (migratedTo !== undefined) return { ...response, description: `${description}. The new id is ${migratedTo}: a person sets ${key} in ${configFile} to it and restarts telegram-agent-ui listen` };
+		if (name === undefined || (status !== 403 && !/chat not found/i.test(description))) return response;
+		return { ...response, description: `${description}. send and ask reach the home chat with --home, and always once a person removes ${key} from ${configFile}` };
+	};
+}
+
+export async function openSession(context: Context, options: SessionOptions = {}): Promise<Session> {
 	const { env } = context;
-	if (env.TELEGRAM_AGENT_UI_FAKE) return fakeSession(context, env.TELEGRAM_AGENT_UI_FAKE, options.onAnswer);
+	if (env.TELEGRAM_AGENT_UI_FAKE) return fakeSession(context, env.TELEGRAM_AGENT_UI_FAKE, options);
 	const config = await readConfig(env);
 	const token = await findToken(env);
 	if (!token) throw new Failed({ error: 'no-config', message: `no bot token: set TELEGRAM_BOT_TOKEN or run telegram-agent-ui init, which writes ${paths(env).envFile}` });
 	const apiUrl = apiUrlOf(env, config);
-	const call = fetchCall({ token, ...(apiUrl !== undefined ? { apiUrl } : {}) });
+	const call = explained(fetchCall({ token, ...(apiUrl !== undefined ? { apiUrl } : {}) }), config, paths(env).configFile);
 	const download = fileDownload({ token, ...(apiUrl !== undefined ? { apiUrl } : {}) });
 	const where = { config: paths(env).configFile, store: paths(env).store(config.bot.id) };
 	const store = fileStore(where.store);
+	const chatId = options.chat ? await options.chat({ config, store }) : config.chat;
 	const { origin } = config.views;
 	const uploadKey = origin !== undefined ? await findSecret(env, KEY_NAMES.upload) : undefined;
 	const views = origin !== undefined && uploadKey !== undefined ? viewClient({ origin, uploadKey }) : undefined;
@@ -218,15 +245,15 @@ export async function openSession(context: Context, options: { onAnswer?: (answe
 	const chat = createChat({
 		call,
 		store,
-		chat: config.chat,
+		chat: chatId,
 		allow: config.users,
 		labels: config.labels,
 		botUsername: config.bot.username,
 		...(origin !== undefined ? { viewOrigin: origin } : {}),
 		...(views ? { views } : {}),
-		files: fileReader(roots, context),
+		files: fileReader(roots, context, options.labels),
 		fileLimit: apiUrl !== undefined ? FILE_LIMITS.local : FILE_LIMITS.cloud,
 		...(options.onAnswer ? { onAnswer: options.onAnswer } : {}),
 	});
-	return { config, where, store, call, origin: originOf(env, config), download, scrub: scrubber(token), chat, ...(views ? { views } : {}), roots };
+	return { config, where, store, call, origin: originOf(env, config), download, scrub: scrubber(token), chat, chatId, ...(views ? { views } : {}), roots };
 }

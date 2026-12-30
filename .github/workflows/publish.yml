@@ -4,10 +4,20 @@ name: Publish
 # lists it in the MCP Registry and creates its GitHub release. A version that
 # is already on npm without a tag gets only the release. When only the release
 # or the listing fails, rerun the failed jobs of the original run.
+#
+# Any other merge that changes the code publishes a preview under the
+# dist-tag next, such as 0.3.1-next.11: the next patch version and the number of
+# commits since the last release. A preview gets no tag, release or listing.
 on:
   push:
     branches: [main]
-    paths: [package.json]
+    paths:
+      - package.json
+      - tsconfig.json
+      - tsconfig.build.json
+      - src/**
+      - '!src/**/*.test.ts'
+      - '!src/**/*.browser.ts'
   workflow_dispatch:
 
 permissions:
@@ -29,12 +39,14 @@ jobs:
       version: ${{ steps.version.outputs.version }}
       publish: ${{ steps.version.outputs.publish }}
       release: ${{ steps.version.outputs.release }}
+      dist-tag: ${{ steps.version.outputs.dist-tag }}
       sha256: ${{ steps.pack.outputs.sha256 }}
       notes-artifact-id: ${{ steps.notes.outputs.notes-artifact-id }}
       notes-sha256: ${{ steps.notes.outputs.notes-sha256 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
@@ -53,20 +65,34 @@ jobs:
           version="$(jq -r .version package.json)"
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "$version is not a stable version, and telegram-agent-ui publishes stable versions only."
           [ "$(jq -r .version server.json)" = "$version" ] && [ "$(jq -r '.packages[0].version' server.json)" = "$version" ] || fail "server.json does not carry version $version."
-          status=0
-          view="$(npm view "telegram-agent-ui@$version" version --json 2>/dev/null)" || status=$?
-          if [ "$status" -eq 0 ]; then
-            [ "$(jq -r . <<<"$view" 2>/dev/null)" = "$version" ] || fail "npm view returned an unexpected answer: $view"
-            publish=false
-            echo "telegram-agent-ui@$version is already on npm." >> "$GITHUB_STEP_SUMMARY"
-          elif [ "$(jq -r '.error.code? // empty' <<<"$view" 2>/dev/null)" = E404 ]; then
-            publish=true
-          else
-            fail "npm view failed with exit $status: $view"
-          fi
+          look_up() {
+            local status=0 view
+            view="$(npm view "telegram-agent-ui@$1" version --json 2>/dev/null)" || status=$?
+            if [ "$status" -eq 0 ]; then
+              [ "$(jq -r . <<<"$view" 2>/dev/null)" = "$1" ] || fail "npm view returned an unexpected answer: $view"
+              echo "telegram-agent-ui@$1 is already on npm." >> "$GITHUB_STEP_SUMMARY"
+              publish=false
+            elif [ "$(jq -r '.error.code? // empty' <<<"$view" 2>/dev/null)" = E404 ]; then
+              publish=true
+            else
+              fail "npm view failed with exit $status: $view"
+            fi
+          }
+          look_up "$version"
+          dist_tag=latest
           if [ -n "$(git ls-remote --tags origin "refs/tags/v$version")" ]; then release=false; else release=true; fi
           [ "$publish" = false ] || [ "$release" = true ] || fail "v$version is tagged, but npm lacks telegram-agent-ui@$version."
+          # Only the commit that set the version may release it: after a failed
+          # release, a later run would else publish or tag its own code.
+          parent="$(git show HEAD^:package.json | jq -er .version)"
+          [ "$release" = false ] || [ "$parent" != "$version" ] || fail "$version has no tag yet: rerun the Publish run of the merge that set it."
+          if [ "$release" = false ]; then
+            version="${version%.*}.$((${version##*.} + 1))-next.$(git rev-list --count "v$version..HEAD")"
+            dist_tag=next
+            look_up "$version"
+          fi
           {
+            echo "dist-tag=$dist_tag"
             echo "version=$version"
             echo "publish=$publish"
             echo "release=$release"
@@ -76,7 +102,7 @@ jobs:
       - name: Compose the release notes
         id: notes
         if: steps.version.outputs.release == 'true'
-        uses: stickerdaniel/pr-guardrails@f89a28de67e4fd7c643f3913d2b0e4252336e02b # v1.4.0
+        uses: stickerdaniel/release-captain@d4332e6d5fb7ca3fa7e703ac4e4f4ad5a33d007d # v1.1.0
         with:
           check: release-notes
           release-version: ${{ steps.version.outputs.version }}
@@ -88,7 +114,14 @@ jobs:
       - if: steps.version.outputs.publish == 'true'
         run: bun install --frozen-lockfile
       - if: steps.version.outputs.publish == 'true'
-        run: bun run build
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          npm version "$VERSION" --no-git-tag-version --allow-same-version --ignore-scripts
+          sed -i "s/^export const VERSION = '.*';$/export const VERSION = '$VERSION';/" src/view/stored.ts
+          grep -qF "VERSION = '$VERSION'" src/view/stored.ts
+          bun run build
       # npm publish applies the tarball's publishConfig as its own
       # configuration (registry, proxy, TLS), so only this policy may pass.
       - name: Pack and check the tarball
@@ -184,6 +217,7 @@ jobs:
           RELEASE_DIR: ${{ runner.temp }}/release
           VERSION: ${{ needs.pack.outputs.version }}
           SHA256: ${{ needs.pack.outputs.sha256 }}
+          DIST_TAG: ${{ needs.pack.outputs.dist-tag }}
         run: |
           set -euo pipefail
           tarball="$RELEASE_DIR/telegram-agent-ui-$VERSION.tgz"
@@ -191,7 +225,10 @@ jobs:
             echo "::error::$tarball is not the tarball the pack job checked."
             exit 1
           }
-          npm publish "$tarball" --access public --ignore-scripts --registry https://registry.npmjs.org/
+          # Without --tag, npm refuses to move latest back to an older version.
+          tag=()
+          [ "$DIST_TAG" = latest ] || tag=(--tag "$DIST_TAG")
+          npm publish "$tarball" --access public "${tag[@]}" --ignore-scripts --registry https://registry.npmjs.org/
           echo "Published telegram-agent-ui@$VERSION" >> "$GITHUB_STEP_SUMMARY"
 
   # Logs in to the MCP Registry with the GitHub OIDC token of this run and
@@ -199,6 +236,7 @@ jobs:
   mcp-registry:
     name: List in the MCP Registry
     needs: [pack, publish]
+    if: needs.pack.outputs.release == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -246,10 +284,23 @@ jobs:
       (needs.publish.result == 'success' || (needs.publish.result == 'skipped' && needs.pack.outputs.publish == 'false')) }}
     permissions:
       contents: write
-    uses: stickerdaniel/pr-guardrails/.github/workflows/github-release.yml@f89a28de67e4fd7c643f3913d2b0e4252336e02b # v1.4.0
+    uses: stickerdaniel/release-captain/.github/workflows/github-release.yml@d4332e6d5fb7ca3fa7e703ac4e4f4ad5a33d007d # v1.1.0
     with:
       tag: v${{ needs.pack.outputs.version }}
       commit: ${{ github.sha }}
       mode: create
       notes-artifact-id: ${{ needs.pack.outputs.notes-artifact-id }}
       notes-sha256: ${{ needs.pack.outputs.notes-sha256 }}
+
+  thanks:
+    name: Thanks
+    needs: [pack, github-release]
+    if: ${{ !cancelled() && needs.github-release.result == 'success' }}
+    permissions:
+      contents: read
+      pull-requests: write
+    uses: stickerdaniel/release-captain/.github/workflows/thanks.yml@d4332e6d5fb7ca3fa7e703ac4e4f4ad5a33d007d # v1.1.0
+    with:
+      tag: v${{ needs.pack.outputs.version }}
+      version: ${{ needs.pack.outputs.version }}
+      project: telegram-agent-ui

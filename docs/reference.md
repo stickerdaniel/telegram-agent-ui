@@ -48,7 +48,7 @@ await chat.flush(); // onAnswer gets { ref, seq, answer, by, meta, delivery: 'k7
 await chat.wait('k7q2m4xa', { seconds: 10 }); // { status: 'answered', answer: { kind: 'choice', index: 0, label: 'Yes', value: 'yes' }, ... }
 ```
 
-Bun imports the TypeScript sources. Node 20 and newer import the JavaScript and declarations in `dist/`, which `bun run build` writes; `bun run test:node` builds them, imports all 12 entries with `node` and runs the bin and its MCP server.
+Bun imports the TypeScript sources. Node 20 and newer import the JavaScript and declarations in `dist/`, which `bun run build` writes; `bun run test:node` builds them, imports all 13 entries with `node` and runs the bin and its MCP server.
 
 ## CLI
 
@@ -110,6 +110,15 @@ telegram-agent-ui pick k7q2m4xa --user 112 --clear
 
 `pick` refuses unknown refs, closed or expired questions, text questions, disallowed users, unknown labels and permission-hook questions without changing anything. The running listener delivers entered choices to `--on-answer` within 30 s. MCP has no tool for `pick`. Restart an older `listen` before the first `pick`, since it cannot read a question after `--clear`. Programs call `chat.pick(ref, { label, user?, comment? })` and `chat.unpick(ref, { user? })`.
 
+`ask --version-of <ref>` asks a new version of an open question. The old message then starts with `Replaced by a newer question`, keeps its text folded, loses its answer buttons and takes no answer:
+
+```sh
+telegram-agent-ui ask --version-of k7q2m4xa -o 'Merge today' -o 'Merge on Monday' question.md
+# {"ref":"p3x9d2wb","status":"pending","next":"push"}
+```
+
+The new question goes to the chat of the old one. With `--chat <name>` or `--home` it moves to another chat, and the old message names the group or the bot. In a supergroup the line links the new message; Telegram has no link to a message of a basic group or a private chat. If Telegram does not tell the title of the group, the line leaves it out. An unknown, closed, answered or already replaced question and one of a permission hook are refused before anything is sent. An answer that comes before the new message is out counts: the warning `replaced-answered` holds it, `--on-answer` gets it, and the new question stays open. If Telegram does not confirm the change of the old message, the warning `not-shown` names it and `listen` repeats it. If Telegram refuses the change, the warning carries the reason, and the old message keeps its look but takes no answer. A new question that is closed without an answer before its message is known leaves the old one open. Restart an older `listen` before the first `--version-of`. Programs pass `versionOf` to `chat.send`, and `replacement(old, next, labels)` returns the line and its link.
+
 A body comes from a file or from `-` for stdin. A file must lie below the working directory or a directory of `publishRoots` in the config; a file outside them, a link that leaves them, a secret such as `.env`, and a working directory that is `/` or the home directory are refused before anything is sent.
 
 `send` and `ask` take `--file <path>` up to 10 times. Each file goes out as a reply to the message: png, jpg, jpeg and webp as photos, mp4 as videos, any other file as a document. 2 or more photos and videos arrive as one album, 2 or more documents as another, and the buttons stay on the message. Every file is read under the roots and refusals of a body file, and its size is checked, before the message is sent. A files step that fails after the message exits 4 and names the step; `ask` again with the same `--ref` sends nothing and names the missing files again.
@@ -119,7 +128,25 @@ telegram-agent-ui send --file shots/before.png --file shots/after.png --file rep
 # {"chat":111,"message":632,"files":[633,634,635]}
 ```
 
-`delete <message id>...` deletes messages that the bot sent, in a private chat or a group. `send` prints the ids: `message` is the text, and `files` lists its files, each a message of its own. A deletion cannot be undone, and Telegram allows it for 48 hours after the send.
+`--label "<tag>"` or `--label "<tag>: <title>"` puts a band with that text below a picture. With labels every `--file` is a png or jpg, and each takes one label, in the order of the files:
+
+```sh
+telegram-agent-ui send --file shots/before.png --label Before --file shots/after.png --label 'After: 32 px logo' result.md
+```
+
+A tag has 1 to 12 characters and a title up to 40, in Latin letters, digits and common punctuation. The band is grey for `Before` and `Old`, green for `After` and `New`, the same for the German `Vorher`, `Alt`, `Heute`, `Nachher` and `Neu`, a colour of its own for a tag that ends in `A` to `E` or `1` to `5`, and grey for any other. The picture goes out as a PNG of at most 2,560 px on its long side. A tall picture gets wider sides in the colours of its edges, so that the buttons of Telegram's full-screen viewer leave the band free. Any other file type, a file over 50 MB, a picture over 100 megapixels or 50,000 px on a side, a JPEG that EXIF rotates and a damaged picture are refused before the message is sent, also with `--dry-run`.
+
+`telegram-agent-ui/label` draws the same band for a program that sends with its own bot. `album: true` sizes it for a picture of an album, and both functions throw the core's `ShapeError` for what they refuse:
+
+```ts
+import { labelImage, parseLabel } from 'telegram-agent-ui/label';
+
+const png = await labelImage(await readFile('after.png'), parseLabel('After: 32 px logo'), { album: true });
+```
+
+It needs a file system and WebAssembly. The renderer and its font load with the first label.
+
+`delete <message id>...` deletes messages that the bot sent, in a private chat or a group. With several chats it needs `--home` or `--chat <name>`, see [Several chats](#several-chats). `send` prints the ids: `message` is the text, and `files` lists its files, each a message of its own. A deletion cannot be undone, and Telegram allows it for 48 hours after the send.
 
 ```sh
 telegram-agent-ui delete 633 634
@@ -134,7 +161,7 @@ telegram-agent-ui delete 633 634
 
 Every command prints one JSON object on stdout and exits 0, or prints `{ error, code?, message, ref? }` and exits 1 (refused), 2 (usage), 3 (no listener), 4 (uncertain), 5 (listener stopped), 6 (no config or a rejected token) or 7 (no view host). `send`, `edit`, `close` and `info --json` complete the set. `TELEGRAM_AGENT_UI_API_URL` points every command at another Bot API server, and `TELEGRAM_AGENT_UI_FAKE=<dir>` records every call in `<dir>/calls.jsonl` instead of sending it. `telegram-agent-ui/commands` holds the command table, and `telegram-agent-ui/telegram` holds `fetchCall`, `listen`, `fetchFile` and the topic functions for a program of its own. `listen({ chat, target, chats?, origin, allow, call, store, signal, onMessage?, onUpdate? })` takes the chat id whose updates its consumers see, further chats as `{ <name>: <chat id> }`, the users they may come from, and a name of the Bot API server behind `call`, such as its URL, which it stores with its cursor. A bot on grammY uses `telegram-agent-ui/grammy` instead: `grammyCall(bot.api)` as the transport and `bot.use(grammyHandler(chat))` in its own loop.
 
-`telegram-agent-ui/store/memory` holds `memoryStore`, a store in memory with a lock per key. `telegram-agent-ui/store/file` holds `fileStore(dir)`, one JSON file per key in a directory of mode 0700, for Node and Bun on macOS and Linux, with a lock that several processes share. `telegram-agent-ui/testing` holds `fakeCall`, a transport that records calls and answers from a script, and `faultyStore`, a store that fails one chosen call before or after it runs.
+`telegram-agent-ui/store/memory` holds `memoryStore`, a store in memory with a lock per key. `telegram-agent-ui/store/file` holds `fileStore(dir)`, one JSON file per key in a directory of mode 0700, for Node and Bun on macOS and Linux, with a lock that several processes share. `telegram-agent-ui/testing` holds `fakeCall`, a transport that records calls and answers from a script, `faultyStore`, a store that fails one chosen call before or after it runs, and for tests under Bun `fakeBotApi`, a Bot API server on localhost for bot 222 and the token in its `token`. `memoryStorage` is a storage in memory for `createViewHandler`, and `launchKey` makes a key pair and signs launch data for that handler.
 
 ## Views
 
@@ -268,9 +295,28 @@ An `--on-message` item of a named chat carries its name as `chat`. An item of th
 # {"kind":"message","message":640,"by":{"id":111,"name":"Dana"},"text":"Ship it","files":[],"chat":"web"}
 ```
 
-`send`, `ask` and `react` write to the home chat only.
+A project is a git repository with all its worktrees; a submodule is a project of its own. `chat add <name> <id> --here`, run inside the repository, makes the group the place for what an agent sends from there. For a name and id that are in `chats` already, it only binds the repository:
 
-Telegram gives a group a new id when it becomes a supergroup. `listen` refuses its updates until `chats` holds the new id.
+```sh
+telegram-agent-ui chat add web -1001234567890 --here
+# {"chats":{"web":-1001234567890},"project":"/work/web","next":"Restart telegram-agent-ui listen"}
+```
+
+The config keeps the binding under `projects`, which maps the path of the repository to a name in `chats`, such as `{ "/work/web": "web" }`. The path is the common git directory without a trailing `/.git`, so a repository that moved needs `--here` again. An entry whose name is gone from `chats` is ignored, and the repository sends to the home chat.
+
+| Command | Chat |
+| --- | --- |
+| `send`, `ask`, `react`, `delete` | the group of the project of this directory, else the home chat |
+| `edit`, `close`, `wait`, `pick` | the chat of the message or question, from any directory |
+| `topic`, `secret ask`, the hooks | the home chat |
+
+`--chat <name>` picks a chat of `chats` for the first row, and `--home` the home chat. The `chat` that `send` prints tells where the message went. `info` prints `project` and `sendsTo`, with the reason when the directory belongs to no project. An MCP client's first `file://` root counts as its directory; without one, messages go to the home chat unless the tool gets `chat`.
+
+Two chats can hold the same message id. Once `chats` has an entry, `react`, `delete` and `--reply-to` therefore need `--home` or `--chat <name>` from any directory and are refused with `chat` otherwise. A `--ref` belongs to one chat: asking with it again in another is refused with `ref-conflict`. `--topic` works in the home chat only.
+
+`ask` exits 3 and sends nothing while the running `listen` does not hear the group: restart it.
+
+Telegram gives a group a new id when it becomes a supergroup. `listen` refuses its updates until `chats` holds the new id. `send` and `ask` then fail with a message that names the new id and the config key. When the group is gone or the bot was removed, the message names `--home`; without the entry in `chats`, the repository sends to the home chat again.
 
 ### In a program
 
@@ -302,7 +348,7 @@ The form opens only with launch data signed by Telegram for an allowed user. The
 
 ## MCP
 
-`telegram-agent-ui mcp` serves the tools `get_status`, `send_message`, `edit_message`, `ask_question`, `get_answer`, `close_question`, `delete_messages`, `publish_view` and `fetch_file` over stdio, one per command above. `send_message` and `ask_question` take a `topic`. A tool takes its command's input and returns the command's JSON as text and as `structuredContent`, with `isError` on a failure. `ask_question` refuses without a live listener, and takes `answerIn: 'view'` for a pick inside the view, with each option a label or `{ label, tab }`, and `get_answer` waits 10 s by default, at most 50 s. A body file is an absolute path in `bodyFile`, below a root the client reports or a directory of `publishRoots`, and so is each attachment in `files` of `send_message` and `ask_question`. `publish_view` uploads files to the view host in your Cloudflare account, each tab's `file` an absolute path below those roots; the picture files of one label form a gallery tab, each with an optional `caption`.
+`telegram-agent-ui mcp` serves the tools `get_status`, `send_message`, `edit_message`, `ask_question`, `get_answer`, `close_question`, `delete_messages`, `publish_view` and `fetch_file` over stdio, one per command above. `send_message` and `ask_question` take a `topic`. `send_message` and `ask_question` take `labels`, one for each entry of `files`. `send_message`, `ask_question` and `delete_messages` take `chat` and `home`, see [Several chats](#several-chats). A tool takes its command's input and returns the command's JSON as text and as `structuredContent`, with `isError` on a failure. `ask_question` refuses without a live listener, and takes `answerIn: 'view'` for a pick inside the view, with each option a label or `{ label, tab }`, and `get_answer` waits 10 s by default, at most 50 s. A body file is an absolute path in `bodyFile`, below a root the client reports or a directory of `publishRoots`, and so is each attachment in `files` of `send_message` and `ask_question`. `publish_view` uploads files to the view host in your Cloudflare account, each tab's `file` an absolute path below those roots; the picture files of one label form a gallery tab, each with an optional `caption`.
 
 `mcp init --client <claude|cursor|vscode|codex|opencode>` writes the entry `npx telegram-agent-ui@latest mcp` into the client's user config and installs nothing. A config that cannot take the entry with every other setting kept is refused with `client-config` and left as it was. A second run changes nothing.
 

@@ -44,6 +44,7 @@ export type Question = {
 	meta?: Json;
 	bindingOwed?: true;
 	correctable?: true;
+	replacedBy?: string;
 	createdAt: number;
 } & (
 	| { status: 'sending' }
@@ -52,7 +53,7 @@ export type Question = {
 	| { status: 'closed'; sent?: Sent; resolved?: Body; answer?: Answer; by?: User; answeredAt?: number; previous?: Answer }
 );
 
-export type CallResponse = { ok: true; result: unknown } | { ok: false; status: number; description: string; retryAfter?: number } | { noAnswer: true };
+export type CallResponse = { ok: true; result: unknown } | { ok: false; status: number; description: string; retryAfter?: number; migratedTo?: number } | { noAnswer: true };
 export type CallClass = { kind: 'ok'; result: unknown } | { kind: 'unchanged' } | { kind: 'refused'; code: 'server' | 'token'; reason: string } | { kind: 'retry'; at?: number } | { kind: 'uncertain' };
 
 export type QuestionEvent =
@@ -79,7 +80,7 @@ export type Call = { method: string; payload: Record<string, unknown>; files?: {
 export type Step = { call: Call; role: 'body' | 'files' };
 
 export type Warning = {
-	code: 'no-question-mark' | 'table-candidate' | 'answer-hint' | 'options-not-tabs' | 'tabs-without-roles' | 'unconfirmed-message' | 'not-shown';
+	code: 'no-question-mark' | 'table-candidate' | 'answer-hint' | 'options-not-tabs' | 'tabs-without-roles' | 'unconfirmed-message' | 'not-shown' | 'replaced-answered';
 	message: string;
 };
 
@@ -163,6 +164,8 @@ export type Labels = {
 	allow: string;
 	deny: string;
 	expired: string;
+	replaced: string;
+	replacedIn: string;
 	tooLong: string;
 	tooLongDenied: string;
 	choose: string;
@@ -256,6 +259,8 @@ export const defaultLabels: Readonly<Labels> = Object.freeze({
 	allow: 'Allow',
 	deny: 'Deny',
 	expired: 'Expired without an answer.',
+	replaced: 'Replaced by a newer question',
+	replacedIn: 'Replaced by a newer question in {chat}',
 	tooLong: 'This request is too long for Telegram. Answer it in the terminal.',
 	tooLongDenied: 'This request is too long for Telegram, so it was denied.',
 	choose: 'Choose {option}',
