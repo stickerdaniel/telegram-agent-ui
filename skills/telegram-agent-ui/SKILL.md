@@ -107,7 +107,7 @@ Both layouts show the same 3 settings. Which one should the settings page keep?
 EOF
 ```
 
-- A pick inside the view adds `--answer-in view`. Each `-o` is the label of a tab, and the view's bottom button picks the option of the open tab. An exit with `"error": "no-view-host"` means that the view host takes no answers yet: ask the same question without `--answer-in view`, and tell the user in the terminal that `telegram-agent-ui view deploy` updates the host.
+- A pick inside the view adds `--answer-in view`. Each `-o` is the label of a tab, and the view's button picks the option of the open tab. An exit with `"error": "no-view-host"` means that the view host takes no answers yet: ask the same question without `--answer-in view`, and tell the user in the terminal that `telegram-agent-ui view deploy` updates the host.
 
 Done when: the command exits 0 and prints a `ref` for a question, a Sent for a message, or an `id` for a view.
 

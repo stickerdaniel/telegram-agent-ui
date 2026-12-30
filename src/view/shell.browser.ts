@@ -17,7 +17,8 @@ const DEVICES = {
 } satisfies Record<string, BrowserContextOptions>;
 type Device = keyof typeof DEVICES;
 type Tab = StoredView['tabs'][number];
-type Options = { device?: Device; colorScheme?: 'light' | 'dark'; reducedMotion?: 'reduce'; wanted?: string; answer?: unknown; delayMedia?: number; holdImages?: Promise<void>; media?: { type: string; bytes: Uint8Array<ArrayBuffer> }[]; question?: string; choice?: ChoiceBinding; picks?: ShownPick[]; late?: boolean; query?: [string, string][]; permissions?: string[]; clock?: 'runs' | 'stands'; start?: string; group?: { tab?: string; user?: number }; serve?: (url: URL, route: Route) => Promise<boolean> };
+type Size = { width: number; height: number };
+type Options = { device?: Device; viewport?: Size; colorScheme?: 'light' | 'dark'; reducedMotion?: 'reduce'; wanted?: string; answer?: unknown; delayMedia?: number; holdImages?: Promise<void>; media?: { type: string; bytes: Uint8Array<ArrayBuffer> }[]; question?: string; choice?: ChoiceBinding; picks?: ShownPick[]; late?: boolean; query?: [string, string][]; permissions?: string[]; clock?: 'runs' | 'stands'; start?: string; group?: { tab?: string; user?: number }; serve?: (url: URL, route: Route) => Promise<boolean> };
 
 const page = (html: string): StoredContent => ({ page: html });
 const scripted = (html: string): Tab[] => [{ label: 'A', content: { page: html, script: true } }];
@@ -85,7 +86,7 @@ for (const engine of [chromium, webkit])
 				expect((await upload(`/api/view/${ID}/context/ask1`, JSON.stringify(opts.choice ? { body, choice: opts.choice, ...(opts.picks ? { picks: opts.picks } : {}) } : body))).status).toBe(200);
 			};
 			if (opts.question !== undefined && !opts.late) await ask();
-			context = await browser.newContext({ ...DEVICES[opts.device ?? 'desktop'], ...(opts.reducedMotion ? { reducedMotion: opts.reducedMotion } : {}), ...(opts.permissions ? { permissions: opts.permissions } : {}) });
+			context = await browser.newContext({ ...DEVICES[opts.device ?? 'desktop'], ...(opts.viewport ? { viewport: opts.viewport } : {}), ...(opts.reducedMotion ? { reducedMotion: opts.reducedMotion } : {}), ...(opts.permissions ? { permissions: opts.permissions } : {}) });
 			context.setDefaultTimeout(5000);
 			if (opts.clock) await context.clock.install();
 			if (opts.clock === 'stands') await context.clock.pauseAt(Date.now() + 1_000);
@@ -1586,6 +1587,239 @@ document.getElementById('late').addEventListener('click', function (event) { eve
 			}
 			await tab.getByRole('button', { name: 'Cancel' }).click();
 			expect([await tab.locator('#tabs').isVisible(), await tab.locator('#question').isVisible()]).toEqual([true, true]);
+		});
+
+		const PAD = { width: 1194, height: 834 };
+		const UPRIGHT = { width: 834, height: 1194 };
+		const boxOf = async (locator: ReturnType<Page['locator']>) => {
+			const box = await locator.boundingBox();
+			if (!box) throw new Error('not in sight');
+			return { left: box.x, top: box.y, right: box.x + box.width, bottom: box.y + box.height, height: box.height };
+		};
+		const pageBox = async (tab: Page) => boxOf(tab.locator(frameSelector(await position(tab))));
+		async function answerPlace(tab: Page, name = 'Choose A') {
+			const [answer, last, shown] = [await boxOf(tab.getByRole('button', { name, exact: true })), await boxOf(tab.getByRole('tab').last()), await pageBox(tab)];
+			if (answer.top >= shown.bottom) return 'below the page';
+			return answer.left >= last.right && Math.abs(answer.top + answer.bottom - last.top - last.bottom) <= 2 ? 'beside the tabs' : 'elsewhere';
+		}
+		const askedOf = (tabs: Tab[]): ChoiceBinding => ({ once: false, options: tabs.map(({ label }, index) => ({ index, label, tab: label })) });
+		const CARDS = options('Cards', 'Banner', 'Links');
+		const asking = { question: 'Which mock?', choice: MOCKS };
+
+		test.each([[1194, 834], [1366, 1024], [844, 390]])('at %dx%d the answer buttons end the row of the tabs, and the page reaches the bottom of the window', async (width, height) => {
+			const { page: tab } = await open(CARDS, { ...asking, viewport: { width, height } });
+			await preview(tab, 0);
+			expect(await answerPlace(tab)).toBe('beside the tabs');
+			const [pick, change] = [await boxOf(tab.getByRole('button', { name: 'Choose A', exact: true })), await boxOf(tab.getByRole('button', { name: 'A with changes', exact: true }))];
+			expect([change.right, change.top, pick.right < change.left]).toEqual([width - 12, pick.top, true]);
+			expect(Math.min(pick.height, change.height)).toBeGreaterThanOrEqual(44);
+			expect((await pageBox(tab)).bottom).toBe(height);
+			await tab.getByRole('tab', { name: 'C Links' }).click();
+			expect((await boxOf(tab.getByRole('button', { name: 'Choose C', exact: true }))).left).toBe(pick.left);
+		});
+
+		test.each([[390, 844], [834, 1194]])('at %dx%d the answer buttons share the width below the page', async (width, height) => {
+			const { page: tab } = await open(CARDS, { ...asking, viewport: { width, height } });
+			await preview(tab, 0);
+			expect(await answerPlace(tab)).toBe('below the page');
+			const [pick, change, shown] = [await boxOf(tab.getByRole('button', { name: 'Choose A', exact: true })), await boxOf(tab.getByRole('button', { name: 'A with changes', exact: true })), await pageBox(tab)];
+			expect([pick.left, change.left - pick.right, change.right, pick.bottom, pick.top - shown.bottom]).toEqual([12, 8, width - 12, height - 12, 10]);
+		});
+
+		const NAMES = ['A long name for the first of the mocks', 'A long name for the second of the mocks', 'A third long name'];
+		test.each([
+			['many tabs', [...options('Cards', 'Banner'), ...Array.from({ length: 9 }, (_, index): Tab => ({ label: `State ${index + 1}`, content: page('<h1>State</h1>'), role: 'comparison' }))], 'Choose A'],
+			['long tab names', options(...NAMES), 'Choose A'],
+			['long option names in the buttons', NAMES.slice(0, 2).map((label): Tab => ({ label, content: page('<h1>Mock</h1>') })), `Choose ${NAMES[0]}`],
+		])('with %s the buttons stay below the page until the window is wide enough for the row', async (_, tabs, name) => {
+			const { page: tab } = await open(tabs, { question: 'Which mock?', choice: askedOf(tabs.filter(({ role }) => role !== 'comparison')), viewport: PAD });
+			await preview(tab, 0);
+			expect(await answerPlace(tab, name)).toBe('below the page');
+			await tab.setViewportSize({ width: 2000, height: 834 });
+			await retry(async () => expect(await answerPlace(tab, name)).toBe('beside the tabs'));
+			await tab.setViewportSize(PAD);
+			await retry(async () => expect(await answerPlace(tab, name)).toBe('below the page'));
+		});
+
+		test('Tab goes from the tabs to the buttons beside them and then to the page, and in portrait to the page first', async () => {
+			const pages = CARDS.map((one): Tab => ({ ...one, content: page('<h1>Mock</h1><a id="link" href="https://example.com/">Link</a>') }));
+			const { page: tab } = await open(pages, { ...asking, viewport: PAD });
+			await preview(tab, 0);
+			const key = engine === webkit ? 'Alt+Tab' : 'Tab';
+			const next = async () => {
+				await tab.keyboard.press(key);
+				return tab.evaluate(() => (document.activeElement?.tagName === 'IFRAME' ? 'the page' : document.activeElement?.textContent));
+			};
+			await tab.getByRole('tab').last().focus();
+			expect([await next(), await next(), await next()]).toEqual(['Choose A', 'A with changes', 'the page']);
+			await tab.setViewportSize(UPRIGHT);
+			await retry(async () => expect(await answerPlace(tab)).toBe('below the page'));
+			await tab.getByRole('tab').last().focus();
+			expect(await next()).toBe('the page');
+		});
+
+		test('a comment typed while the window turns keeps its text, focus and caret, and is sent', async () => {
+			const { page: tab, views } = await open(CARDS, { ...asking, viewport: PAD });
+			const field = tab.getByRole('textbox');
+			const inSight = async (size: Size) => {
+				const [box, submit, shown] = [await boxOf(field), await boxOf(tab.getByRole('button', { name: 'Choose A with changes' })), await pageBox(tab)];
+				expect([box, submit].every((one) => one.left >= 0 && one.right <= size.width && one.top >= 0 && one.bottom <= size.height && (one.bottom <= shown.top || one.top >= shown.bottom))).toBe(true);
+				return box.top < shown.top ? 'above the page' : 'below the page';
+			};
+			await tab.getByRole('button', { name: 'A with changes', exact: true }).click();
+			await tab.keyboard.type('Darker logo');
+			for (let i = 0; i < 'logo'.length; i++) await tab.keyboard.press('ArrowLeft');
+			expect(await inSight(PAD)).toBe('above the page');
+			await tab.setViewportSize(UPRIGHT);
+			await retry(async () => expect(await inSight(UPRIGHT)).toBe('below the page'));
+			await tab.keyboard.type('header, ');
+			await tab.setViewportSize(PAD);
+			await retry(async () => expect(await inSight(PAD)).toBe('above the page'));
+			await tab.keyboard.type('no ');
+			expect(await field.inputValue()).toBe('Darker header, no logo');
+			await tab.getByRole('button', { name: 'Choose A with changes' }).click();
+			await tab.getByText('Sent.').waitFor();
+			expect(await views.choices()).toMatchObject({ choices: [{ index: 0, comment: 'Darker header, no logo' }] });
+		});
+
+		test('a keyboard over a tablet in portrait leaves the comment below the page, and one in landscape leaves room for the page', async () => {
+			const { page: tab } = await open(CARDS, { ...asking, viewport: UPRIGHT });
+			await tab.getByRole('button', { name: 'A with changes', exact: true }).click();
+			const places: boolean[] = [];
+			for (const height of [760, 1194]) {
+				await tab.setViewportSize({ width: 834, height });
+				await retry(async () => expect((await boxOf(tab.locator('#actions'))).bottom).toBe(height));
+				places.push((await boxOf(tab.getByRole('textbox'))).top >= (await pageBox(tab)).bottom);
+			}
+			expect(places).toEqual([true, true]);
+			await tab.setViewportSize({ width: 1194, height: 430 });
+			await retry(async () => expect((await boxOf(tab.getByRole('textbox'))).bottom).toBeLessThanOrEqual((await pageBox(tab)).top));
+			expect((await pageBox(tab)).height).toBeGreaterThan(430 * 0.4);
+			await tab.setViewportSize(PAD);
+			await tab.getByRole('button', { name: 'Cancel' }).click();
+			await retry(async () => expect(await answerPlace(tab)).toBe('beside the tabs'));
+			expect(await tab.evaluate(() => document.activeElement?.textContent)).toBe('A with changes');
+		});
+
+		test('an answer on its way, one that failed and one that arrived show at the buttons before and after the window turns', async () => {
+			const posted: string[] = [];
+			let fail = () => {};
+			const failed = new Promise<void>((resolve) => { fail = resolve; });
+			const { page: tab, answers } = await open(CARDS, {
+				...asking,
+				viewport: PAD,
+				serve: async (url, route) => {
+					if (url.pathname !== '/api/answer' || posted.push(url.search) > 1) return false;
+					await failed;
+					return route.abort().then(() => true);
+				},
+			});
+			const line = tab.locator('.hint');
+			const lineIs = async () => ((await boxOf(line)).bottom <= (await pageBox(tab)).top ? 'above the page' : 'below the page');
+			await tab.getByRole('button', { name: 'Choose A', exact: true }).click();
+			expect(await answerPlace(tab, 'Sending')).toBe('beside the tabs');
+			await tab.setViewportSize(UPRIGHT);
+			await retry(async () => expect(await answerPlace(tab, 'Sending')).toBe('below the page'));
+			fail();
+			await tab.getByText('Your answer may not have arrived.').waitFor();
+			expect(await lineIs()).toBe('below the page');
+			await tab.setViewportSize(PAD);
+			await retry(async () => expect(await lineIs()).toBe('above the page'));
+			expect(await answerPlace(tab)).toBe('beside the tabs');
+			await tab.getByRole('button', { name: 'Try again', exact: true }).click();
+			await tab.getByText('Sent.').waitFor();
+			expect(await lineIs()).toBe('above the page');
+			expect(posted).toEqual([posted[0] ?? '', posted[0] ?? '']);
+			expect(answers()).toHaveLength(1);
+		});
+
+		test('a question that was replaced meanwhile keeps the typed comment and the reason in sight on both sides of a turn, and a closed one shows no buttons', async () => {
+			const { page: tab } = await open(CARDS, { ...asking, viewport: PAD, serve: async (url, route) => url.pathname === '/api/answer' && route.fulfill({ status: 409, body: '{}' }).then(() => true) });
+			await tab.getByRole('button', { name: 'A with changes', exact: true }).click();
+			await tab.getByRole('textbox').fill('Darker header');
+			await tab.getByRole('button', { name: 'Choose A with changes' }).click();
+			await tab.getByText('This view changed.').waitFor();
+			for (const size of [PAD, UPRIGHT, PAD]) {
+				await tab.setViewportSize(size);
+				await retry(async () => expect((await boxOf(tab.getByRole('textbox'))).top < (await pageBox(tab)).top).toBe(size === PAD));
+				expect([await tab.getByRole('textbox').inputValue(), await tab.locator('.hint').isVisible(), await tab.locator('#actions').getByRole('button').count()]).toEqual(['Darker header', true, 0]);
+			}
+			await context?.close();
+			const { page: closed } = await open(CARDS, { question: 'Which mock?', choice: { ...MOCKS, closed: true }, viewport: PAD });
+			await closed.locator('.hint', { hasText: 'closed' }).waitFor();
+			expect(await closed.locator('#actions').getByRole('button').count()).toBe(0);
+		});
+
+		test('a view that expires keeps a comment typed beside the tabs in sight', async () => {
+			const { page: tab } = await open(CARDS, { ...asking, viewport: PAD, clock: 'runs' });
+			await tab.getByRole('button', { name: 'A with changes', exact: true }).click();
+			await tab.getByRole('textbox').fill('Darker header');
+			await tab.clock.setSystemTime(Date.now() + 2 * 86_400_000);
+			await tab.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+			await tab.getByText('This view expired.').waitFor();
+			const field = await boxOf(tab.getByRole('textbox'));
+			expect([await tab.getByRole('textbox').inputValue(), field.left, field.right, field.bottom <= PAD.height]).toEqual(['Darker header', 12, PAD.width - 12, true]);
+		});
+
+		test('a choice already made keeps its check and can be changed beside the tabs', async () => {
+			const { page: tab, views } = await open(CARDS, { ...asking, viewport: PAD, query: [['r', ''], ['c', 'B: Banner']] });
+			await selected(tab, 'B Banner');
+			expect(await tab.getByRole('tab', { name: 'B Banner' }).getAttribute('aria-description')).toBe('Chosen');
+			await tab.getByRole('tab', { name: 'C Links' }).click();
+			expect(await answerPlace(tab, 'Choose C')).toBe('beside the tabs');
+			await tab.getByRole('button', { name: 'Choose C', exact: true }).click();
+			await tab.getByText('Sent.').waitFor();
+			expect(await views.choices()).toMatchObject({ choices: [{ index: 2 }] });
+		});
+
+		const inkIn = async (tab: Page, clip: { x: number; y: number; width: number; height: number }) => {
+			const shot = (await tab.screenshot({ clip })).toString('base64');
+			return tab.evaluate(async (shot) => {
+				const image = new Image();
+				image.src = `data:image/png;base64,${shot}`;
+				await image.decode();
+				const paint = Object.assign(document.createElement('canvas'), { width: image.width, height: image.height }).getContext('2d');
+				if (!paint) throw new Error('no canvas');
+				paint.drawImage(image, 0, 0);
+				const tones = paint.getImageData(0, 0, image.width, image.height).data.filter((_, index) => index % 4 === 0);
+				return Math.max(...tones) - Math.min(...tones);
+			}, shot);
+		};
+
+		test.each([
+			['paragraphs', 'Which menu?\n\ngypjq groups\n\nOwn list\n\nAreas'],
+			['a heading and a list', '# Which menu?\n\n- gypjq groups\n- Own list\n- Areas'],
+			['a quote', 'Which menu?\n\n> gypjq groups\n> and more\n\nAreas'],
+			['a code block', 'Which menu?\n\n```\ngypjq groups\nOwn list\n```'],
+		])('the folded text of %s ends after its whole second line', async (_, question) => {
+			const { page: tab } = await open(stacked([2000, 2000]), { question });
+			await tab.locator('#ask').waitFor();
+			const seen = await tab.evaluate(() => {
+				const fold = (document.querySelector('#question .fold') as HTMLElement).getBoundingClientRect();
+				const words = document.createTreeWalker(document.querySelector('#question .context') as Node, NodeFilter.SHOW_TEXT);
+				const lines: { text: string; x: number; y: number; width: number; height: number; whole: boolean; hidden: boolean }[] = [];
+				while (words.nextNode()) {
+					const range = document.createRange();
+					range.selectNodeContents(words.currentNode);
+					for (const { x, y, width, height, top, bottom } of range.getClientRects()) if (width > 0) lines.push({ text: range.toString(), x, y, width, height, whole: bottom <= fold.bottom, hidden: top >= fold.bottom });
+				}
+				return lines;
+			});
+			expect(seen.map(({ whole, hidden }) => [whole, hidden])).toEqual(seen.map((_, index) => (index < 2 ? [true, false] : [false, true])));
+			const second = seen[1];
+			if (!second) throw new Error('second line missing');
+			expect(await inkIn(tab, { x: second.x, y: second.y + second.height - 4, width: second.width, height: 3 })).toBeGreaterThan(60);
+		});
+
+		test.each([
+			['two short paragraphs', '<p>Which menu?</p><p>A or B?</p>'],
+			['a summary that hides its details', '<p>Which menu?</p><details><summary>Why now</summary><p>Long</p>reasons</details>'],
+		])('a question of %s shows whole without a button', async (_, html) => {
+			const answer = { view: { v: 1, tabs: stacked([2000]) }, media: [], expiresAt: Date.now() + 86_400_000, context: { html } };
+			const { page: tab } = await open(stacked([2000]), { answer });
+			await preview(tab, 0);
+			expect(await tab.locator('#question').isVisible()).toBe(true);
+			expect(await tab.locator('#ask').isVisible()).toBe(false);
 		});
 
 		const WIDE = `| ${'wide | '.repeat(30)}\n| ${'--- | '.repeat(30)}\n| ${'cell | '.repeat(30)}`;

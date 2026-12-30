@@ -95,8 +95,8 @@ sub, sup { line-height: 0; }
 #question { flex: none; margin: 12px 12px 0; padding: 11px 10px 11px 16px; border-radius: 20px; background: var(--secondary); color: var(--secondary-foreground); font-size: 15px; line-height: 22px; }
 #question + #stage { margin-top: 12px; }
 #question:focus { outline: none; }
-.fold { box-sizing: border-box; height: 47px; margin-top: -3px; padding-top: 3px; overflow: hidden; cursor: pointer; transition: height 200ms cubic-bezier(0.23, 1, 0.32, 1); }
-.fold .context { color: color-mix(in srgb, var(--secondary-foreground) 72%, transparent); transition: color 200ms ease; -webkit-mask: linear-gradient(#000 0 0) 0 0 / 100% 22px no-repeat, linear-gradient(to left, transparent, #000 56px) 0 22px / 100% 22px no-repeat; mask: linear-gradient(#000 0 0) 0 0 / 100% 22px no-repeat, linear-gradient(to left, transparent, #000 56px) 0 22px / 100% 22px no-repeat; }
+.fold { --end: 44px; box-sizing: border-box; height: calc(var(--end) + 3px); margin-top: -3px; padding-top: 3px; overflow: hidden; cursor: pointer; transition: height 200ms cubic-bezier(0.23, 1, 0.32, 1); }
+.fold .context { color: color-mix(in srgb, var(--secondary-foreground) 72%, transparent); transition: color 200ms ease; -webkit-mask: linear-gradient(#000 0 0) 0 0 / 100% calc(var(--end) - 22px) no-repeat, linear-gradient(to left, transparent, #000 56px) 0 calc(var(--end) - 22px) / 100% 22px no-repeat; mask: linear-gradient(#000 0 0) 0 0 / 100% calc(var(--end) - 22px) no-repeat, linear-gradient(to left, transparent, #000 56px) 0 calc(var(--end) - 22px) / 100% 22px no-repeat; }
 .open .fold { --room: calc(100vh - var(--tg-safe-area-inset-top, 0px) - var(--tg-content-safe-area-inset-top, 0px) - var(--tg-safe-area-inset-bottom, 0px) - var(--tg-content-safe-area-inset-bottom, 0px)); height: auto; max-height: max(69px, min(calc(var(--room) / 2), calc(var(--room) - 230px))); overflow-x: hidden; overflow-y: auto; }
 .open .fold, .closing .fold { cursor: auto; }
 .open .fold .context, .closing .fold .context, .whole .fold .context { color: inherit; -webkit-mask: none; mask: none; }
@@ -155,8 +155,22 @@ summary { cursor: pointer; }
 .action-row .confirm { background: var(--choice-success); color: var(--choice-on-success); }
 .action-row button:disabled { opacity: .55; cursor: default; }
 #actions textarea { box-sizing: border-box; width: 100%; min-height: 72px; margin-bottom: 8px; padding: 8px 10px; border: 1px solid var(--input); border-radius: 12px; background: var(--secondary); color: var(--foreground); font: inherit; resize: vertical; }
+.beside #actions { position: relative; padding: 0; }
+.beside #actions > .action-row { position: absolute; right: 12px; bottom: 10px; }
+.beside #actions > .action-row button { flex: none; padding: 8px 20px; white-space: nowrap; }
+.beside #actions > .action-row button:first-child { min-width: var(--pick); }
+.beside #actions > .action-row button:last-child { min-width: var(--change); }
+.beside #actions form:not([hidden]) { display: flex; align-items: flex-end; gap: 8px; padding: 0 12px 12px; }
+.beside #actions form .action-row { flex: 0 1 auto; }
+.beside #actions form .action-row button { flex: 0 1 auto; padding: 8px 20px; }
+.beside #actions textarea { flex: 1 1 50%; min-width: 0; margin: 0; }
+.beside > .hint:not([hidden]) { display: flex; align-items: center; justify-content: flex-end; gap: 12px; padding: 0 12px 12px; text-align: right; }
+.beside > .hint button { flex: none; margin: 0; }
+.gauge { position: absolute; visibility: hidden; }
+.gauge button { flex: none; padding: 8px 20px; white-space: pre; }
 @media (min-width: 500px) and (max-height: 500px) {
 	.typing > :is(.title, #question, #tabs) { display: none; }
+	.beside.typing #actions form { padding-top: 12px; }
 	.typing form { display: flex; gap: 8px; }
 	.typing form .action-row { flex: 0 1 50%; }
 	.typing #actions textarea { flex: 1; min-height: 44px; margin: 0; resize: none; }
@@ -934,6 +948,7 @@ var hint = null;
 var notice = null;
 var notices = {};
 var actions = null;
+var seen = { width: 0, height: 0 };
 
 function element(tag, className, text) {
 	var node = document.createElement(tag);
@@ -974,7 +989,7 @@ function loading(place) {
 		line.remove();
 	};
 }
-// The line below the content: a hint, a late question, or what became of a choice. Empty hides it.
+// The line at the answer buttons: a hint, a late question, or what became of a choice. Empty hides it.
 function say(text, button) {
 	if (!hint) return;
 	hint.textContent = text;
@@ -1001,15 +1016,32 @@ function nameOf(option) {
 function bottom() {
 	if (expired) return;
 	var option = openOption();
-	if (option && !actions) {
+	if (binding && !actions) {
 		actions = choiceActions();
 		view.append(actions.node);
+		arrange();
 	}
 	if (actions) actions.update(option, !binding.closed && !refused);
 	if (refused) say(refused);
 	if (!unsent) return;
 	if (option && option.index === pending.index) say(labels.viewUnsent, retryButton(function () { choose(option, pending.comment); }));
 	else say('');
+}
+// The answer buttons stand at the end of the tab row where the window is at least as wide as high and
+// the row holds them beside every tab, else below the page. A keyboard only lowers the window, so the
+// greatest height seen at a width counts. The buttons and the line move in the document too, so Tab
+// reaches them in the order they show, and a field that moves keeps its text, focus and caret.
+function arrange() {
+	if (window.innerWidth !== seen.width) seen = { width: window.innerWidth, height: 0 };
+	seen.height = Math.max(seen.height, window.innerHeight);
+	if (expired || !actions) return;
+	var beside = seen.height <= seen.width && actions.room <= document.getElementById('stage').clientWidth;
+	if (beside === view.classList.contains('beside')) return;
+	var held = document.activeElement;
+	view.classList.toggle('beside', beside);
+	if (beside) document.getElementById('tabs').after(actions.node, hint);
+	else view.append(hint, actions.node);
+	if (held !== document.activeElement) held.focus({ preventScroll: true });
 }
 function forget() {
 	if (unsent) say('');
@@ -1079,6 +1111,22 @@ function choiceActions() {
 	fields.append(submit, cancel);
 	form.append(fields);
 	bar.append(row, form);
+	// The width the tab row needs for all its tabs and, 24 px apart, each button at its longest text, so
+	// neither a tab nor Sending changes the place or the size of a button. Endless without a tab row.
+	function room() {
+		var list = document.querySelector('#tabs [role="tablist"]');
+		if (!list) return Infinity;
+		var gauge = row.cloneNode(true);
+		var names = binding.options.map(nameOf);
+		gauge.classList.add('gauge');
+		gauge.children[0].textContent = names.map(named.bind(null, labels.choose)).concat(labels.viewSending).join('\n');
+		gauge.children[1].textContent = names.map(named.bind(null, labels.chooseChanged)).join('\n');
+		view.append(gauge);
+		['--pick', '--change'].forEach(function (name, index) { bar.style.setProperty(name, gauge.children[index].getBoundingClientRect().width + 'px'); });
+		var width = list.getBoundingClientRect().width + 24 + gauge.getBoundingClientRect().width + 24;
+		gauge.remove();
+		return width;
+	}
 	function draftOf(option) {
 		if (drafts[option.index]) return drafts[option.index];
 		var field = element('textarea');
@@ -1133,7 +1181,7 @@ function choiceActions() {
 		event.preventDefault();
 		if (draft.field.value.trim()) choose(active, draft.field.value.trim());
 	});
-	return { node: bar, update: update };
+	return { node: bar, update: update, room: room() };
 }
 
 function check() {
@@ -1142,6 +1190,7 @@ function check() {
 	expired = true;
 	frames = [];
 	failures.clear();
+	view.classList.remove('beside');
 	state(labels.viewExpired);
 	keepDrafts();
 }
@@ -1542,12 +1591,43 @@ function unfold(row, stage, nodes) {
 		});
 		if (folded && text.contains(document.activeElement)) button.focus({ preventScroll: true });
 	}
-	// Whole when the body, without the button beside its first line, takes two lines at most.
+	// The middle of each line of the text, from its top, without the text of closed details. Runs less
+	// than half a line apart, such as code or a sub beside a word, share a line, and the lowest counts.
+	function lines() {
+		var half = parseFloat(getComputedStyle(fold).lineHeight) / 2;
+		var top = text.getBoundingClientRect().top;
+		var kinds = window.NodeFilter;
+		var words = document.createTreeWalker(text, kinds.SHOW_ELEMENT | kinds.SHOW_TEXT, function (node) {
+			var shut = node.parentNode.tagName === 'DETAILS' && !node.parentNode.open && node.tagName !== 'SUMMARY';
+			return shut ? kinds.FILTER_REJECT : node.nodeType === 3 ? kinds.FILTER_ACCEPT : kinds.FILTER_SKIP;
+		});
+		var range = document.createRange();
+		var middles = [];
+		while (words.nextNode()) {
+			range.selectNodeContents(words.currentNode);
+			Array.from(range.getClientRects()).forEach(function (rect) { if (rect.width > 0) middles.push((rect.top + rect.bottom) / 2 - top); });
+		}
+		var found = [];
+		var first = -Infinity;
+		middles.sort(function (a, b) { return a - b; }).forEach(function (middle) {
+			if (middle - first < half) found.pop();
+			else first = middle;
+			found.push(middle);
+		});
+		return found;
+	}
+	// Whole when the body, without the button beside its first line, takes two lines at most. Else it
+	// folds to the end of its second line.
 	function measure() {
 		if (open() || box.classList.contains('closing')) return;
 		box.classList.add('whole');
-		var style = getComputedStyle(fold);
-		box.classList.toggle('whole', fold.scrollHeight - parseFloat(style.paddingTop) <= 2 * parseFloat(style.lineHeight) + 1);
+		if (lines().length > 2) {
+			box.classList.remove('whole');
+			fold.style.transition = 'none';
+			fold.style.setProperty('--end', Math.round(lines()[1] + parseFloat(getComputedStyle(fold).lineHeight) / 2) + 'px');
+			fold.getBoundingClientRect();
+			fold.style.transition = '';
+		}
 		reach(!box.classList.contains('whole'));
 		if (box.classList.contains('whole') && document.activeElement === button) box.focus({ preventScroll: true });
 	}
@@ -1713,6 +1793,8 @@ function draw(answer) {
 	parts.push(stage, hint);
 	say(binding && binding.closed ? labels.closed : '');
 	view.replaceChildren.apply(view, parts);
+	if (typeof ResizeObserver === 'function') new ResizeObserver(arrange).observe(stage);
+	else window.addEventListener('resize', arrange);
 	showPicks(answer.picks);
 	if (answer.context) {
 		unfold(row, stage, contextNodes(answer.context));
