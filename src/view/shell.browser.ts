@@ -1626,11 +1626,11 @@ document.getElementById('late').addEventListener('click', function (event) { eve
 			expect([pick.left, change.left - pick.right, change.right, pick.bottom, pick.top - shown.bottom]).toEqual([12, 8, width - 12, height - 12, 10]);
 		});
 
-		const NAMES = ['A long name for the first of the mocks', 'A long name for the second of the mocks', 'A third long name'];
+		const NAMES = ['A long name for the first of the mocks', 'A long name for the second of the mocks'];
 		test.each([
 			['many tabs', [...options('Cards', 'Banner'), ...Array.from({ length: 9 }, (_, index): Tab => ({ label: `State ${index + 1}`, content: page('<h1>State</h1>'), role: 'comparison' }))], 'Choose A'],
-			['long tab names', options(...NAMES), 'Choose A'],
-			['long option names in the buttons', NAMES.slice(0, 2).map((label): Tab => ({ label, content: page('<h1>Mock</h1>') })), `Choose ${NAMES[0]}`],
+			['long tab names', options(...['first', 'second', 'third'].map((nth) => `A rather long name for the ${nth} of the mocks`)), 'Choose A'],
+			['long option names in the buttons', NAMES.map((label): Tab => ({ label, content: page('<h1>Mock</h1>') })), `Choose ${NAMES[0]}`],
 		])('with %s the buttons stay below the page until the window is wide enough for the row', async (_, tabs, name) => {
 			const { page: tab } = await open(tabs, { question: 'Which mock?', choice: askedOf(tabs.filter(({ role }) => role !== 'comparison')), viewport: PAD });
 			await preview(tab, 0);
