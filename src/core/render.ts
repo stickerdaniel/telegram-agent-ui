@@ -31,7 +31,7 @@ export function groupViewUrl(botUsername: string | undefined, view: string, ref?
 
 export const inView = (answer: AnswerSpec | undefined) => answer?.type === 'choice' && answer.in === 'view';
 
-export function bindingOf(question: Pick<Question, 'spec' | 'expiresAt' | 'status' | 'correctable'>): ChoiceBinding | undefined {
+export function bindingOf(question: Pick<Question, 'spec' | 'expiresAt' | 'status'>): ChoiceBinding | undefined {
 	const { answer } = question.spec;
 	if (answer.type !== 'choice' || question.spec.view === undefined) return undefined;
 	const options = answer.options.flatMap((option, index) => (option.tab !== undefined ? [{ index, label: option.label, tab: option.tab }] : []));
@@ -40,7 +40,7 @@ export function bindingOf(question: Pick<Question, 'spec' | 'expiresAt' | 'statu
 		options,
 		once: answer.once === true,
 		...(question.expiresAt !== undefined ? { expiresAt: question.expiresAt } : {}),
-		...(question.status === 'closed' && !question.correctable ? { closed: true } : {}),
+		...(question.status === 'closed' ? { closed: true } : {}),
 	};
 }
 

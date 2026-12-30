@@ -67,8 +67,8 @@ function close(question: Question, resolved: Body | undefined, received = false,
 	const picked = pickedIn(tapped);
 	const own = mark === undefined || (picked !== undefined && optionsOf(question.spec.answer)[picked]?.label === mark);
 	const closed: Question = own ? tapped : { ...tapped, mark };
-	if (received && own && !question.spec.answer.once && !isHookRef(question.ref) && picked !== undefined) return { ...closed, correctable: true };
-	return inView(question.spec.answer) ? { ...closed, bindingOwed: true } : closed;
+	if (inView(question.spec.answer)) return { ...closed, bindingOwed: true };
+	return received && own && !question.spec.answer.once && !isHookRef(question.ref) && picked !== undefined ? { ...closed, correctable: true } : closed;
 }
 
 function reopened(question: Question, user: number): Question {

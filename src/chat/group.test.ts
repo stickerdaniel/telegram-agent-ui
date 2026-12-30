@@ -180,9 +180,12 @@ test('a question with buttons on its message can also be picked in its view, and
 	expect(await g.tap(asked, 0, { name: 'Dana' })).toMatchObject({ kind: 'answered', answer: { label: 'Compact' } });
 	expect(await g.opened('both')).toMatchObject({ picks: [{ label: 'Compact' }, { by: 'Eli', label: 'Not yet' }] });
 	expect(await g.chat.close('both')).toMatchObject({ kind: 'ok' });
-	expect(await g.pick('both', 1, 2)).toBe(200);
-	expect(await g.chat.wait('both', { seconds: 0 })).toMatchObject({ status: 'answered', answer: { label: 'Wide' }, by: { id: DANA } });
-	expect(g.buttons(asked)).toMatchObject([{ text: 'Compact' }, { text: '✓ Wide', style: 'success' }, { text: defaultLabels.view }]);
+	expect(await g.opened('both')).toMatchObject({ choice: { closed: true } });
+	expect(await g.pick('both', 1, 2)).toBe(410);
+	expect(await g.pick('both', 1, 3, { userId: ELI })).toBe(410);
+	expect(await g.tap(asked, 1, { name: 'Dana' })).toMatchObject({ kind: 'answered', answer: { label: 'Wide' }, previous: { label: 'Compact' } });
+	expect((await g.opened('both')).choice).not.toHaveProperty('closed');
+	expect(await g.pick('both', 0, 4, { userId: ELI })).toBe(200);
 });
 
 test('a view with one option beside a comparison takes the pick of that option, and the message takes the one without a tab', async () => {
@@ -315,11 +318,8 @@ test('with a decider the choice of anybody else is a vote that can change, and o
 	await g.chat.flush();
 	expect(g.delivered.at(-1)).toMatchObject({ seq: 2, answer: { label: 'Wide' }, by: { id: DANA } });
 	await g.chat.close('last');
-	expect(await g.pick('last', 1, 6, { userId: ELI })).toBe(200);
-	expect(await g.chat.wait('last', { seconds: 0 })).toMatchObject({ status: 'closed', votes: [{ by: { id: ELI }, answer: { label: 'Compact' } }] });
-	expect(await g.pick('last', 0, 7)).toBe(200);
-	await g.chat.flush();
-	expect(g.delivered.at(-1)).toMatchObject({ seq: 3, answer: { label: 'Compact' }, previous: { label: 'Wide' }, by: { id: DANA } });
+	expect(await g.pick('last', 0, 6)).toBe(410);
+	expect(await g.pick('last', 0, 7, { userId: ELI })).toBe(410);
 });
 
 test('the answer named at the close settles a group whose picks differ', async () => {
