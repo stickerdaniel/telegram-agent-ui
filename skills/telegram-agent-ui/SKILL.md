@@ -63,6 +63,7 @@ The body is Markdown. These rules hold for every body.
 - One question per message, as its last sentence.
 - The option you recommend carries `--recommend <option>`.
 - The question names the decision. The buttons and the reply field carry the way to answer.
+- A new version of an open question carries `--version-of <ref>`.
 
 ### Views → [rules/views.md](rules/views.md)
 

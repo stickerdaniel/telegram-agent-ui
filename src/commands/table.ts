@@ -428,6 +428,7 @@ const ask = command({
 		REPLY_TO,
 		{ name: 'meta', type: 'json', description: 'JSON that comes back with the answer, such as the session that asked.' },
 		{ name: 'ref', type: 'string', description: 'The question id: 1 to 32 characters of [A-Za-z0-9_-]. Asking again with it sends nothing.' },
+		{ name: 'versionOf', type: 'string', description: 'The ref of an open question that this one replaces, in this chat or another. Its message then says so, keeps its text folded and takes no answer.', cli: { label: 'ref' } },
 		STRICT,
 		DRY_RUN,
 		BODY,
@@ -471,6 +472,7 @@ const ask = command({
 			...placeOf(input),
 			...(input.ref !== undefined ? { ref: input.ref } : {}),
 			...(input.meta !== undefined ? { meta: input.meta } : {}),
+			...(input.versionOf !== undefined ? { versionOf: input.versionOf } : {}),
 			...(input.strict ? { strict: true } : {}),
 			...(input.dryRun ? { dryRun: true } : {}),
 		});

@@ -72,7 +72,7 @@ test('the packed tarball, installed into an empty directory, serves the tools, a
 	expect(tools.map((tool) => tool.name)).toEqual(['get_status', 'send_message', 'edit_message', 'ask_question', 'get_answer', 'close_question', 'delete_messages', 'publish_view', 'fetch_file']);
 	const ask = tools.find((tool) => tool.name === 'ask_question');
 	expect(tools.find((tool) => tool.name === 'publish_view')?.inputSchema.properties).toHaveProperty('tabs.items.required', ['label', 'file']);
-	expect(Object.keys(ask?.inputSchema.properties ?? {})).toEqual(['answer', 'options', 'recommend', 'once', 'decider', 'files', 'labels', 'view', 'answerIn', 'chat', 'home', 'topic', 'replyTo', 'meta', 'ref', 'strict', 'dryRun', 'body', 'bodyFile']);
+	expect(Object.keys(ask?.inputSchema.properties ?? {})).toEqual(['answer', 'options', 'recommend', 'once', 'decider', 'files', 'labels', 'view', 'answerIn', 'chat', 'home', 'topic', 'replyTo', 'meta', 'ref', 'versionOf', 'strict', 'dryRun', 'body', 'bodyFile']);
 
 	const shot = join(consumer, 'shot.png');
 	writeFileSync(shot, picture(300, 200));

@@ -107,6 +107,24 @@ telegram-agent-ui ask --text --strict - <<<'What should release 2.4 be called?'
 
 ---
 
+## Replace a question whose facts changed
+
+A small correction goes into the open message with `edit`. When the user should read the question anew, or it belongs into another chat, ask it with `--version-of <ref>`. The old message then says that it was replaced and loses its buttons.
+
+**Incorrect:**
+
+```sh
+telegram-agent-ui ask -o Today -o Monday --strict - <<<'The release has 2 new fixes. When should it go out?'
+```
+
+**Correct:**
+
+```sh
+telegram-agent-ui ask --version-of k7q2m4xa -o Today -o Monday --strict - <<<'The release has 2 new fixes. When should it go out?'
+```
+
+---
+
 ## Close a question once its answer is acted on
 
 After the answer is acted on, `close <ref>` gets one line that names what was done. The message shows it above the folded question and takes no further answer.

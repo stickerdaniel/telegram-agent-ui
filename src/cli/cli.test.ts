@@ -132,6 +132,21 @@ test('init, listen, ask, a tap and wait return the answer, and a text reply answ
 	expect(await listening.result()).toMatchObject({ code: 0, out: { stopped: 'signal' } });
 });
 
+test('ask --version-of closes the old question and waits on the new one', async () => {
+	const at = await machine();
+	await listener(at);
+	const old = String((await run(at, ['ask', '-o', 'Merge', '-o', 'Wait', file(at, 'q.md', 'Merge now?')])).out.ref);
+	const message = lastMessage(at);
+	const next = await run(at, ['ask', '--version-of', old, '-o', 'Merge', '-o', 'Wait', file(at, 'q2.md', 'Merge after the release?')]);
+	expect(next).toMatchObject({ code: 0, out: { status: 'pending' } });
+	expect(at.server.messages.get(message)?.rich_message).toMatchObject({ markdown: expect.stringMatching(/^Replaced by a newer question\n[\s\S]*Merge now\?/) });
+	expect(await run(at, ['wait', old])).toMatchObject({ out: { status: 'closed' } });
+	at.server.tap(lastMessage(at), 0);
+	expect(await run(at, ['wait', String(next.out.ref), '--seconds', '50'])).toMatchObject({ out: { status: 'answered', answer: { label: 'Merge' } } });
+	expect(await run(at, ['ask', '--version-of', old, '--yes-no', file(at, 'q3.md', 'Merge?')])).toMatchObject({ code: EXIT.refused, out: { error: 'refused', code: 'closed' } });
+	expect(await run(at, ['ask', '--version-of', 'hook-0000000001', '--yes-no', file(at, 'q3.md', 'Merge?')])).toMatchObject({ code: EXIT.refused, out: { code: 'shape' } });
+});
+
 test('a listener killed after an answer was stored shows the mark and delivers after its restart', async () => {
 	const at = await machine();
 	const first = await listener(at, ['--on-answer', 'cat >> answers.jsonl']);

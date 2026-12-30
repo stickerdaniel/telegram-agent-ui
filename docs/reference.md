@@ -108,6 +108,15 @@ telegram-agent-ui pick k7q2m4xa --user 112 --clear
 
 `pick` refuses unknown refs, closed or expired questions, text questions, disallowed users, unknown labels and permission-hook questions without changing anything. The running listener delivers entered choices to `--on-answer` within 30 s. MCP has no tool for `pick`. Restart an older `listen` before the first `pick`, since it cannot read a question after `--clear`. Programs call `chat.pick(ref, { label, user?, comment? })` and `chat.unpick(ref, { user? })`.
 
+`ask --version-of <ref>` asks a new version of an open question. The old message then starts with `Replaced by a newer question`, keeps its text folded, loses its buttons and takes no answer:
+
+```sh
+telegram-agent-ui ask --version-of k7q2m4xa -o 'Merge today' -o 'Merge on Monday' question.md
+# {"ref":"p3x9d2wb","status":"pending","next":"push"}
+```
+
+With `--chat <name>` or `--home` the question moves to another chat, and the old message names the group or the bot. In a supergroup the line links the new message; Telegram has no link to a message of a basic group or a private chat. An unknown, closed or answered question and one of a permission hook are refused before anything is sent. An answer that comes before the new message is out counts: the warning `replaced-answered` holds it, `--on-answer` gets it, and the new question stays open. If the change of the old message fails, `listen` repeats it. Restart an older `listen` before the first `--version-of`. Programs pass `versionOf` to `chat.send`, and `replacement(old, next, labels)` returns the line and its link.
+
 A body comes from a file or from `-` for stdin. A file must lie below the working directory or a directory of `publishRoots` in the config; a file outside them, a link that leaves them, a secret such as `.env`, and a working directory that is `/` or the home directory are refused before anything is sent.
 
 `send` and `ask` take `--file <path>` up to 10 times. Each file goes out as a reply to the message: png, jpg, jpeg and webp as photos, mp4 as videos, any other file as a document. 2 or more photos and videos arrive as one album, 2 or more documents as another, and the buttons stay on the message. Every file is read under the roots and refusals of a body file, and its size is checked, before the message is sent. A files step that fails after the message exits 4 and names the step; `ask` again with the same `--ref` sends nothing and names the missing files again.
