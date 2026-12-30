@@ -5,10 +5,11 @@ import type { Body, Call, CallResponse, Spec, Store } from '../core/types.ts';
 import { CHAT, NOW, reply, tap } from '../fixtures.ts';
 import { memoryStore } from '../store/memory.ts';
 import { type Chat, createChat } from './create.ts';
-import { checkedStore, setup, telegram } from './harness.ts';
+import { checkedStore, type Fault, setup, telegram } from './harness.ts';
 
 const OLD = 'old00001';
 const NEXT = 'next0001';
+const THIRD = 'third001';
 const FIRST = 1001;
 const SUPERGROUP = -1001234567890;
 const GROUP = -555;
@@ -87,16 +88,129 @@ describe('versionOf', () => {
 		expect(await chat.get(NEXT)).toMatchObject({ status: 'open' });
 	});
 
-	test('an edit that Telegram refuses is named and made by the next flush', async () => {
+	test.each<[string, Fault]>([
+		['asks to repeat later', { busy: 30 }],
+		['does not answer', 'lost'],
+	])('an edit that Telegram %s is named and made by the next flush', async (_name, fault) => {
 		const { chat, server, clock } = setup();
 		await chat.send(asked(), { ref: OLD });
-		server.fail(2, { busy: 30 });
-		expect(await chat.send(again, { ref: NEXT, versionOf: OLD })).toMatchObject({ kind: 'ok', ref: NEXT });
+		server.fail(2, fault);
+		expect(await chat.send(again, { ref: NEXT, versionOf: OLD })).toMatchObject({ kind: 'ok', ref: NEXT, warnings: [{ code: 'not-shown', message: expect.stringContaining(`message of question ${OLD}`) }] });
+		if (fault === 'lost') server.shows.set(FIRST, { rich_message: { markdown: 'Deploy at 17:00?' } });
 		expect(markdownOf(server.shows.get(FIRST))).toBe('Deploy at 17:00?');
 		expect(await chat.handle(tap({ ref: OLD, button: 0, message: FIRST }))).toMatchObject({ kind: 'stale' });
-		clock.now += 31_000;
+		clock.now += 180_000;
 		await chat.flush();
 		expect(markdownOf(server.shows.get(FIRST))).toBe(SHOWN);
+	});
+
+	test('a mention in the old question stays there when Telegram names no members', async () => {
+		const server = telegram();
+		let silent = false;
+		const chat = createChat({
+			call: async (call) => {
+				if (call.method === 'getChatMember') return silent ? { ok: false, status: 429, description: 'Too Many Requests', retryAfter: 30 } : { ok: true, result: { status: 'member', user: { id: CHAT, is_bot: false, first_name: 'Dana', username: 'dana_k' } } };
+				if (call.method === 'sendRichMessage' && server.count > 0) silent = true;
+				return server.call(call);
+			},
+			store: memoryStore(),
+			chat: SUPERGROUP,
+			allow: [CHAT],
+			now: () => NOW,
+		});
+		expect(await chat.send(asked({ markdown: '@dana_k Deploy at 17:00?' }), { ref: OLD })).toMatchObject({ kind: 'ok' });
+		expect(await chat.send(again, { ref: NEXT, versionOf: OLD })).toMatchObject({ kind: 'ok', warnings: [] });
+		expect(markdownOf(server.shows.get(FIRST))).toStartWith(`[${REPLACED}](https://t.me/c/1234567890/${FIRST + 1})`);
+	});
+
+	test('of two questions that replace the same one, the second is refused and names the first', async () => {
+		const server = telegram();
+		let during: (() => Promise<unknown>) | undefined;
+		const chat: Chat = createChat({
+			call: async (call) => {
+				const now = call.method === 'sendRichMessage' ? during : undefined;
+				during = now ? undefined : during;
+				await now?.();
+				return server.call(call);
+			},
+			store: memoryStore(),
+			chat: CHAT,
+			now: () => NOW,
+		});
+		await chat.send(asked(), { ref: OLD });
+		const third = asked({ markdown: 'Deploy at 19:00?' });
+		during = async () => expect(await chat.send(third, { ref: THIRD, versionOf: OLD })).toMatchObject({ kind: 'refused', code: 'closed', reason: expect.stringContaining(`replace ${NEXT}`) });
+		expect(await chat.send(again, { ref: NEXT, versionOf: OLD })).toMatchObject({ kind: 'ok', warnings: [] });
+		expect(await chat.send(third, { ref: THIRD, versionOf: OLD })).toMatchObject({ kind: 'refused', code: 'closed', reason: expect.stringContaining(`replace ${NEXT}`) });
+		expect(await chat.send(third, { ref: THIRD, versionOf: NEXT })).toMatchObject({ kind: 'ok', warnings: [] });
+		expect([await chat.get(OLD), await chat.get(NEXT), await chat.get(THIRD)].map((question) => question?.status)).toEqual(['closed', 'closed', 'open']);
+	});
+
+	test('another text under the ref of an unconfirmed new question is refused, and the old question still closes', async () => {
+		const { chat, server, clock } = setup();
+		await chat.send(asked(), { ref: OLD });
+		server.fail(1, 'lost');
+		expect(await chat.send(again, { ref: NEXT, versionOf: OLD })).toMatchObject({ kind: 'uncertain' });
+		expect(await chat.send(asked({ markdown: 'Deploy at 19:00?' }), { ref: NEXT, versionOf: OLD })).toMatchObject({ kind: 'refused', code: 'ref-conflict' });
+		await chat.handle(tap({ ref: NEXT, button: 0, message: FIRST + 1 }));
+		clock.now += 180_000;
+		await chat.flush();
+		expect(await chat.get(OLD)).toMatchObject({ status: 'closed' });
+	});
+
+	test('a ref that belongs to another question never touches the old one', async () => {
+		const written: string[] = [];
+		const store = memoryStore();
+		const server = telegram();
+		const chat = createChat({ call: server.call, store: { ...store, set: (key, value) => (written.push(key), store.set(key, value)) }, chat: CHAT, now: () => NOW });
+		await chat.send(asked(), { ref: OLD });
+		await chat.send(again, { ref: NEXT });
+		written.length = 0;
+		expect(await chat.send(asked({ markdown: 'Deploy at 19:00?' }), { ref: NEXT, versionOf: OLD })).toMatchObject({ kind: 'refused', code: 'ref-conflict' });
+		expect(written).toEqual([]);
+	});
+
+	test('a new question that was closed without an answer leaves the old one open', async () => {
+		const { chat, server, clock } = setup();
+		await chat.send(asked(), { ref: OLD });
+		server.fail(1, 'lost');
+		await chat.send(again, { ref: NEXT, versionOf: OLD });
+		await chat.close(NEXT);
+		await chat.handle(tap({ ref: NEXT, button: 0, message: FIRST + 1 }));
+		clock.now += 180_000;
+		await chat.flush();
+		expect(await chat.get(OLD)).toMatchObject({ status: 'open' });
+		expect(await chat.send(asked({ markdown: 'Deploy at 19:00?' }), { ref: THIRD, versionOf: OLD })).toMatchObject({ kind: 'ok' });
+		expect(await chat.get(OLD)).toMatchObject({ status: 'closed', replacedBy: THIRD });
+	});
+
+	test('a replaced question does not replace its own new version', async () => {
+		const { chat } = setup();
+		await chat.send(asked(), { ref: OLD });
+		await chat.send(again, { ref: NEXT, versionOf: OLD });
+		expect(await chat.send(asked(), { ref: OLD, versionOf: NEXT })).toMatchObject({ kind: 'refused', code: 'ref-conflict' });
+		expect(await chat.get(NEXT)).toMatchObject({ status: 'open' });
+	});
+
+	test('a mark whose new question was never stored neither closes the old one nor hides its answer', async () => {
+		const { chat, inner, server } = setup();
+		await chat.send(asked(), { ref: OLD });
+		await inner.set(`q:${OLD}`, { ...(await chat.get(OLD)), replacedBy: NEXT });
+		await chat.flush();
+		await chat.handle(tap({ ref: OLD, button: 1, message: FIRST }));
+		expect(await chat.send(again, { ref: NEXT, versionOf: OLD })).toMatchObject({ kind: 'refused', code: 'closed', reason: expect.stringContaining('"Wait"') });
+		expect(server.shows.has(FIRST + 1)).toBe(false);
+	});
+
+	test('a question whose new version was itself replaced still closes', async () => {
+		const { chat, inner } = setup();
+		await chat.send(asked(), { ref: OLD });
+		const open = await chat.get(OLD);
+		await chat.send(again, { ref: NEXT, versionOf: OLD });
+		await chat.send(asked({ markdown: 'Deploy at 19:00?' }), { ref: THIRD, versionOf: NEXT });
+		await inner.set(`q:${OLD}`, { ...open, replacedBy: NEXT });
+		await chat.flush();
+		expect(await chat.get(OLD)).toMatchObject({ status: 'closed' });
 	});
 
 	test('asking again with the same ref sends nothing', async () => {

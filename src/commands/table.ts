@@ -476,7 +476,7 @@ const ask = command({
 			...(input.strict ? { strict: true } : {}),
 			...(input.dryRun ? { dryRun: true } : {}),
 		});
-		if (outcome.kind === 'ok' || outcome.kind === 'dry') report(context, [...unmatched, ...outcome.warnings]);
+		if ('warnings' in outcome) report(context, [...unmatched, ...outcome.warnings]);
 		const next = outcome.kind === 'ok' ? await nextOf(session, outcome.ref) : 'wait';
 		return fromOutcome(outcome, (result) => (result.kind === 'dry' ? dry(result, session) : { ref: result.ref ?? null, status: result.status ?? 'pending', next }));
 	},

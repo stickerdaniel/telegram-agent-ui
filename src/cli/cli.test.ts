@@ -147,6 +147,18 @@ test('ask --version-of closes the old question and waits on the new one', async 
 	expect(await run(at, ['ask', '--version-of', 'hook-0000000001', '--yes-no', file(at, 'q3.md', 'Merge?')])).toMatchObject({ code: EXIT.refused, out: { code: 'shape' } });
 });
 
+test('ask --version-of names an unconfirmed change of the old message also when a file is refused', async () => {
+	const at = await machine();
+	await listener(at);
+	const old = String((await run(at, ['ask', '--yes-no', file(at, 'q.md', 'Merge now?')])).out.ref);
+	writeFileSync(join(at.work, 'a.png'), picture(300, 200));
+	at.server.fail('editMessageText', { status: 429, retryAfter: 30 });
+	at.server.fail('sendPhoto', { status: 400, description: 'Bad Request: IMAGE_PROCESS_FAILED' });
+	const next = await run(at, ['ask', '--version-of', old, '--yes-no', '--file', 'a.png', file(at, 'q2.md', 'Merge after the release?')]);
+	expect(next.code).toBe(EXIT.uncertain);
+	expect(next.err).toContain(`warning not-shown: Telegram did not confirm that the message of question ${old} says it was replaced`);
+});
+
 test('a listener killed after an answer was stored shows the mark and delivers after its restart', async () => {
 	const at = await machine();
 	const first = await listener(at, ['--on-answer', 'cat >> answers.jsonl']);
