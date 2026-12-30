@@ -182,7 +182,7 @@ export function bindingIssue(binding: unknown, tabs: readonly string[]): string 
 	if (!isRecord(binding) || Object.keys(binding).some((key) => key !== 'options' && key !== 'once' && key !== 'expiresAt' && key !== 'closed' && key !== 'desk')) return 'a binding is { options, once, expiresAt?, closed? }';
 	const { options } = binding;
 	if (!isBool(binding.once) || !optional(isNat)(binding.expiresAt) || !optional(isBool)(binding.closed) || (binding.desk !== undefined && binding.desk !== true) || !arrayOf(isBound)(options)) return 'a binding is { options: [{ index, label, tab }], once, expiresAt?, closed? }';
-	const [least, most] = binding.desk ? [1, CHOICE_LIMITS.deskIndex + 1] : LIMITS.options;
+	const [least, most] = [1, binding.desk ? CHOICE_LIMITS.deskIndex + 1 : LIMITS.options[1]];
 	const maxIndex = binding.desk ? CHOICE_LIMITS.deskIndex : most - 1;
 	const maxLabel = binding.desk ? 64 : LIMITS.label;
 	if (options.length < least || options.length > most) return `a binding has ${least} to ${most} options, this one ${options.length}`;

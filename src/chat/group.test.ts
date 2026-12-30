@@ -2,7 +2,7 @@ import { afterEach, expect, setDefaultTimeout, test } from 'bun:test';
 import { choice, message, text } from '../core/builders.ts';
 import { isRecord } from '../core/check.ts';
 import { renderEdit } from '../core/render.ts';
-import { type Body, defaultLabels, type Outcome, type Sent, type Spec, type ViewClient } from '../core/types.ts';
+import { type Body, defaultLabels, type Outcome, type Sent, type Spec, type StoredView, type ViewClient } from '../core/types.ts';
 import { memoryStore } from '../store/memory.ts';
 import { fakeBotApi, GROUP, TOKEN } from '../telegram/fake-server.ts';
 import { fetchCall } from '../telegram/fetch.ts';
@@ -33,13 +33,13 @@ function sentOf(outcome: Outcome): Sent {
 	return outcome.sent;
 }
 
-async function group(io: Partial<ChatIO> = {}) {
+async function group(io: Partial<ChatIO> = {}, tabs: StoredView['tabs'] = TABS.map((label) => ({ label, content: { markdown: label }, role: 'option' as const, ...(label === 'Wide' ? { recommended: true as const } : {}) }))) {
 	const server = fakeBotApi();
 	cleanups.push(() => server.stop());
 	const memory = memoryStorage();
 	const handle = createViewHandler({ storage: memory.storage, botId: BOT, allowedUsers: [DANA, ELI], uploadKey: UPLOAD_KEY, mediaKey: MEDIA_KEY, publicKey: hex });
 	const views = viewClient({ origin: ORIGIN, uploadKey: UPLOAD_KEY, fetch: handle, lateWindow: 0 });
-	const put = await views.put({ view: { v: 1, tabs: TABS.map((label) => ({ label, content: { markdown: label }, role: 'option' as const, ...(label === 'Wide' ? { recommended: true as const } : {}) })) }, media: [] });
+	const put = await views.put({ view: { v: 1, tabs }, media: [] });
 	if (put.kind !== 'ok') throw new Error(`not published: ${JSON.stringify(put)}`);
 	const delivered: Delivered[] = [];
 	const chat = createChat({ call: fetchCall({ token: TOKEN, apiUrl: server.url }), store: memoryStore(), chat: GROUP, allow: [DANA, ELI], viewOrigin: ORIGIN, botUsername: 'probe_bot', views, onAnswer: async (answer) => void delivered.push(answer), ...io });
@@ -182,6 +182,20 @@ test('a question with buttons on its message can also be picked in its view, and
 	expect(await g.chat.close('both')).toMatchObject({ kind: 'ok' });
 	expect(await g.opened('both')).toMatchObject({ choice: { closed: true } });
 	expect(await g.pick('both', 1, 2)).toBe(410);
+});
+
+test('a view with one option beside a comparison takes the pick of that option, and the message takes the one without a tab', async () => {
+	const g = await group({}, [
+		{ label: 'Build it', content: { markdown: 'New' }, role: 'option', recommended: true },
+		{ label: 'Before', content: { markdown: 'Old' }, role: 'comparison' },
+	]);
+	named(g);
+	const asked = sentOf(await g.chat.send(choice(QUESTION, [{ label: 'Build it', tab: 'Build it' }, { label: 'Change it' }], { view: g.view }), { ref: 'hero' }));
+	expect(await g.opened('hero')).toMatchObject({ choice: { options: [{ index: 0, tab: 'Build it' }] } });
+	expect(await g.pick('hero', 0, 1, { comment: 'Smaller letters' })).toBe(200);
+	expect(await g.chat.wait('hero', { seconds: 0 })).toMatchObject({ status: 'answered', answer: { label: 'Build it', comment: 'Smaller letters' } });
+	expect(await g.pick('hero', 1, 2)).toBe(400);
+	expect(await g.tap(asked, 1)).toMatchObject({ kind: 'answered', answer: { label: 'Change it' } });
 });
 
 test('a view host that refuses the options of a question still gets its text, and the buttons of the message answer it', async () => {
