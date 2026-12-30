@@ -17,7 +17,7 @@ const DEVICES = {
 } satisfies Record<string, BrowserContextOptions>;
 type Device = keyof typeof DEVICES;
 type Tab = StoredView['tabs'][number];
-type Options = { device?: Device; colorScheme?: 'light' | 'dark'; reducedMotion?: 'reduce'; wanted?: string; answer?: unknown; delayMedia?: number; holdImages?: Promise<void>; media?: { type: string; bytes: Uint8Array<ArrayBuffer> }[]; question?: string; choice?: ChoiceBinding; picks?: ShownPick[]; late?: boolean; query?: [string, string][]; permissions?: string[]; clock?: 'runs' | 'stands'; start?: string; group?: { tab?: string; user?: number }; serve?: (url: URL, route: Route) => Promise<boolean> };
+type Options = { device?: Device; colorScheme?: 'light' | 'dark'; reducedMotion?: 'reduce'; wanted?: string; answer?: unknown; delayMedia?: number; holdImages?: Promise<void>; media?: { type: string; bytes: Uint8Array<ArrayBuffer> }[]; question?: string; choice?: ChoiceBinding; picks?: ShownPick[]; late?: boolean; query?: [string, string][]; permissions?: string[]; clock?: 'runs' | 'stands'; delayMessages?: number; start?: string; group?: { tab?: string; user?: number }; serve?: (url: URL, route: Route) => Promise<boolean> };
 
 const page = (html: string): StoredContent => ({ page: html });
 const scripted = (html: string): Tab[] => [{ label: 'A', content: { page: html, script: true } }];
@@ -86,9 +86,19 @@ for (const engine of [chromium, webkit])
 			};
 			if (opts.question !== undefined && !opts.late) await ask();
 			context = await browser.newContext({ ...DEVICES[opts.device ?? 'desktop'], ...(opts.reducedMotion ? { reducedMotion: opts.reducedMotion } : {}), ...(opts.permissions ? { permissions: opts.permissions } : {}) });
+			context.setDefaultNavigationTimeout(20_000);
 			context.setDefaultTimeout(5000);
 			if (opts.clock) await context.clock.install();
 			if (opts.clock === 'stands') await context.clock.pauseAt(Date.now() + 1_000);
+			if (opts.delayMessages)
+				await context.addInitScript((delay) => {
+					if (window.parent !== window) return;
+					window.addEventListener('message', (event) => {
+						if (!event.isTrusted || event.source === window) return;
+						event.stopImmediatePropagation();
+						setTimeout(() => window.dispatchEvent(new MessageEvent('message', { data: event.data, source: event.source })), delay);
+					});
+				}, opts.delayMessages);
 			const startParam = opts.group && (new URL(groupViewUrl('probe_bot', ID, opts.question !== undefined ? 'ask1' : undefined, opts.group.tab)).searchParams.get('startapp') ?? '');
 			const initData = await launch({ ...(startParam !== undefined ? { start: startParam } : {}), ...(opts.group?.user !== undefined ? { userId: opts.group.user } : {}) });
 			const requests: string[] = [];
@@ -116,7 +126,7 @@ for (const engine of [chromium, webkit])
 			const search = new URLSearchParams(startParam !== undefined ? { tgWebAppStartParam: startParam } : { v: ID, ...(opts.wanted ? { t: opts.wanted } : {}), ...(opts.question !== undefined ? { q: 'ask1' } : {}) });
 			for (const [name, value] of opts.query ?? []) search.append(name, value);
 			await tab.goto(`${ORIGIN}/?${search}#tgWebAppData=${encodeURIComponent(initData)}`, { waitUntil: 'domcontentloaded' });
-			await tab.locator(opts.start ?? '#panels').first().waitFor();
+			await tab.locator(opts.start ?? '#panels').first().waitFor({ timeout: 20_000 });
 			return { page: tab, requests, ask, views: viewClient({ origin: ORIGIN, uploadKey: UPLOAD_KEY, fetch: handle }), answers: () => [...memory.entries.keys()].filter((key) => key.startsWith('a:')) };
 		}
 
@@ -484,6 +494,23 @@ for (const engine of [chromium, webkit])
 			await settled(tab, 'C');
 			await armed(2, picked('Notes'), -1);
 			await settled(tab, 'C');
+		});
+
+		test('a wheel after an arrow in a field changes the tab when its scroll comes before the messages of the page', async () => {
+			const { page: tab } = await open(['A', 'B'].map((label) => ({ label, content: page(`<h1>${label}</h1><input id="mail" type="email" value="ab@c.de">`) })), { delayMessages: 60 });
+			const frame = await preview(tab, 0);
+			await tab.evaluate(() => {
+				const frozen = performance.now();
+				Object.defineProperty(performance, 'now', { value: () => frozen, configurable: true });
+			});
+			await frame.locator('#mail').click();
+			await tab.keyboard.press('ArrowRight');
+			await tab.waitForTimeout(200);
+			const box = await tab.locator('#panels').boundingBox();
+			if (!box) throw new Error('strip missing');
+			await tab.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+			await tab.mouse.wheel(box.width * 0.6, 0);
+			await settled(tab, 'B');
 		});
 
 		const LONG = `Which **one**? ${'The page keeps the swipe and the keys while the question is open. '.repeat(6)}`;

@@ -152,6 +152,7 @@ document.addEventListener('pointerup', function (event) {
 window.addEventListener('message', function (event) {
 	var data = event.data;
 	if (event.source !== parent || !data) return;
+	if (data.type === 'view-held' && held) post({ type: 'view-stay' });
 	if (data.type === 'view-grid') {
 		grid = data.rows;
 		measure();
@@ -178,7 +179,7 @@ document.addEventListener('toggle', soon, true);
 new ResizeObserver(soon).observe(document.documentElement);
 })();`;
 
-export const PAGE_BRIDGE_HASH = 'sha256-nd5EHVTyKu12FafgKfRYNW29EL+EREasP/2vBIeoV2Y=';
+export const PAGE_BRIDGE_HASH = 'sha256-qbOY99oov40PyHhjuO+7mOf22+Qjrpb3XKOmlxCvHBo=';
 
 export const PAGE_LINKS = `(function () {
 'use strict';
