@@ -18,7 +18,7 @@ const DEVICES = {
 } satisfies Record<string, BrowserContextOptions>;
 type Device = keyof typeof DEVICES;
 type Tab = StoredView['tabs'][number];
-type Options = { device?: Device; colorScheme?: 'light' | 'dark'; reducedMotion?: 'reduce'; wanted?: string; answer?: unknown; delayMedia?: number; holdImages?: Promise<void>; media?: { type: string; bytes: Uint8Array<ArrayBuffer> }[]; question?: string; choice?: ChoiceBinding; picks?: ShownPick[]; late?: boolean; query?: [string, string][]; permissions?: string[]; clock?: 'runs' | 'stands'; start?: string; group?: { tab?: string; user?: number }; serve?: (url: URL, route: Route) => Promise<boolean> };
+type Options = { device?: Device; colorScheme?: 'light' | 'dark'; reducedMotion?: 'reduce'; wanted?: string; answer?: unknown; holdImages?: Promise<void>; media?: { type: string; bytes: Uint8Array<ArrayBuffer> }[]; question?: string; choice?: ChoiceBinding; picks?: ShownPick[]; late?: boolean; query?: [string, string][]; permissions?: string[]; clock?: 'runs' | 'stands'; delayMessages?: number; start?: string; group?: { tab?: string; user?: number }; serve?: (url: URL, route: Route) => Promise<boolean> };
 
 const page = (html: string): StoredContent => ({ page: html });
 const scripted = (html: string): Tab[] => [{ label: 'A', content: { page: html, script: true } }];
@@ -97,6 +97,15 @@ for (const engine of [chromium, webkit])
 			context.setDefaultTimeout(5000);
 			if (opts.clock) await context.clock.install();
 			if (opts.clock === 'stands') await context.clock.pauseAt(Date.now() + 1_000);
+			if (opts.delayMessages)
+				await context.addInitScript((delay) => {
+					if (window.parent !== window) return;
+					window.addEventListener('message', (event) => {
+						if (!event.isTrusted || event.source === window) return;
+						event.stopImmediatePropagation();
+						setTimeout(() => window.dispatchEvent(new MessageEvent('message', { data: event.data, source: event.source })), delay);
+					});
+				}, opts.delayMessages);
 			const startParam = opts.group && (new URL(groupViewUrl('probe_bot', ID, opts.question !== undefined ? 'ask1' : undefined, opts.group.tab)).searchParams.get('startapp') ?? '');
 			const initData = await launch({ ...(startParam !== undefined ? { start: startParam } : {}), ...(opts.group?.user !== undefined ? { userId: opts.group.user } : {}) });
 			const requests: string[] = [];
@@ -112,7 +121,6 @@ for (const engine of [chromium, webkit])
 				if (url.origin !== ORIGIN) return route.abort();
 				if (await opts.serve?.(url, route)) return;
 				if (opts.answer !== undefined && url.pathname === '/api/view') return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(opts.answer) });
-				if (opts.delayMedia && url.pathname.startsWith('/m/')) await new Promise((resolve) => setTimeout(resolve, opts.delayMedia));
 				if (opts.holdImages && url.pathname.startsWith('/m/') && !(await request.headerValue('range'))) await opts.holdImages;
 				const sent = request.method() === 'GET' || request.method() === 'HEAD' ? null : request.postDataBuffer();
 				const body = sent ? new Uint8Array(sent) : undefined;
@@ -1012,20 +1020,30 @@ for (const engine of [chromium, webkit])
 			expect(await place(tab, 2)).toBe(500);
 		});
 
-		test('a page frame that loads late takes the place on its load, before it is shown', async () => {
+		test('a page frame that loads late takes the place before its images load, and a page too short for it takes it after', async () => {
 			const tabs: Tab[] = [
 				{ label: 'A', content: page('<h1>A</h1><div style="height: 3000px"></div>') },
 				{ label: 'B', content: page('<h1>B</h1><img src="media:0" width="1" height="1"><div style="height: 3000px"></div>') },
+				{ label: 'C', content: page('<h1>C</h1><img src="media:0" style="width: 3000px">') },
 			];
-			const { page: tab } = await open(tabs, { device: 'phone', delayMedia: 1500, media: [{ type: 'image/png', bytes: MEDIA.png }] });
+			const [probe, images] = [Promise.withResolvers<false>(), Promise.withResolvers<void>()];
+			const { page: tab } = await open(tabs, {
+				device: 'phone',
+				delayMessages: 60,
+				holdImages: images.promise,
+				media: [{ type: 'image/png', bytes: Uint8Array.from(DOT) }],
+				serve: async (url, route) => url.pathname.startsWith('/m/') && (await route.request().headerValue('range')) !== null && probe.promise,
+			});
 			await preview(tab, 0);
 			expect(await tab.locator(frameSelector(1)).count()).toBe(0);
 			await scrollIn(tab, 0, 500);
+			probe.resolve(false);
 			await tab.locator(frameSelector(1)).waitFor({ state: 'attached', timeout: 10_000 });
-			await (await preview(tab, 1)).waitForFunction(() => document.readyState === 'complete', undefined, { polling: 100, timeout: 10_000 });
-			await drain(tab);
-			await new Promise((resolve) => setTimeout(resolve, 200));
-			expect(await place(tab, 1)).toBe(500);
+			await retry(async () => expect(await place(tab, 1)).toBe(500));
+			expect(await (await preview(tab, 1)).evaluate(() => document.images[0]?.complete)).toBe(false);
+			expect(await place(tab, 2)).toBe(0);
+			images.resolve();
+			await retry(async () => expect(await place(tab, 2)).toBe(500));
 		});
 
 		test('a scroll of the shown page while its images still load leads the others and stays when the page loads', async () => {
