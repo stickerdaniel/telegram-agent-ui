@@ -24,11 +24,12 @@ export async function routeOf(context: Pick<Context, 'cwd' | 'roots'>, config: C
 	return { project, sendsTo: name !== undefined && chat !== undefined ? { chat, name } : { chat: config.chat } };
 }
 
-export type Recipient = { chat?: string; home?: boolean; topic?: number };
+export type Recipient = { chat?: string; home?: boolean; topic?: number; versionOf?: string };
 
 export function recipient(input: Recipient, context: Context, names?: string): ChooseChat {
-	return async ({ config }) => {
-		const chat = await chosen(input, context, config, names);
+	return async ({ config, store }) => {
+		const named = input.chat !== undefined || input.home;
+		const chat = input.versionOf !== undefined && !named ? await chatOfQuestion(input.versionOf)({ config, store }) : await chosen(input, context, config, names);
 		if (input.topic !== undefined && chat !== config.chat) throw refused(`topic ${input.topic} belongs to the home chat, and this goes to chat ${chat}: add --home, or leave out --topic. Nothing was sent`);
 		return chat;
 	};

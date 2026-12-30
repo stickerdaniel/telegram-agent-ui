@@ -580,7 +580,6 @@ export function createChat(io: ChatIO): Chat {
 				if (message === undefined) {
 					if (result.kind !== 'ok' && result.kind !== 'uncertain') {
 						await bury(ref);
-						if (versionOf !== undefined) await unmark(versionOf, ref);
 						return unsent(result);
 					}
 					const reason =
@@ -602,7 +601,8 @@ export function createChat(io: ChatIO): Chat {
 				}
 				return { kind: 'sent', sent, shown: question, files: opened.files, steps: opened.steps };
 			});
-			if (first.kind !== 'sent') return first;
+			const late = versionOf !== undefined && ['sent', 'ok', 'partial'].includes(first.kind) ? await replaced(versionOf) : [];
+			if (first.kind !== 'sent') return 'warnings' in first ? { ...first, warnings: [...first.warnings, ...late] } : first;
 			let latest = first.shown;
 			const done = await sendFiles(first.steps, first.files, first.sent, async (sent) => {
 				await store
@@ -612,7 +612,7 @@ export function createChat(io: ChatIO): Chat {
 					})
 					.catch(() => {});
 			});
-			const all = [...warnings, ...stateWarnings(latest)];
+			const all = [...warnings, ...stateWarnings(latest), ...late];
 			return done.failed ? { kind: 'partial', sent: done.sent, ref, failed: done.failed, warnings: all } : { kind: 'ok', sent: done.sent, ref, status: statusOf(latest), warnings: all };
 		} finally {
 			await closeAll(owned);
@@ -633,7 +633,7 @@ export function createChat(io: ChatIO): Chat {
 	async function replaceRefusal(old: string, ref: string, question: Question | undefined): Promise<Refused | undefined> {
 		if (!question) return refused('unknown-ref', `no question ${old} is stored`);
 		const other = question.replacedBy !== ref ? await successorOf(question) : undefined;
-		if (other) return refused('closed', `question ${other.ref} already replaces question ${old}: replace ${other.ref}`);
+		if (other) return refused('closed', `question ${other.ref} already replaces question ${old}: ${other.status === 'sending' ? `no message of it is known yet. If its send is over, close ${other.ref} and ask again` : `replace ${other.ref}`}`);
 		if (question.status === 'sending') return refused('unconfirmed-message', `no message of question ${old} is known yet`);
 		if (question.status === 'closed' || expired(question)) return refused('closed', `question ${old} is closed, so nothing waits to be replaced: ask without versionOf`);
 		return question.status === 'answered' ? refused('closed', `question ${old} was answered with "${answerText(question.answer)}": act on it, then ask without versionOf`) : undefined;
@@ -648,17 +648,9 @@ export function createChat(io: ChatIO): Chat {
 		});
 
 	async function markAgain(old: string, next: Question): Promise<Refused | undefined> {
-		if ((await questionOf(old))?.replacedBy === next.ref) return undefined;
+		if ((await questionOf(old))?.replacedBy === next.ref || (await store.get(tombstoneKey(old))) !== undefined) return undefined;
 		return next.status === 'closed' ? refused('ref-conflict', `question ${next.ref} is closed and did not replace question ${old}`) : mark(old, next.ref);
 	}
-
-	const unmark = (old: string, ref: string): Promise<void> =>
-		store.lock(questionKey(old), async () => {
-			const { question } = await load(old);
-			if (question?.replacedBy !== ref) return;
-			const { replacedBy: _replacedBy, ...kept } = question;
-			await save(question, kept);
-		});
 
 	async function replaced(old: string): Promise<Warning[]> {
 		try {
@@ -668,8 +660,8 @@ export function createChat(io: ChatIO): Chat {
 			});
 			if (!question) return [];
 			const late: Warning[] = 'answer' in question && question.answer ? [{ code: 'replaced-answered', message: `question ${old} was answered with "${answerText(question.answer)}" before the new question replaced it` }] : [];
-			const { want, done, recheckAt } = question.shown;
-			const owed: Warning[] = question.status === 'closed' && (want > done || recheckAt !== undefined) ? [{ code: 'not-shown', message: `Telegram did not confirm that the message of question ${old} says it was replaced: the next flush repeats the edit` }] : [];
+			const { want, done } = question.shown;
+			const owed: Warning[] = question.status === 'closed' && want > done ? [{ code: 'not-shown', message: `Telegram did not confirm that the message of question ${old} says it was replaced: the next flush repeats the edit` }] : [];
 			return [...late, ...owed, ...stateWarnings(question)];
 		} catch (error) {
 			if (error instanceof TokenRefused) throw error;
@@ -742,11 +734,7 @@ export function createChat(io: ChatIO): Chat {
 				await closeAll(owned);
 			}
 		}
-		if (asked) {
-			const outcome = await ask(asked, steps, warnings, needsListener === true, versionOf);
-			return versionOf !== undefined && (outcome.kind === 'ok' || outcome.kind === 'partial') ? { ...outcome, warnings: [...outcome.warnings, ...(await replaced(versionOf))] } : outcome;
-		}
-		return post(spec, button ? withAppButton(steps, button) : steps, warnings, topic);
+		return asked ? ask(asked, steps, warnings, needsListener === true, versionOf) : post(spec, button ? withAppButton(steps, button) : steps, warnings, topic);
 	}
 
 	async function editPlain(sent: Sent, body: Body): Promise<Outcome> {

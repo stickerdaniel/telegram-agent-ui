@@ -86,6 +86,18 @@ test('a question from a repository and from its worktree lands in the group of t
 	expect(await at.run(at.shop, ['close', 'shop', '-'], 'Ask @stranger.')).toMatchObject({ code: 0 });
 });
 
+test('a new version of a question goes to the chat of the old one, unless --chat or --home names another', async () => {
+	const at = await machine();
+	await listen(at);
+	const ask = (cwd: string, ref: string, ...flags: string[]) => at.run(cwd, ['ask', '--ref', ref, '--yes-no', ...flags, '-']);
+	await ask(at.web, 'one', '--home');
+	expect(await ask(at.web, 'two', '--version-of', 'one')).toMatchObject({ code: 0, out: { ref: 'two' } });
+	expect(await ask(at.plain, 'three', '--version-of', 'two', '--chat', 'web')).toMatchObject({ code: 0 });
+	expect(await ask(at.plain, 'four', '--version-of', 'three')).toMatchObject({ code: 0 });
+	expect(await ask(at.web, 'five', '--version-of', 'four', '--home')).toMatchObject({ code: 0 });
+	expect(at.chats()).toEqual([HOME, HOME, GROUP, GROUP, HOME]);
+});
+
 test('submodules and bare repositories beside the one with a group send to the private chat', async () => {
 	const at = await machine((root) => ({ chats: { one: GROUP, bare: -4000 }, projects: { [join(root, 'web', '.git', 'modules', 'libs', 'one')]: 'one', [join(root, 'one.git')]: 'bare' } }));
 	git(at.shop, 'commit', '--quiet', '--allow-empty', '-m', 'first');

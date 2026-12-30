@@ -5,7 +5,7 @@ import type { Body, Call, CallResponse, Spec, Store } from '../core/types.ts';
 import { CHAT, NOW, reply, tap } from '../fixtures.ts';
 import { memoryStore } from '../store/memory.ts';
 import { type Chat, createChat } from './create.ts';
-import { checkedStore, type Fault, setup, telegram } from './harness.ts';
+import { checkedStore, fakeFiles, type Fault, setup, telegram } from './harness.ts';
 
 const OLD = 'old00001';
 const NEXT = 'next0001';
@@ -139,7 +139,7 @@ describe('versionOf', () => {
 		});
 		await chat.send(asked(), { ref: OLD });
 		const third = asked({ markdown: 'Deploy at 19:00?' });
-		during = async () => expect(await chat.send(third, { ref: THIRD, versionOf: OLD })).toMatchObject({ kind: 'refused', code: 'closed', reason: expect.stringContaining(`replace ${NEXT}`) });
+		during = async () => expect(await chat.send(third, { ref: THIRD, versionOf: OLD })).toMatchObject({ kind: 'refused', code: 'closed', reason: expect.stringContaining(`question ${NEXT} already replaces`) });
 		expect(await chat.send(again, { ref: NEXT, versionOf: OLD })).toMatchObject({ kind: 'ok', warnings: [] });
 		expect(await chat.send(third, { ref: THIRD, versionOf: OLD })).toMatchObject({ kind: 'refused', code: 'closed', reason: expect.stringContaining(`replace ${NEXT}`) });
 		expect(await chat.send(third, { ref: THIRD, versionOf: NEXT })).toMatchObject({ kind: 'ok', warnings: [] });
@@ -156,6 +156,81 @@ describe('versionOf', () => {
 		clock.now += 180_000;
 		await chat.flush();
 		expect(await chat.get(OLD)).toMatchObject({ status: 'closed' });
+	});
+
+	test('the old question takes no answer once the new message is out, also while its files still upload', async () => {
+		const server = telegram();
+		let during: (() => Promise<unknown>) | undefined;
+		const chat: Chat = createChat({
+			call: async (call) => {
+				if (call.method === 'sendPhoto') await during?.();
+				return server.call(call);
+			},
+			store: memoryStore(),
+			chat: CHAT,
+			files: fakeFiles().files,
+			now: () => NOW,
+		});
+		await chat.send(asked(), { ref: OLD });
+		during = async () => expect(await chat.handle(tap({ ref: OLD, button: 0, message: FIRST }))).toMatchObject({ kind: 'stale' });
+		expect(await chat.send(choice({ markdown: 'Deploy at 18:00?' }, [{ label: 'Deploy' }, { label: 'Wait' }], { attach: [{ path: 'a.png' }] }), { ref: NEXT, versionOf: OLD })).toMatchObject({ kind: 'ok', warnings: [] });
+		expect(await chat.get(OLD)).toMatchObject({ status: 'closed' });
+		expect.assertions(3);
+	});
+
+	test('an answer that comes just before the old question is marked stops the new one', async () => {
+		const server = telegram();
+		const store = memoryStore();
+		let first = true;
+		const chat: Chat = createChat({
+			call: server.call,
+			store: {
+				...store,
+				set: async (key, value) => {
+					await store.set(key, value);
+					if (key !== `q:${NEXT}` || !first) return;
+					first = false;
+					await chat.handle(tap({ ref: OLD, button: 1, message: FIRST }));
+				},
+			},
+			chat: CHAT,
+			now: () => NOW,
+		});
+		await chat.send(asked(), { ref: OLD });
+		expect(await chat.send(again, { ref: NEXT, versionOf: OLD })).toMatchObject({ kind: 'refused', code: 'closed', reason: expect.stringContaining('"Wait"') });
+		expect(await chat.get(NEXT)).toBeUndefined();
+		expect(server.shows.has(FIRST + 1)).toBe(false);
+	});
+
+	test('a new question that Telegram refuses leaves the old one open for another version', async () => {
+		const { chat, server } = setup();
+		await chat.send(asked(), { ref: OLD });
+		server.fail(1, 'refused');
+		expect(await chat.send(again, { ref: NEXT, versionOf: OLD })).toMatchObject({ kind: 'refused' });
+		await chat.flush();
+		expect(await chat.get(OLD)).toMatchObject({ status: 'open' });
+		expect(await chat.send(again, { ref: THIRD, versionOf: OLD })).toMatchObject({ kind: 'ok', warnings: [] });
+		expect(await chat.get(OLD)).toMatchObject({ status: 'closed' });
+	});
+
+	test('asking again works after the old question was cleaned up', async () => {
+		const { chat, inner, server } = setup();
+		await chat.send(asked(), { ref: OLD });
+		await chat.send(again, { ref: NEXT, versionOf: OLD });
+		await inner.set(`t:${OLD}`, { v: 1, at: NOW });
+		await inner.delete(`q:${OLD}`);
+		const calls = server.count;
+		expect(await chat.send(again, { ref: NEXT, versionOf: OLD })).toMatchObject({ kind: 'ok', ref: NEXT, warnings: [] });
+		expect(server.count).toBe(calls);
+	});
+
+	test('a confirmed change gives no warning when an earlier edit went without an answer', async () => {
+		const { chat, server } = setup();
+		const sent = await chat.send(asked(), { ref: OLD });
+		if (sent.kind !== 'ok' || !sent.sent) throw new Error('nothing was sent');
+		server.fail(1, 'lost');
+		await chat.edit(sent.sent, { markdown: 'Deploy at 17:30?' });
+		expect(await chat.send(again, { ref: NEXT, versionOf: OLD })).toMatchObject({ kind: 'ok', warnings: [] });
 	});
 
 	test('a ref that belongs to another question never touches the old one', async () => {
@@ -175,6 +250,7 @@ describe('versionOf', () => {
 		await chat.send(asked(), { ref: OLD });
 		server.fail(1, 'lost');
 		await chat.send(again, { ref: NEXT, versionOf: OLD });
+		expect(await chat.send(asked({ markdown: 'Deploy at 19:00?' }), { ref: THIRD, versionOf: OLD })).toMatchObject({ kind: 'refused', reason: expect.stringContaining(`close ${NEXT}`) });
 		await chat.close(NEXT);
 		await chat.handle(tap({ ref: NEXT, button: 0, message: FIRST + 1 }));
 		clock.now += 180_000;
