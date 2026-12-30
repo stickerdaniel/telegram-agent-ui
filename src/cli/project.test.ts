@@ -49,7 +49,7 @@ async function machine(change: (root: string) => Partial<Config> = (root) => ({ 
 	const run = (cwd: string, args: string[], stdin?: string) => spawn(cwd, args, stdin).result();
 	const heard = (record: { chats?: number[] } = { chats: [HOME, GROUP] }) => store.set('listener', { v: 1, heartbeat: Date.now(), deciders: true, ...record });
 	const chats = () => server.calls('sendRichMessage').map((call) => call.payload.chat_id);
-	return { root, web, shop, plain, env, server, spawn, run, heard, chats };
+	return { root, web, shop, plain, env, server, spawn, run, heard, chats, store };
 }
 
 const listen = async (at: Awaited<ReturnType<typeof machine>>) => {
@@ -96,6 +96,23 @@ test('a new version of a question goes to the chat of the old one, unless --chat
 	expect(await ask(at.plain, 'four', '--version-of', 'three')).toMatchObject({ code: 0 });
 	expect(await ask(at.web, 'five', '--version-of', 'four', '--home')).toMatchObject({ code: 0 });
 	expect(at.chats()).toEqual([HOME, HOME, GROUP, GROUP, HOME]);
+});
+
+test('a new version finds its chat after the old question was cleaned up, and after the group got a new id', async () => {
+	const at = await machine();
+	await at.heard();
+	const ask = (ref: string, ...flags: string[]) => at.run(at.web, ['ask', '--ref', ref, '--yes-no', ...flags, '-']);
+	await ask('one');
+	await ask('two', '--version-of', 'one');
+	await at.store.set('t:one', { v: 1, at: Date.now() });
+	await at.store.delete('q:one');
+	expect(await ask('two', '--version-of', 'one')).toMatchObject({ code: 0, out: { ref: 'two', status: 'pending' } });
+
+	const file = paths(at.env).configFile;
+	writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), chats: { web: -1009 } }));
+	await at.heard({ chats: [HOME, -1009] });
+	expect(await ask('three', '--version-of', 'two')).toMatchObject({ code: 0 });
+	expect(at.chats()).toEqual([GROUP, GROUP, -1009]);
 });
 
 test('submodules and bare repositories beside the one with a group send to the private chat', async () => {

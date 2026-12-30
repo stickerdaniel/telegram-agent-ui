@@ -24,15 +24,25 @@ export async function routeOf(context: Pick<Context, 'cwd' | 'roots'>, config: C
 	return { project, sendsTo: name !== undefined && chat !== undefined ? { chat, name } : { chat: config.chat } };
 }
 
-export type Recipient = { chat?: string; home?: boolean; topic?: number; versionOf?: string };
+export type Recipient = { chat?: string; home?: boolean; topic?: number; ref?: string; versionOf?: string };
 
 export function recipient(input: Recipient, context: Context, names?: string): ChooseChat {
 	return async ({ config, store }) => {
 		const named = input.chat !== undefined || input.home;
-		const chat = input.versionOf !== undefined && !named ? await chatOfQuestion(input.versionOf)({ config, store }) : await chosen(input, context, config, names);
+		const chat = (named ? undefined : await chatOfVersions(input, config, store)) ?? (await chosen(input, context, config, names));
 		if (input.topic !== undefined && chat !== config.chat) throw refused(`topic ${input.topic} belongs to the home chat, and this goes to chat ${chat}: add --home, or leave out --topic. Nothing was sent`);
 		return chat;
 	};
+}
+
+async function chatOfVersions({ ref, versionOf }: Recipient, config: Config, store: Session['store']): Promise<number | undefined> {
+	if (versionOf === undefined) return undefined;
+	const known = [config.chat, ...Object.values(config.chats ?? {})];
+	for (const version of [versionOf, ref]) {
+		const chat = version !== undefined ? parseQuestion(await store.get(questionKey(version)))?.chat : undefined;
+		if (chat !== undefined && known.includes(chat)) return chat;
+	}
+	return undefined;
 }
 
 async function chosen({ chat: name, home }: Recipient, context: Context, config: Config, names: string | undefined): Promise<number> {
