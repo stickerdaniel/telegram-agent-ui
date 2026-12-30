@@ -5,6 +5,7 @@ export { mergeLabels } from './core/labels.ts';
 export { parseQuestion } from './core/parse.ts';
 export { locate, reduce } from './core/reduce.ts';
 export { bindingOf, render, renderEdit } from './core/render.ts';
+export { type Replacement, replacement, type Successor } from './core/replace.ts';
 export {
 	type Answer,
 	type AnswerSpec,

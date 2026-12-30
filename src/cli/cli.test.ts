@@ -1,5 +1,5 @@
 import { afterEach, expect, setDefaultTimeout, spyOn, test } from 'bun:test';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { type Config, paths, writeConfig } from '../commands/config.ts';
@@ -11,6 +11,7 @@ import type { Store } from '../core/types.ts';
 import { fileStore } from '../store/file.ts';
 import { type FakeBotApi, fakeBotApi, GROUP, TOKEN } from '../telegram/fake-server.ts';
 import { CLIP } from '../fixtures.ts';
+import { decoded, photo, picture } from '../label/fixtures.ts';
 import { MEDIA } from '../view/fixtures.ts';
 
 setDefaultTimeout(240_000);
@@ -129,6 +130,33 @@ test('init, listen, ask, a tap and wait return the answer, and a text reply answ
 
 	listening.child.kill('SIGTERM');
 	expect(await listening.result()).toMatchObject({ code: 0, out: { stopped: 'signal' } });
+});
+
+test('ask --version-of closes the old question and waits on the new one', async () => {
+	const at = await machine();
+	await listener(at);
+	const old = String((await run(at, ['ask', '-o', 'Merge', '-o', 'Wait', file(at, 'q.md', 'Merge now?')])).out.ref);
+	const message = lastMessage(at);
+	const next = await run(at, ['ask', '--version-of', old, '-o', 'Merge', '-o', 'Wait', file(at, 'q2.md', 'Merge after the release?')]);
+	expect(next).toMatchObject({ code: 0, out: { status: 'pending' } });
+	expect(at.server.messages.get(message)?.rich_message).toMatchObject({ markdown: expect.stringMatching(/^Replaced by a newer question\n[\s\S]*Merge now\?/) });
+	expect(await run(at, ['wait', old])).toMatchObject({ out: { status: 'closed' } });
+	at.server.tap(lastMessage(at), 0);
+	expect(await run(at, ['wait', String(next.out.ref), '--seconds', '50'])).toMatchObject({ out: { status: 'answered', answer: { label: 'Merge' } } });
+	expect(await run(at, ['ask', '--version-of', old, '--yes-no', file(at, 'q3.md', 'Merge?')])).toMatchObject({ code: EXIT.refused, out: { error: 'refused', code: 'closed' } });
+	expect(await run(at, ['ask', '--version-of', 'hook-0000000001', '--yes-no', file(at, 'q3.md', 'Merge?')])).toMatchObject({ code: EXIT.refused, out: { code: 'shape' } });
+});
+
+test('ask --version-of names an unconfirmed change of the old message also when a file is refused', async () => {
+	const at = await machine();
+	await listener(at);
+	const old = String((await run(at, ['ask', '--yes-no', file(at, 'q.md', 'Merge now?')])).out.ref);
+	writeFileSync(join(at.work, 'a.png'), picture(300, 200));
+	at.server.fail('editMessageText', { status: 429, retryAfter: 30 });
+	at.server.fail('sendPhoto', { status: 400, description: 'Bad Request: IMAGE_PROCESS_FAILED' });
+	const next = await run(at, ['ask', '--version-of', old, '--yes-no', '--file', 'a.png', file(at, 'q2.md', 'Merge after the release?')]);
+	expect(next.code).toBe(EXIT.uncertain);
+	expect(next.err).toContain(`warning not-shown: Telegram did not confirm that the message of question ${old} says it was replaced`);
 });
 
 test('a listener killed after an answer was stored shows the mark and delivers after its restart', async () => {
@@ -383,6 +411,64 @@ test('send and ask with --file send each file as a reply to the body, after the 
 	const calls = at.server.received.length;
 	expect(await run(at, ['send', '--dry-run', '--file', 'a.png', 'm.md'])).toMatchObject({ code: 0, out: { dryRun: true, files: [join(realpathSync(at.work), 'a.png')] } });
 	expect(at.server.received).toHaveLength(calls);
+});
+
+test('send and ask with --label put a band below each picture, in the order of the files', async () => {
+	const at = await machine();
+	for (const [name, shade] of [['before.png', 10], ['after.png', 20], ['wide.png', 30]] as const) writeFileSync(join(at.work, name), picture(300, 200, () => [shade, shade, shade]));
+	const shown = () =>
+		at.server.received
+			.flatMap((call) => call.files)
+			.map(({ type, bytes }) => {
+				const { width, height, at: pixel, corner } = decoded(bytes);
+				return [type, width, height > 200, pixel(0, 0), pixel(299, 199), corner];
+			});
+	const labelled = ['--file', 'before.png', '--label', 'Before: Header', '--file', 'after.png', '--label', 'After', '--file', 'wide.png', '--label', 'B: Wide'];
+	const body = file(at, 'm.md', 'The header, before and after.');
+	const three = [
+		['image/png', 300, true, '#0A0A0A', '#0A0A0A', '#5F6368'],
+		['image/png', 300, true, '#141414', '#141414', '#1E8E3E'],
+		['image/png', 300, true, '#1E1E1E', '#1E1E1E', '#E8710A'],
+	];
+	expect(await run(at, ['send', '--dry-run', ...labelled, body])).toMatchObject({ code: 0, out: { dryRun: true } });
+	expect(at.server.received).toEqual([]);
+	expect(await run(at, ['send', ...labelled, body])).toMatchObject({ code: 0, out: { message: 1001, files: [1002, 1003, 1004] } });
+	expect(at.server.received.map((call) => call.method)).toEqual(['sendRichMessage', 'sendMediaGroup']);
+	expect(shown()).toEqual(three);
+
+	await at.store.set('listener', { v: 1, heartbeat: Date.now() });
+	const ask = ['ask', '--yes-no', '--ref', 'ship1', '--file', 'wide.png', '--label', 'A: Wide', file(at, 'q.md', 'Ship it?')];
+	expect(await run(at, ask)).toMatchObject({ code: 0, out: { ref: 'ship1', status: 'pending' } });
+	expect(await run(at, ask)).toMatchObject({ code: 0, out: { ref: 'ship1', status: 'pending' } });
+	expect(at.server.calls('sendPhoto')).toHaveLength(1);
+	expect(shown().slice(3)).toEqual([['image/png', 300, true, '#1E1E1E', '#1E1E1E', '#1A73E8']]);
+});
+
+test('labels that do not fit the files are refused before anything is sent, also with --dry-run', async () => {
+	const at = await machine();
+	for (const name of ['a.png', 'b.png']) writeFileSync(join(at.work, name), picture(300, 200));
+	writeFileSync(join(at.work, 'c.webp'), photo('webp'));
+	copyFileSync(CLIP, join(at.work, 'run.mp4'));
+	writeFileSync(join(at.work, 'huge.png'), picture(1, 1));
+	truncateSync(join(at.work, 'huge.png'), 50_000_001);
+	await at.store.set('listener', { v: 1, heartbeat: Date.now() });
+	const body = file(at, 'm.md', 'Which one?');
+	const cases = [
+		[['--file', 'a.png', '--file', 'b.png', '--label', 'A'], EXIT.usage, '2 files came with 1 labels'],
+		[['--file', 'a.png', '--label', 'A', '--label', 'B'], EXIT.usage, '1 files came with 2 labels'],
+		[['--label', 'A'], EXIT.usage, '0 files came with 1 labels'],
+		[['--file', 'a.png', '--file', './a.png', '--label', 'A', '--label', 'B'], EXIT.usage, 'a.png is named twice'],
+		[['--file', 'run.mp4', '--label', 'A'], EXIT.usage, 'run.mp4 is none'],
+		[['--file', 'huge.png', '--label', 'A'], EXIT.refused, 'huge.png has 50000001 bytes, more than 50000000'],
+		[['--file', 'a.png', '--label', 'A:Compact'], EXIT.refused, 'has a ":" in its tag'],
+		[['--file', 'a.png', '--file', 'c.webp', '--label', 'A', '--label', 'B'], EXIT.refused, 'c.webp: a label goes below a PNG or JPEG picture, and this file is neither: convert it to .png first'],
+	] as const;
+	for (const [args, code, message] of cases) {
+		for (const command of [['send'], ['send', '--dry-run'], ['ask', '--yes-no']]) {
+			expect(await run(at, [...command, ...args, body]), [...command, ...args].join(' ')).toMatchObject({ code, out: { message: expect.stringContaining(message) } });
+		}
+	}
+	expect(at.server.received).toEqual([]);
 });
 
 test('a file outside the roots or with a secret name is refused before the body, and a files step the server refuses exits 4', async () => {
@@ -763,7 +849,7 @@ test('init refuses while a listener of the bot runs, and holds the lease while i
 
 test('init pairs again through the configured apiUrl and keeps it with the labels, the roots and a chat added while it waits', async () => {
 	const at = await machine();
-	const kept = { ...CONFIG, apiUrl: at.server.url, chats: { web: -4000 }, labels: { yes: 'Ja' }, publishRoots: [join(at.root, 'shared')] };
+	const kept = { ...CONFIG, apiUrl: at.server.url, chats: { web: -4000 }, projects: { '/work/web': 'web' }, labels: { yes: 'Ja' }, publishRoots: [join(at.root, 'shared')] };
 	await writeConfig(at.env, kept, TOKEN);
 	const pairing = spawn(at, ['init'], { env: { TELEGRAM_AGENT_UI_API_URL: '' } });
 	await until(() => /start=([a-z2-7]{12})/.test(pairing.err()), 'the pairing link');

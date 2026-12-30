@@ -45,6 +45,27 @@ test('named chats read back, and a config without them has none', async () => {
 	expect(parseConfig(CONFIG)).not.toHaveProperty('chats');
 });
 
+test('a project keeps the name of its chat, and one whose chat is gone is left out', async () => {
+	const env = home();
+	const bound = { ...CONFIG, chats: { web: -4000 }, projects: { '/work/web': 'web' } };
+	await writeConfig(env, bound, '222:secret');
+	expect(await readConfig(env)).toEqual(bound);
+	const gone = { ...bound, projects: { '/work/web': 'web', '/work/docs': 'docs', '/work/odd': 'constructor' } };
+	writeFileSync(paths(env).configFile, JSON.stringify(gone));
+	expect(await readConfig(env)).toEqual(bound);
+	expect(parseConfig({ ...gone, chats: undefined })).toEqual(CONFIG);
+});
+
+test('a change that would break the config is refused, and the file stays as it was', async () => {
+	const env = home();
+	await writeConfig(env, CONFIG, '222:secret');
+	const before = readFileSync(paths(env).configFile, 'utf8');
+	for (const change of [{ chats: { web: CONFIG.chat } }, { chats: { web: -4000, docs: -4000 } }, { chats: { web: -4000 }, projects: { 'work/web': 'web' } }]) {
+		await expect(changeConfig(env, readConfig, (now) => ({ ...now, ...change }))).rejects.toMatchObject({ failure: { error: 'refused', code: 'shape' } });
+		expect(readFileSync(paths(env).configFile, 'utf8')).toBe(before);
+	}
+});
+
 test('two changes of the config at once both stay', async () => {
 	const env = home();
 	await writeConfig(env, CONFIG, '222:secret');
@@ -62,6 +83,7 @@ test('a config that breaks any field reads as none, and readConfig says so', asy
 		{ ...CONFIG, v: 2 },
 		{ ...CONFIG, chat: '111' },
 		...[{ web: 111 }, { web: -4000, docs: -4000 }, { web: '-4000' }, { Web: -4000 }, { '2web': -4000 }, { ['w'.repeat(33)]: -4000 }, [-4000]].map((chats) => ({ ...CONFIG, chats })),
+		...[{ 'work/web': 'web' }, { '/work/web': -4000 }, ['web'], null].map((projects) => ({ ...CONFIG, chats: { web: -4000 }, projects })),
 		{ ...CONFIG, users: [1.5] },
 		{ ...CONFIG, apiUrl: 'ftp://example.com' },
 		{ ...CONFIG, views: { origin: 'http://views.example.com' } },
@@ -98,8 +120,8 @@ test('writing the token keeps the other lines of .env, and writing a secret keep
 });
 
 test('the listener record reads back after a JSON round trip, and a broken one reads as none', () => {
-	const record = { v: 1 as const, heartbeat: 1_000, polled: 900, push: { metaKeys: ['session'] }, stopped: 'conflict' };
+	const record = { v: 1 as const, heartbeat: 1_000, chats: [111, -4000], polled: 900, push: { metaKeys: ['session'] }, stopped: 'conflict' };
 	expect(parseListener(JSON.parse(JSON.stringify(record)))).toEqual(record);
 	expect(parseListener({ v: 1, heartbeat: 1_000 })).toEqual({ v: 1, heartbeat: 1_000 });
-	for (const broken of [{ ...record, polled: -1 }, { ...record, push: { metaKeys: 'session' } }, { ...record, heartbeat: '1000' }]) expect(parseListener(broken)).toBeUndefined();
+	for (const broken of [{ ...record, polled: -1 }, { ...record, chats: ['web'] }, { ...record, push: { metaKeys: 'session' } }, { ...record, heartbeat: '1000' }]) expect(parseListener(broken)).toBeUndefined();
 });

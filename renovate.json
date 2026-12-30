@@ -10,14 +10,14 @@
 		{
 			"groupName": "Routine updates",
 			"matchUpdateTypes": ["minor", "patch", "pin", "digest"],
-			"matchPackageNames": ["!stickerdaniel/pr-guardrails"],
+			"matchPackageNames": ["!stickerdaniel/pr-guardrails", "!stickerdaniel/release-captain"],
 			"prConcurrentLimit": 1,
 			"automerge": true
 		},
 		{
 			"groupName": "Major updates",
 			"matchUpdateTypes": ["major"],
-			"matchPackageNames": ["!stickerdaniel/pr-guardrails"],
+			"matchPackageNames": ["!stickerdaniel/pr-guardrails", "!stickerdaniel/release-captain"],
 			"automerge": false
 		},
 		{

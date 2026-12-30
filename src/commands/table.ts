@@ -22,14 +22,17 @@ import { parseStoredUpdate, type StoredUpdate, UPDATE_ATTEMPTS, UPDATE_PREFIX } 
 import { VIEW_TTL } from '../view/client.ts';
 import { prepareView, type TabInput } from '../view/prepare.ts';
 import { boundTabs as contextTabs, isBinding, isMediaType, isTabRole, optionTabs, sameTabs } from '../view/stored.ts';
+import { projectOf } from '../files/project.ts';
 import { apiUrlOf, changeConfig, type Config, KEY_NAMES, localFilesOf, readConfig } from './config.ts';
 import { viewDeploy } from './deploy.ts';
 import { denial, HOOK_CLIENTS, HOOK_SECONDS, notification, permissionRequest } from './hook.ts';
 import { hookInit } from './hook-init.ts';
 import { init } from './init.ts';
+import { labelsOf } from './labels.ts';
 import { MCP_CLIENTS, mcpInit } from './mcp-init.ts';
 import { miniAppOf } from './mini-app.ts';
 import { type InputOf, inputIssue, isInput, type Param, usage } from './params.ts';
+import { chatOfMessage, chatOfQuestion, own, recipient, requireHeard, routeOf } from './recipient.ts';
 import { done, Failed, type Failure, failed, failureOf, fromOutcome, type Result } from './result.ts';
 import { MINUTES } from '../secret/form.ts';
 import { secretAsk, secretForget, secretWait } from './secret.ts';
@@ -120,10 +123,22 @@ const FILES = {
 		'A file below the roots that goes out as a reply to the message, 1 to 10 of them, as an absolute path for an MCP client: png, jpg, jpeg and webp as photos, mp4 as videos, any other file as a document. 2 or more photos and videos form one album, 2 or more documents another.',
 	cli: { flag: 'file', label: 'path' },
 } as const;
+const LABELS = {
+	name: 'labels',
+	type: 'string',
+	many: true,
+	description:
+		'A label for each file, in the order of the files, for pictures the user compares: "<tag>" or "<tag>: <title>", with a tag of 1 to 12 characters and a title of up to 40. It stands in a band below the picture, grey for Before, green for After, and a colour of its own for each tag that ends in A to E or 1 to 5. Every file is then a png or jpg.',
+	cli: { flag: 'label', label: 'tag: title' },
+} as const;
+const CHAT = { name: 'chat', type: 'string', description: 'The name of a chat in chats of the config. Without it, and without home, the chat is the group of the project of this directory, else the home chat. info prints it as sendsTo.', cli: { label: 'name' } } as const;
+const HOME = { name: 'home', type: 'boolean', description: 'Takes the home chat, also in a directory whose project has a group.' } as const;
 const STRICT = { name: 'strict', type: 'boolean', description: 'Turns every warning into a refusal before anything is sent.' } as const;
 const DRY_RUN = { name: 'dryRun', type: 'boolean', description: 'Prints what would be sent and the roots files would come from, and sends nothing.' } as const;
 
 const placeOf = (input: { topic?: number; replyTo?: number }) => ({ ...(input.topic !== undefined ? { topic: input.topic } : {}), ...(input.replyTo !== undefined ? { replyTo: input.replyTo } : {}) });
+
+const replyIn = (input: { replyTo?: number }) => (input.replyTo !== undefined ? `message ${input.replyTo}` : undefined);
 
 const DAY = 86_400_000;
 const TOPIC_MODE_WAIT = 5_000;
@@ -259,7 +274,7 @@ async function nextOf(session: Session, ref: string | undefined): Promise<'push'
 const info = command({
 	name: 'info',
 	description:
-		'Prints the config, the bot, the roots, the listener, the open, unconfirmed and undelivered questions, the undelivered messages, the refused and undelivered updates, topic mode and the view host.',
+		'Prints the config, the bot, the project of this directory and the chat it sends to, the roots, the listener, the open, unconfirmed and undelivered questions, the undelivered messages, the refused and undelivered updates, topic mode and the view host.',
 	tool: 'get_status',
 	params: [{ name: 'json', type: 'boolean', description: 'Prints JSON, which every command does.', cli: { only: true } }],
 	async run(_input, context) {
@@ -298,6 +313,7 @@ const info = command({
 			bot: config.bot,
 			chat: config.chat,
 			...(config.chats ? { chats: config.chats } : {}),
+			...(await routeOf(context, config)),
 			users: config.users,
 			...(apiUrl !== undefined ? { apiUrl } : {}),
 			...(localFiles !== undefined ? { localFiles } : {}),
@@ -336,10 +352,10 @@ const send = command({
 	name: 'send',
 	description: 'Sends a message that asks nothing, from Markdown, with its files as replies. Prints its Sent, which edit takes.',
 	tool: 'send_message',
-	params: [FILES, VIEW, TOPIC, REPLY_TO, { name: 'silent', type: 'boolean', description: 'Sends without a notification sound.' }, STRICT, DRY_RUN, BODY],
+	params: [FILES, LABELS, VIEW, CHAT, HOME, TOPIC, REPLY_TO, { name: 'silent', type: 'boolean', description: 'Sends without a notification sound.' }, STRICT, DRY_RUN, BODY],
 	async run(input, context) {
 		const attach = attachOf(input.files, context);
-		const session = await openSession(context);
+		const session = await openSession(context, { chat: recipient(input, context, replyIn(input)), ...labelsOf(input.labels, attach.attach) });
 		const spec = message({ markdown: input.body }, { ...attach, ...viewHost(session, input.view), ...(input.silent ? { silent: true } : {}) });
 		const outcome = await session.chat.send(spec, { ...placeOf(input), ...(input.strict ? { strict: true } : {}), ...(input.dryRun ? { dryRun: true } : {}) });
 		if (outcome.kind === 'ok' || outcome.kind === 'dry') report(context, outcome.warnings);
@@ -359,7 +375,7 @@ const edit = command({
 	async run(input, context) {
 		if ((input.sent === undefined) === (input.ref === undefined)) return failed({ error: 'usage', message: 'edit takes a Sent or --ref, exactly one of them' });
 		if (input.ref !== undefined && isHookRef(input.ref)) return hookRefused(input.ref);
-		const session = await openSession(context);
+		const session = await openSession(context, { chat: chatOfMessage(input.ref !== undefined ? { ref: input.ref } : { sent: isSent(input.sent) ? input.sent : undefined }) });
 		let sent = input.sent;
 		if (input.ref !== undefined) {
 			const question = await session.chat.get(input.ref);
@@ -403,12 +419,16 @@ const ask = command({
 			cli: { label: 'user id' },
 		},
 		FILES,
+		LABELS,
 		VIEW,
 		ANSWER_IN,
+		CHAT,
+		HOME,
 		TOPIC,
 		REPLY_TO,
 		{ name: 'meta', type: 'json', description: 'JSON that comes back with the answer, such as the session that asked.' },
 		{ name: 'ref', type: 'string', description: 'The question id: 1 to 32 characters of [A-Za-z0-9_-]. Asking again with it sends nothing.' },
+		{ name: 'versionOf', type: 'string', description: 'The ref of an open question that this one replaces, in this chat or another. Its message then says so, keeps its text folded and takes no answer.', cli: { label: 'ref' } },
 		STRICT,
 		DRY_RUN,
 		BODY,
@@ -425,10 +445,11 @@ const ask = command({
 		if (inView && input.view === undefined) return failed({ error: 'refused', code: 'shape', message: '--answer-in view needs --view with the view whose tabs the options name' });
 		if (input.ref !== undefined && isHookRef(input.ref)) return hookRefused(input.ref);
 		const attach = attachOf(input.files, context);
-		const session = await openSession(context);
+		const session = await openSession(context, { chat: recipient(input, context, replyIn(input)), ...labelsOf(input.labels, attach.attach) });
 		const body = { markdown: input.body };
 		const extras = { ...attach, ...viewHost(session, input.view), ...(input.once ? { once: true } : {}) };
 		const held = input.ref !== undefined ? await session.chat.get(input.ref) : undefined;
+		if (!held && !input.dryRun) await requireHeard(session);
 		const labels = kind === 'yesNo' ? mergeLabels(session.config.labels) : undefined;
 		const entries: Option[] = labels
 			? [
@@ -451,10 +472,11 @@ const ask = command({
 			...placeOf(input),
 			...(input.ref !== undefined ? { ref: input.ref } : {}),
 			...(input.meta !== undefined ? { meta: input.meta } : {}),
+			...(input.versionOf !== undefined ? { versionOf: input.versionOf } : {}),
 			...(input.strict ? { strict: true } : {}),
 			...(input.dryRun ? { dryRun: true } : {}),
 		});
-		if (outcome.kind === 'ok' || outcome.kind === 'dry') report(context, [...unmatched, ...outcome.warnings]);
+		if ('warnings' in outcome) report(context, [...unmatched, ...outcome.warnings]);
 		const next = outcome.kind === 'ok' ? await nextOf(session, outcome.ref) : 'wait';
 		return fromOutcome(outcome, (result) => (result.kind === 'dry' ? dry(result, session) : { ref: result.ref ?? null, status: result.status ?? 'pending', next }));
 	},
@@ -488,7 +510,7 @@ const close = command({
 	],
 	async run(input, context) {
 		if (isHookRef(input.ref)) return hookRefused(input.ref);
-		const session = await openSession(context);
+		const session = await openSession(context, { chat: chatOfQuestion(input.ref) });
 		const outcome = await session.chat.close(input.ref, ...(input.body !== undefined ? [{ markdown: input.body }] : []));
 		return fromOutcome(outcome, ({ kind: _kind, ...result }) => result);
 	},
@@ -500,6 +522,8 @@ const deleteCommand = command({
 		'Deletes messages that this bot sent, by their ids. It cannot be undone, and Telegram allows it for 48 hours after the send. If one of them is from somebody else or is a question that is not closed, it deletes none. Prints { deleted, missing }: missing lists the ids of messages that are gone already or that the bot cannot see.',
 	tool: 'delete_messages',
 	params: [
+		CHAT,
+		HOME,
 		{ name: 'dryRun', type: 'boolean', description: 'Checks who sent each message, not its age.' },
 		{
 			name: 'messages',
@@ -511,7 +535,7 @@ const deleteCommand = command({
 		},
 	],
 	async run(input, context) {
-		const { chat } = await openSession(context);
+		const { chat } = await openSession(context, { chat: recipient(input, context, 'the message') });
 		const outcome = await chat.delete(input.messages, input.dryRun ? { dryRun: true } : {});
 		if (outcome.kind === 'refused' || outcome.kind === 'uncertain') return fromOutcome(outcome, () => ({}));
 		const { kind, ...result } = outcome;
@@ -538,7 +562,7 @@ const pick = command({
 		if ((label === undefined) !== (input.clear === true)) return failed({ error: 'usage', message: 'pick takes -o <label> or --clear, exactly one of them' });
 		if (input.clear && comment !== undefined) return failed({ error: 'usage', message: 'a comment belongs to -o <label>, and --clear takes none' });
 		if (isHookRef(ref)) return hookRefused(ref);
-		const { chat } = await openSession(context);
+		const { chat } = await openSession(context, { chat: chatOfQuestion(ref) });
 		const person = input.user !== undefined ? { user: input.user } : {};
 		const outcome = label === undefined ? await chat.unpick(ref, person) : await chat.pick(ref, { label, ...person, ...(comment !== undefined ? { comment } : {}) });
 		return fromOutcome(outcome, ({ kind: _kind, ...result }) => result);
@@ -621,12 +645,14 @@ const reactCommand = command({
 	name: 'react',
 	description: 'Puts one emoji on a message of the chat, such as 👀 for seen or 👍 for done, in place of the one it had. Without an emoji it takes that one off.',
 	params: [
+		CHAT,
+		HOME,
 		{ name: 'message', type: 'integer', required: true, description: 'The id of the message, as send or a message command printed it.', cli: { positional: true, label: 'message id' } },
 		{ name: 'emoji', type: 'string', description: 'One emoji that Telegram allows as a reaction.', cli: { positional: true } },
 	],
 	async run(input, context) {
-		const session = await openSession(context);
-		const set = await react(session.call, session.config.chat, input.message, input.emoji);
+		const session = await openSession(context, { chat: recipient(input, context, `message ${input.message}`) });
+		const set = await react(session.call, session.chatId, input.message, input.emoji);
 		return set.kind === 'ok' ? done({ message: input.message, emoji: input.emoji ?? null }) : telegramFailure(set, 'run react again, which changes nothing if the reaction is set');
 	},
 });
@@ -640,24 +666,29 @@ function refuseTaken(config: Config, name: string, id: number): void {
 
 const chatAdd = command({
 	name: 'chat add',
-	description: 'Adds a chat for listen and fetch. The bot must be an admin there.',
+	description: 'Adds a chat for listen and fetch. The bot must be an admin there. With --here, what an agent sends from the git repository of this directory goes there.',
 	params: [
 		{ name: 'name', type: 'string', required: true, description: 'The name its messages carry.', cli: { positional: true } },
 		{ name: 'id', type: 'integer', required: true, description: 'The chat id.', cli: { positional: true, label: 'chat id' } },
+		{ name: 'here', type: 'boolean', description: 'Makes the chat the group of the project of this directory. For a name and id that belong together already, it does only that.' },
 	],
-	async run({ name, id }, context) {
+	async run({ name, id, here }, context) {
 		if (!isChatName(name)) return failed({ error: 'usage', message: 'a name is 1 to 32 characters of a-z, 0-9 and -, with a letter first' });
 		if (context.env.TELEGRAM_AGENT_UI_FAKE) return failed({ error: 'usage', message: 'unset TELEGRAM_AGENT_UI_FAKE to add a chat' });
 		const { call, config } = await openSession(context);
-		refuseTaken(config, name, id);
+		const directory = context.cwd ?? '/';
+		const project = here ? await projectOf(directory) : undefined;
+		if (here && project === undefined) return failed({ error: 'usage', message: `--here binds a git repository, and ${directory} is in none` });
+		const known = here === true && own(config.chats, name) === id;
+		if (!known) refuseTaken(config, name, id);
 		const found = await isAdmin(call, id, config.bot.id);
 		if (found.kind !== 'ok') return telegramFailure(found, 'run chat add again');
 		if (!found.admin) return failed({ error: 'refused', code: 'chat', message: `a person must make @${config.bot.username} an admin of chat ${id}` });
 		const { chats } = await changeConfig(context.env, readConfig, (now) => {
-			refuseTaken(now, name, id);
-			return { ...now, chats: { ...now.chats, [name]: id } };
+			if (!known || own(now.chats, name) !== id) refuseTaken(now, name, id);
+			return { ...now, chats: { ...now.chats, [name]: id }, ...(project !== undefined ? { projects: { ...now.projects, [project]: name } } : {}) };
 		});
-		return done({ chats, next: 'Restart telegram-agent-ui listen' });
+		return done({ chats, ...(project !== undefined ? { project } : {}), ...(known ? {} : { next: 'Restart telegram-agent-ui listen' }) });
 	},
 });
 

@@ -906,8 +906,8 @@ var expired = false;
 var timer = 0;
 var themed = [];
 var frames = [];
-// The share of its scroll range the shown page is at; every other page follows it.
-var ratio = 0;
+// The pixels the page scrolled last is scrolled by; every other page follows it.
+var scrolled = 0;
 var media = [];
 var mediaUntil = 0;
 var probes = {};
@@ -1197,7 +1197,19 @@ function sendTheme(entry) {
 	if (!entry.raw) entry.frame.contentWindow.postMessage({ type: 'view-theme', css: themeCss(resolved(), dark()) }, '*');
 }
 function place(entry) {
-	if (entry && entry.frame.contentWindow) entry.frame.contentWindow.postMessage({ type: 'view-position', ratio: ratio }, '*');
+	if (entry && entry.frame.contentWindow) entry.frame.contentWindow.postMessage({ type: 'view-position', top: scrolled }, '*');
+}
+// Pages with as many pictures share one grid: each picture takes the height of its tallest version,
+// so the same picture starts at the same height in all of them. A page with --script keeps its layout.
+function align() {
+	frames.forEach(function (entry) {
+		if (!entry.rows) return;
+		var alike = frames.filter(function (other) { return other.rows && other.rows.length === entry.rows.length; });
+		var grid = entry.rows.map(function (_, row) { return Math.max.apply(null, alike.map(function (other) { return other.rows[row]; })); });
+		if (JSON.stringify(grid) === entry.grid) return;
+		entry.grid = JSON.stringify(grid);
+		entry.frame.contentWindow.postMessage({ type: 'view-grid', rows: grid }, '*');
+	});
 }
 
 function shownEntry() {
@@ -1758,6 +1770,11 @@ function draw(answer) {
 		if (!entry || !data) return;
 		var side = data.key === 'ArrowLeft' || data.key === 'ArrowRight';
 		if (data.type === 'view-key' && side) move(data.key);
+		if (data.type === 'view-rows' && !entry.script && Array.isArray(data.rows) && data.rows.length <= 1000 && data.rows.every(function (row) { return row >= 0 && row < 1e6; })) {
+			entry.rows = data.rows;
+			entry.grid = null;
+			align();
+		}
 		if (entry.index !== current) return;
 		if (data.type === 'view-tap' && side) step(data.key);
 		if (data.type === 'view-free') stay = 0;
@@ -1765,8 +1782,8 @@ function draw(answer) {
 			stay = performance.now() + 500;
 			strip.scrollLeft = current * strip.clientWidth;
 		}
-		if (data.type === 'view-position' && typeof data.ratio === 'number' && data.ratio >= 0 && data.ratio <= 1) {
-			ratio = data.ratio;
+		if (data.type === 'view-position' && typeof data.top === 'number' && data.top >= 0) {
+			scrolled = data.top;
 			frames.forEach(function (other) { if (other !== entry) place(other); });
 		}
 	});

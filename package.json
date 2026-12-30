@@ -69,6 +69,11 @@
 			"types": "./dist/worker/index.d.ts",
 			"default": "./dist/worker/index.js"
 		},
+		"./label": {
+			"bun": "./src/label/index.ts",
+			"types": "./dist/label/index.d.ts",
+			"default": "./dist/label/index.js"
+		},
 		"./commands": {
 			"bun": "./src/commands/index.ts",
 			"types": "./dist/commands/index.d.ts",
@@ -103,11 +108,11 @@
 		"!src/cli/fast-clock.ts",
 		"!src/cli/roots-race.ts",
 		"!src/commands/wrangler-standin.ts",
+		"!src/label/fixtures.ts",
 		"!src/secret/fixtures.ts",
 		"!src/secret/machine.ts",
 		"!src/secret/probe.ts",
 		"!src/store/lock-child.ts",
-		"!src/telegram/fake-server.ts",
 		"!src/telegram/fetch-child.ts",
 		"!src/view/fixtures.ts"
 	],
@@ -125,6 +130,7 @@
 	"dependencies": {
 		"@grammyjs/types": "5.2.0",
 		"@modelcontextprotocol/server": "2.5.0",
+		"@resvg/resvg-wasm": "2.6.2",
 		"smol-toml": "1.9.1"
 	},
 	"peerDependencies": {

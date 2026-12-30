@@ -19,10 +19,13 @@ export const PAGE_BRIDGE = `(function () {
 ${NAVIGATION_KEY}
 var root = document.scrollingElement;
 var last = new WeakMap();
-var placed = false;
 var main = null;
 var press = null;
 var held = false;
+var grid = null;
+var sent = '';
+var wait = 0;
+var stretched = new Map();
 var INTERACTIVE = 'a[href], area[href], button, input, select, textarea, label, summary, video, audio, iframe, [contenteditable]:not([contenteditable="false"]), [tabindex], [role="button"], [role="link"], [role="tab"], [role="checkbox"], [role="radio"], [role="switch"], [role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"], [role="option"], [role="slider"], [role="spinbutton"], [role="combobox"], [role="textbox"], [role="searchbox"], [role="treeitem"]';
 function post(message) { parent.postMessage(message, '*'); }
 function spread(down, event) { return Math.max(Math.hypot(event.screenX - down.x, event.screenY - down.y), Math.hypot(event.clientX - down.cx, event.clientY - down.cy)); }
@@ -60,11 +63,54 @@ function mainScroller() {
 	}
 	return main;
 }
-function report() {
-	var scroller = mainScroller();
-	if (!placed || !scroller) return;
-	var max = scroller.scrollHeight - scroller.clientHeight;
-	post({ type: 'view-position', ratio: Math.min(Math.max(scroller.scrollTop, 0), max) / max });
+function topOf(node, scroller) {
+	return node.getBoundingClientRect().top + scroller.scrollTop - (scroller === root ? 0 : scroller.getBoundingClientRect().top + scroller.clientTop);
+}
+function pictures(scroller) {
+	return Array.prototype.filter.call(scroller.querySelectorAll('img, video'), function (node) {
+		var box = node.getBoundingClientRect();
+		return box.height > 0 && box.width * 2 > scroller.clientWidth;
+	});
+}
+function widen(node, side, reach, goal) {
+	node = node.closest('figure') || node;
+	for (var round = 0; round < 2; round++) {
+		var short = goal - reach();
+		if (short < 0.5) return;
+		if (!stretched.has(node)) stretched.set(node, node.getAttribute('style'));
+		node.style.setProperty(side, parseFloat(getComputedStyle(node).getPropertyValue(side)) + short + 'px', 'important');
+	}
+}
+function stretch(scroller, list) {
+	if (!grid || grid.length !== list.length + 1) return;
+	var goal = grid[0];
+	widen(list[0], 'margin-top', function () { return topOf(list[0], scroller); }, goal);
+	list.forEach(function (node, index) {
+		goal += grid[index + 1];
+		widen(node, 'margin-bottom', function () { return index + 1 < list.length ? topOf(list[index + 1], scroller) : scroller.scrollHeight; }, goal);
+	});
+}
+function measure() {
+	var scroller = mainScroller() || root;
+	var y = scroller.scrollTop;
+	var list = pictures(scroller);
+	stretched.forEach(function (style, node) {
+		if (style === null) node.removeAttribute('style');
+		else node.setAttribute('style', style);
+	});
+	stretched.clear();
+	var tops = list.map(function (node) { return topOf(node, scroller); }).concat(scroller.scrollHeight);
+	var rows = list.length > 0 ? tops.map(function (top, index) { return index > 0 ? top - tops[index - 1] : top; }) : [];
+	stretch(scroller, list);
+	if (scroller.scrollTop !== y) scroller.scrollTo({ top: y, behavior: 'instant' });
+	if (JSON.stringify(rows) !== sent) {
+		sent = JSON.stringify(rows);
+		post({ type: 'view-rows', rows: rows });
+	}
+}
+function soon() {
+	clearTimeout(wait);
+	wait = setTimeout(measure, 0);
 }
 document.addEventListener('keydown', function (event) {
 	var key = navigationKey(event);
@@ -105,11 +151,15 @@ document.addEventListener('pointerup', function (event) {
 }, options);
 window.addEventListener('message', function (event) {
 	var data = event.data;
-	if (event.source !== parent || !data || data.type !== 'view-position' || !(data.ratio >= 0 && data.ratio <= 1)) return;
-	placed = true;
+	if (event.source !== parent || !data) return;
+	if (data.type === 'view-grid') {
+		grid = data.rows;
+		measure();
+	}
+	if (data.type !== 'view-position' || !(data.top >= 0)) return;
 	var scroller = mainScroller();
 	if (!scroller) return;
-	scroller.scrollTo({ top: data.ratio * (scroller.scrollHeight - scroller.clientHeight), behavior: 'instant' });
+	scroller.scrollTo({ top: data.top, behavior: 'instant' });
 	last.set(scroller, scroller.scrollTop);
 });
 document.addEventListener('scroll', function (event) {
@@ -119,15 +169,16 @@ document.addEventListener('scroll', function (event) {
 	var y = Math.min(Math.max(scroller.scrollTop, 0), max);
 	if (y === last.get(scroller)) return;
 	last.set(scroller, y);
-	placed = true;
-	report();
+	post({ type: 'view-position', top: y });
 }, options);
-addEventListener('resize', report);
-document.addEventListener('toggle', report, true);
-new ResizeObserver(report).observe(document.documentElement);
+addEventListener('resize', soon);
+addEventListener('load', soon, true);
+document.addEventListener('loadedmetadata', soon, true);
+document.addEventListener('toggle', soon, true);
+new ResizeObserver(soon).observe(document.documentElement);
 })();`;
 
-export const PAGE_BRIDGE_HASH = 'sha256-mxnOJLBH/rb0JkCBKZhxnzCT3D2D44cs1Tt2WmZlt3E=';
+export const PAGE_BRIDGE_HASH = 'sha256-nd5EHVTyKu12FafgKfRYNW29EL+EREasP/2vBIeoV2Y=';
 
 export const PAGE_LINKS = `(function () {
 'use strict';
