@@ -101,17 +101,17 @@ test('a new version of a question goes to the chat of the old one, unless --chat
 test('a new version finds its chat after the old question was cleaned up, and after the group got a new id', async () => {
 	const at = await machine();
 	await at.heard();
-	const ask = (ref: string, ...flags: string[]) => at.run(at.web, ['ask', '--ref', ref, '--yes-no', ...flags, '-']);
-	await ask('one');
-	await ask('two', '--version-of', 'one');
+	const ask = (cwd: string, ref: string, ...flags: string[]) => at.run(cwd, ['ask', '--ref', ref, '--yes-no', ...flags, '-']);
+	await ask(at.web, 'one');
+	await ask(at.web, 'two', '--version-of', 'one');
 	await at.store.set('t:one', { v: 1, at: Date.now() });
 	await at.store.delete('q:one');
-	expect(await ask('two', '--version-of', 'one')).toMatchObject({ code: 0, out: { ref: 'two', status: 'pending' } });
+	expect(await ask(at.plain, 'two', '--version-of', 'one')).toMatchObject({ code: 0, out: { ref: 'two', status: 'pending' } });
 
 	const file = paths(at.env).configFile;
 	writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), chats: { web: -1009 } }));
 	await at.heard({ chats: [HOME, -1009] });
-	expect(await ask('three', '--version-of', 'two')).toMatchObject({ code: 0 });
+	expect(await ask(at.web, 'three', '--version-of', 'two')).toMatchObject({ code: 0 });
 	expect(at.chats()).toEqual([GROUP, GROUP, -1009]);
 });
 
