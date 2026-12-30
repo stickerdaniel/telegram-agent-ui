@@ -403,7 +403,7 @@ export function createChat(io: ChatIO): Chat {
 	}
 
 	function owing(question: Question): Question {
-		return question.status === 'closed' && !question.correctable && inView(question.spec.answer) ? { ...question, bindingOwed: true } : question;
+		return question.status === 'closed' && inView(question.spec.answer) ? { ...question, bindingOwed: true } : question;
 	}
 
 	function settled(question: Question): Question {

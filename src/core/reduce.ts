@@ -64,8 +64,8 @@ function reveal(question: Question, message: number): Question {
 function close(question: Question, resolved: Body | undefined, received = false): Question {
 	const { correctable: _correctable, ...rest } = question;
 	const closed: Question = { ...rest, status: 'closed', ...(resolved ? { resolved } : {}), shown: raise(question.shown) };
-	if (received && !question.spec.answer.once && !isHookRef(question.ref) && pickedIn(closed) !== undefined) return { ...closed, correctable: true };
-	return inView(question.spec.answer) ? { ...closed, bindingOwed: true } : closed;
+	if (inView(question.spec.answer)) return { ...closed, bindingOwed: true };
+	return received && !question.spec.answer.once && !isHookRef(question.ref) && pickedIn(closed) !== undefined ? { ...closed, correctable: true } : closed;
 }
 
 function reopened(question: Question, user: number): Question {
