@@ -13,7 +13,7 @@ function defined<T extends object>(from: T): Defined<T> {
 
 export function parseQuestion(value: unknown): Question | undefined {
 	if (!storable(value) || !isRecord(value) || value.v !== 1) return undefined;
-	const { ref, spec, chat, topic, viewOrigin, allow, expiresAt, seq, applied, shown, delivery, meta, createdAt, status, bindingOwed, correctable, mark, votes, people, recommended } = value;
+	const { ref, spec, chat, topic, viewOrigin, allow, expiresAt, seq, applied, shown, delivery, meta, createdAt, status, bindingOwed, correctable, mark, votes, people, recommended, replacedBy } = value;
 	if (!isString(ref) || !REF.test(ref) || !isSpec(spec) || !isInt(chat) || !optional(isInt)(topic) || !optional(isString)(viewOrigin)) return undefined;
 	if (!arrayOf(isInt)(allow) || !optional(isNat)(expiresAt) || !isNat(seq) || !isNat(createdAt) || !optional(isJson)(meta) || (meta !== undefined && metaIssue(meta) !== undefined)) return undefined;
 	if (!arrayOf(isString)(applied) || applied.length > APPLIED_WINDOW) return undefined;
@@ -48,8 +48,9 @@ export function parseQuestion(value: unknown): Question | undefined {
 	if (correctable !== undefined && (correctable !== true || status !== 'closed' || answer === undefined)) return undefined;
 
 	if (!optional(isString)(mark) || (mark !== undefined && (!isMark(mark) || status !== 'closed' || correctable))) return undefined;
+	if (!optional(isString)(replacedBy) || (replacedBy !== undefined && (!REF.test(replacedBy) || replacedBy === ref))) return undefined;
 
-	const common = { v: 1 as const, ref, spec: { ...spec, answer: answerSpec }, chat, allow, seq, applied, shown, delivery, createdAt, ...defined({ topic, viewOrigin, expiresAt, meta, votes, people, recommended }) };
+	const common = { v: 1 as const, ref, spec: { ...spec, answer: answerSpec }, chat, allow, seq, applied, shown, delivery, createdAt, ...defined({ topic, viewOrigin, expiresAt, meta, votes, people, recommended, replacedBy }) };
 	switch (status) {
 		case 'sending':
 			return sent === undefined && answer === undefined && resolved === undefined && votes === undefined && seq === 0 ? { ...common, status } : undefined;

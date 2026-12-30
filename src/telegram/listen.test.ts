@@ -193,12 +193,14 @@ test('a rejected token stops the listener, at the start and in handle', async ()
 
 	const { server, chat, running, store } = start();
 	await chat.send(SPEC, { ref: 'q1' });
-	await server.waitFor('getUpdates');
+	await longPoll(server);
+	const polls = server.calls('getUpdates').length;
 	server.revoke();
 	server.tap(1001, 0);
 	expect(await running).toMatchObject({ reason: 'token' });
 	expect(await store.get('listener')).toMatchObject({ stopped: 'token' });
 	expect(parseQuestion(await store.get('q:q1'))).toMatchObject({ status: 'answered' });
+	expect(server.calls('getUpdates')).toHaveLength(polls);
 });
 
 test('the start flush renews an answer whose deliveries were spent', async () => {
@@ -485,7 +487,7 @@ test('an ignored message from an allowed user reaches onMessage with the ref of 
 	expect(messages).toEqual([
 		{ kind: 'message', message: 1002, by: { id: 111, name: 'Dana' }, text: 'Merge after the release', replyTo: 1001, ref: 'q1', files: [] },
 		{ kind: 'forward', message: 4000, by: { id: 111, name: 'Dana' }, forwarded: { origin: { type: 'hidden_user', sender_user_name: 'A', date: 1 }, text: 'forwarded words', links: [], files: [] } },
-		{ kind: 'message', message: 1004, by: { id: 111, name: 'Dana' }, text: 'plain words', files: [] },
+		{ kind: 'message', message: 1003, by: { id: 111, name: 'Dana' }, text: 'plain words', files: [] },
 	]);
 	expect(parseQuestion(await store.get('q:q1'))).toMatchObject({ status: 'open' });
 });
@@ -613,17 +615,22 @@ test('a new message under the update id of a stored one gets its own entry, and 
 	await store.set('cursor', { v: 1, offset: old.update_id + 1, at: Date.now() - 7 * 86_400_000 });
 	const fresh = first.server.say('the new note', { update: old.update_id });
 	expect(fresh.update_id).toBe(old.update_id);
-	const offered = new Set<number>();
+	let release = () => {};
+	const gate = new Promise<void>((resolve) => {
+		release = resolve;
+	});
 	const received: Inbound[] = [];
 	start({
 		store,
 		server: first.server,
 		onMessage: async (message) => {
-			offered.add(message.message);
-			if (offered.size < 2) throw new Error('waiting for the second message');
+			await gate;
 			received.push(message);
 		},
 	});
+	cleanups.push(() => release());
+	await until(async () => (await store.list('in:')).length === 2, 'an entry for each message');
+	release();
 	await until(() => received.length === 2, 'both messages');
 	expect(received.map((message) => [message.message, message.kind === 'message' ? message.text : undefined]).sort()).toEqual([
 		[1001, 'the old note'],

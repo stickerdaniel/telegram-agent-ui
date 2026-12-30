@@ -60,3 +60,23 @@ test('the core, createChat and memoryStore import nothing but their own files an
 		expect(source).not.toMatch(/\b(?:process\.|Buffer\b|__dirname|import\.meta\.(?:dir|path))/);
 	}
 });
+
+test('only ./label, ./commands and ./mcp reach the renderer of labels, and none loads it before the first label', () => {
+	const manifest: { exports: Record<string, { bun: string }> } = JSON.parse(readFileSync(join(root, '..', 'package.json'), 'utf8'));
+	const transpiler = new Bun.Transpiler({ loader: 'ts' });
+	const reaches = (entry: string, kinds: readonly string[]) => {
+		const files = new Set([join(root, '..', entry)]);
+		for (const path of files) {
+			for (const { kind, path: specifier } of transpiler.scanImports(readFileSync(path, 'utf8'))) {
+				if (!kinds.includes(kind)) continue;
+				if (specifier.startsWith('@resvg/')) return true;
+				if (specifier.startsWith('.')) files.add(join(path, '..', specifier));
+			}
+		}
+		return false;
+	};
+	const entries = Object.entries(manifest.exports);
+	const reaching = (kinds: string[]) => entries.filter(([, { bun }]) => reaches(bun, kinds)).map(([name]) => name);
+	expect(reaching(['import-statement', 'dynamic-import', 'require-call'])).toEqual(['./label', './commands', './mcp']);
+	expect(reaching(['import-statement', 'require-call'])).toEqual([]);
+});
