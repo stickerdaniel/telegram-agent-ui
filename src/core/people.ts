@@ -45,10 +45,10 @@ export function waitingOf(question: Question): User[] {
 }
 
 export function picksOf(question: Question, labels: Pick<Labels, 'waiting'>): ShownPick[] {
-	if (!isShared(question)) return [];
+	const shared = isShared(question);
 	const picks = choicesOf(question).map((choice): ShownPick => {
 		const comment = plainText(choice.answer.comment ?? '');
-		return { by: chooserOf(choice), label: choice.answer.label, ...(comment !== '' ? { comment } : {}) };
+		return { ...(shared ? { by: chooserOf(choice) } : {}), user: choice.by.id, label: choice.answer.label, ...(comment !== '' ? { comment } : {}) };
 	});
-	return [...picks, ...waitingOf(question).map((person) => ({ by: nameOf(person), label: labels.waiting }))];
+	return shared ? [...picks, ...waitingOf(question).map((person) => ({ by: nameOf(person), user: person.id, label: labels.waiting }))] : picks;
 }

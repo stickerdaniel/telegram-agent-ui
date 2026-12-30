@@ -22,7 +22,7 @@ export type Answer = { kind: 'choice'; index: number; label: string; value?: str
 export type User = { id: number; name?: string };
 export type Vote = { by: User; answer: Extract<Answer, { kind: 'choice' }>; at: number };
 export type StoredVote = Vote & { seq?: number };
-export type ShownPick = { by: string; label: string; comment?: string };
+export type ShownPick = { by?: string; user?: number; label: string; comment?: string };
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 
 export type Question = {

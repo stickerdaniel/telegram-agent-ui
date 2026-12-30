@@ -476,3 +476,25 @@ test('a view with roles is refused before any upload when the host does not know
 	expect(await old.put({ view, media })).toMatchObject({ kind: 'ok' });
 	expect(requests.slice(1)).toEqual(['PUT /api/media', 'PUT /api/view']);
 });
+
+test('picks go to an older host as before, without user ids and without the picks that need them, and with them to a host that lists own', async () => {
+	const picks = [{ by: 'Dana', user: USER, label: 'Wide', comment: 'More air' }, { by: 'Eli', user: 112, label: 'Not yet' }];
+	const nameless = [{ user: USER, label: 'Wide' }];
+	const sentTo = async (formats: string[]) => {
+		const bodies: unknown[] = [];
+		const client = viewClient({
+			origin: ORIGIN,
+			uploadKey: UPLOAD_KEY,
+			fetch: async (request) => {
+				if (request.method === 'GET') return Response.json({ version: '0.3.0', formats });
+				bodies.push(await request.json());
+				return Response.json({});
+			},
+		});
+		for (const list of [picks, nameless]) expect(await client.context('v'.repeat(22), 'ask1', { markdown: 'Which?' }, undefined, list)).toEqual({ kind: 'ok' });
+		return bodies;
+	};
+	const body = { markdown: 'Which?' };
+	expect(await sentTo(['answers', 'picks'])).toEqual([{ body, picks: [{ by: 'Dana', label: 'Wide', comment: 'More air' }, { by: 'Eli', label: 'Not yet' }] }, body]);
+	expect(await sentTo(['answers', 'picks', 'own'])).toEqual([{ body, picks }, { body, picks: nameless }]);
+});

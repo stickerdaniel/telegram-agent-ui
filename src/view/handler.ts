@@ -2,7 +2,7 @@ import { askedOf } from '../core/asked.ts';
 import { isInt, isRecord } from '../core/check.ts';
 import { mergeLabels } from '../core/labels.ts';
 import { CHOICE_ID } from '../core/shape.ts';
-import type { ChoiceBinding, Labels, StoredChoice, User } from '../core/types.ts';
+import type { ChoiceBinding, Labels, ShownPick, StoredChoice, User } from '../core/types.ts';
 import { pageFiles } from '../secret/page.ts';
 import { SECRET_FORMAT, type SecretRelays, secretHost } from '../secret/host.ts';
 import { FRAME_PAGE, FRAME_POLICY } from './frame.ts';
@@ -117,6 +117,8 @@ function bounded<T>(promise: Promise<T>, ms: number, signal: AbortSignal): Promi
 	});
 }
 
+const picksFor = (viewer: User, picks: readonly ShownPick[]) => picks.flatMap(({ user, ...pick }) => (user === viewer.id ? [{ ...pick, own: true }] : pick.by === undefined ? [] : [pick]));
+
 const UPLOAD_LIMIT = VIEW_LIMITS.valueBytes;
 const CONTEXT_LIMIT = 256 * 1024;
 const OPTION = /^(?:[0-9]|[1-7][0-9])$/;
@@ -214,7 +216,8 @@ export function createViewHandler(config: ViewHandlerConfig): (request: Request)
 		const context = ref !== null ? await contextOf(id, ref, now) : undefined;
 		const expires = Math.min(now + MEDIA_URL_LIFE, record.expiresAt);
 		const media = await Promise.all(record.media.map(async (_entry, index) => `${url.origin}${await mediaPath(mediaKey, { id, generation: record.generation, index, expires })}`));
-		const shown = context ? { context: context.body, asked: await askedOf(context.body, context.choice?.options), ...(context.choice ? { choice: context.choice } : {}), ...(context.picks ? { picks: context.picks } : {}) } : {};
+		const picks = picksFor(user, context?.picks ?? []);
+		const shown = context ? { context: context.body, asked: await askedOf(context.body, context.choice?.options), ...(context.choice ? { choice: context.choice } : {}), ...(picks.length > 0 ? { picks } : {}) } : {};
 		return json({ view: record.view, ...shown, media, expiresAt: record.expiresAt, generation: record.generation });
 	}
 
@@ -294,7 +297,7 @@ export function createViewHandler(config: ViewHandlerConfig): (request: Request)
 		const body = wrapped ? value.body : value;
 		const choice = wrapped ? value.choice : undefined;
 		const picks = wrapped ? value.picks : undefined;
-		if (picks !== undefined && !isPicks(picks)) return refuse(400, 'picks is a list of { by, label, comment? }');
+		if (picks !== undefined && !isPicks(picks)) return refuse(400, 'picks is a list of { by, user?, label, comment? }, or { user, label, comment? } for a pick that only its user sees');
 		const problem = contextIssue(body);
 		if (problem !== undefined) return refuse(400, problem);
 		const record = await viewOf(id);

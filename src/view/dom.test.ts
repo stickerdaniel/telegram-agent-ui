@@ -677,3 +677,27 @@ test('a closed binding shows labels.closed and no choice actions', async () => {
 	expect(shown(shell.document)).toEqual([]);
 	expect(posts(shell.requests)).toEqual([]);
 });
+
+test('a closed question shows the viewer their own choice in place of the buttons and the others below it, also when it shows late', async () => {
+	const dana = { by: 'Dana', user: USER, label: 'Use mock', comment: 'Darker header' };
+	const eli = { by: 'Eli', user: 112, label: 'Keep notes', comment: 'Shorter' };
+	const nobody = { others: [] as string[], comment: [] as string[], list: [] as string[], chosen: [] as string[] };
+	const texts = (document: Window['document'], selector: string) => [...document.querySelectorAll(selector)].filter((node) => !node.closest('[hidden]')).map((node) => node.textContent);
+	const lines = ['Dana: Use mock with changes, “Darker header”', 'Eli: Keep notes with changes, “Shorter”'];
+	for (const hidden of [() => false, undefined]) {
+		for (const [picks, closed, seen] of [
+			[[dana, eli], true, { own: ['Your vote: Use mock with changes'], hint: null, ...nobody, comment: ['“Darker header”'], others: lines.slice(1), chosen: ['Mock'] }],
+			[[{ user: USER, label: 'Keep notes' }], true, { own: ['Your vote: Keep notes'], hint: null, ...nobody, chosen: ['Notes'] }],
+			[[{ ...dana, user: 113 }, eli], true, { own: [], hint: labels.closed, ...nobody, list: lines }],
+			[[{ user: 113, label: 'Keep notes' }], true, { own: [], hint: labels.closed, ...nobody }],
+			[[dana, eli], false, { own: [], hint: null, ...nobody, list: lines }],
+			[[{ user: USER, label: 'Keep notes' }], false, { own: [], hint: null, ...nobody }],
+		] as const) {
+			const { document } = await openShell(`/?v=${ID}&q=ask1&t=Mock`, hidden, { binding: { ...BINDING, closed }, picks });
+			await until(() => document.querySelector('.context') && document.querySelector('#actions'));
+			const chosen = [...document.querySelectorAll('#tabs [aria-description="Chosen"]')].map((node) => node.textContent);
+			expect({ own: texts(document, '.own'), hint: hintOf(document), comment: texts(document, '.comment'), others: texts(document, '.others p'), list: texts(document, '#picks p'), chosen }).toEqual(structuredClone(seen) as never);
+			expect(shown(document)).toEqual(closed ? [] : ['Choose Use mock', 'Use mock with changes']);
+		}
+	}
+});

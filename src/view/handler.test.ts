@@ -122,11 +122,11 @@ async function expectPlaceholder(response: Response) {
 	expect(await response.text()).toBe(PLACEHOLDER_SVG);
 }
 
-test('GET /api/version names this version, the view formats, answers, roles, start and picks, with the headers of every answer', async () => {
+test('GET /api/version names this version, the view formats, answers, roles, start, picks and own, with the headers of every answer', async () => {
 	const at = host();
 	const response = await at.handle(raw('GET /api/version HTTP/1.1\nHost: views.example.com'));
 	expect(response.status).toBe(200);
-	expect(await response.json()).toEqual({ version: VERSION, formats: [1, 'answers', 'roles', 'start', 'picks'] });
+	expect(await response.json()).toEqual({ version: VERSION, formats: [1, 'answers', 'roles', 'start', 'picks', 'own'] });
 	const manifest: unknown = JSON.parse(readFileSync(join(import.meta.dir, '..', '..', 'package.json'), 'utf8'));
 	expect(VERSION).toBe((manifest as { version: string }).version);
 	for (const answer of [response, await at.handle(raw('GET /nothing HTTP/1.1\nHost: views.example.com'))]) {
@@ -788,7 +788,26 @@ test('a context carries who chose to the opened view, and a pick of another shap
 	const picks = [{ by: 'Dana', label: 'Compact' }, { by: '<b>Eli</b>', label: 'Wide', comment: 'More air' }];
 	expect((await putContext(at, 'ask1', { body: { markdown: 'Which?' }, picks })).status).toBe(200);
 	expect(await open(at, `v=${ID}&q=ask1`)).toMatchObject({ context: { markdown: 'Which?' }, picks });
-	for (const wrong of [{}, [{ by: 'Dana' }], [{ by: 112, label: 'Wide' }], [{ by: 'Dana', label: 'Wide', counts: true }], [{ by: 'Dana', label: 'Wide', comment: 'x'.repeat(2001) }], [{ by: 'Dana', label: 'Wide', id: 111 }]]) {
+	for (const wrong of [{}, [{ by: 'Dana' }], [{ by: 112, label: 'Wide' }], [{ by: 'Dana', label: 'Wide', counts: true }], [{ by: 'Dana', label: 'Wide', comment: 'x'.repeat(2001) }], [{ by: 'Dana', label: 'Wide', id: 111 }], [{ label: 'Wide' }], [{ by: 'Dana', label: 'Wide', user: '111' }]]) {
 		expect((await putContext(at, 'ask1', { body: { markdown: 'Which?' }, picks: wrong })).status).toBe(400);
 	}
+});
+
+test('each viewer gets their own pick marked, a pick without a name reaches its user alone, and no answer names a user id', async () => {
+	const people = { dana: 55_501_117, eli: 55_501_118, stranger: 55_501_119 };
+	const at = host({ allowedUsers: Object.values(people) });
+	await publish(at);
+	const opened = async (picks: unknown) => {
+		expect((await putContext(at, 'ask1', { body: { markdown: 'Which?' }, picks })).status).toBe(200);
+		const seen: unknown[] = [];
+		for (const userId of Object.values(people)) {
+			const text = await (await getView(at, `v=${ID}&q=ask1`, await launch({ userId }))).text();
+			for (const id of Object.values(people)) expect(text).not.toContain(String(id));
+			seen.push((JSON.parse(text) as { picks?: unknown }).picks);
+		}
+		return seen;
+	};
+	const [dana, eli] = [{ by: 'Dana', label: 'Compact' }, { by: 'Eli', label: 'Wide', comment: 'More air' }];
+	expect(await opened([{ ...dana, user: people.dana }, { ...eli, user: people.eli }])).toEqual([[{ ...dana, own: true }, eli], [dana, { ...eli, own: true }], [dana, eli]]);
+	expect(await opened([{ label: 'Compact', user: people.dana }])).toEqual([[{ label: 'Compact', own: true }], undefined, undefined]);
 });

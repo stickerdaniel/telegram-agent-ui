@@ -61,8 +61,8 @@ async function group(io: Partial<ChatIO> = {}) {
 		delivered,
 		body: (at: Sent) => server.messages.get(at.message)?.rich_message,
 		toast: () => server.calls('answerCallbackQuery').at(-1)?.payload.text,
-		opened: async (ref: string) => {
-			const response = await handle(new Request(`${ORIGIN}/api/view?v=${put.id}&q=${ref}`, { headers: { Authorization: `tma ${await launch({ start: put.id })}` } }));
+		opened: async (ref: string, userId = DANA) => {
+			const response = await handle(new Request(`${ORIGIN}/api/view?v=${put.id}&q=${ref}`, { headers: { Authorization: `tma ${await launch({ start: put.id, userId })}` } }));
 			const json: unknown = await response.json();
 			return isRecord(json) ? json : {};
 		},
@@ -336,8 +336,21 @@ test('a private chat gets the question as it was written, and nobody is asked fo
 	expect(await g.pick('own', 1, 1, { comment: 'More air' })).toBe(200);
 	expect(g.body(asked)).toEqual(QUESTION);
 	expect(g.buttons(asked)).toMatchObject([{ text: '✓ Wide', style: 'success' }]);
-	expect(await g.opened('own')).not.toHaveProperty('picks');
+	expect((await g.opened('own')).picks).toEqual([{ label: 'Wide', comment: 'More air', own: true }]);
+	expect(await g.opened('own', ELI)).not.toHaveProperty('picks');
 	expect(g.server.calls('getChatMember')).toEqual([]);
+});
+
+test('each person of a group finds their own choice marked in the closed question', async () => {
+	const g = await group();
+	named(g);
+	await g.chat.send(choice(QUESTION, OPTIONS, { view: g.view, in: 'view' }), { ref: 'look' });
+	await g.pick('look', 1, 1, { comment: 'More air' });
+	await g.pick('look', 0, 2, { userId: ELI, name: 'Eli' });
+	expect(await g.chat.close('look', { markdown: 'Wide ships.' })).toMatchObject({ kind: 'ok' });
+	const [dana, eli] = [{ by: 'Dana S', label: 'Wide', comment: 'More air' }, { by: 'Eli S', label: 'Compact' }];
+	expect(await g.opened('look')).toMatchObject({ choice: { closed: true }, picks: [{ ...dana, own: true }, eli] });
+	expect((await g.opened('look', ELI)).picks).toEqual([dana, { ...eli, own: true }]);
 });
 
 test('names, labels and comments stay plain text in every form of a message and in the view', async () => {
@@ -493,12 +506,12 @@ test('an entered choice shows in the view with its mark and its comment until th
 	expect(await g.chat.pick('seen', { label: 'Wide', user: ELI, comment: 'Cleaner' })).toMatchObject({ kind: 'ok', status: 'answered' });
 	expect((await g.opened('seen')).picks).toEqual([
 		{ by: 'Eli 💬', label: 'Wide', comment: 'Cleaner' },
-		{ by: 'Dana', label: 'Not yet' },
+		{ by: 'Dana', label: 'Not yet', own: true },
 	]);
 	await g.pick('seen', 1, 1, { userId: ELI, name: 'Eli', comment: 'Cleaner' });
 	expect((await g.opened('seen')).picks).toEqual([
 		{ by: 'Eli S', label: 'Wide', comment: 'Cleaner' },
-		{ by: 'Dana', label: 'Not yet' },
+		{ by: 'Dana', label: 'Not yet', own: true },
 	]);
 	await g.chat.pick('seen', { label: 'Wide', user: DANA });
 	await g.chat.close('seen', { markdown: 'Wide ships.' });

@@ -66,8 +66,8 @@ async function world(storage: Parameters<typeof memoryStorage>[0] = {}) {
 			),
 		post: async (ref: string, n: number, c: string, opened: { userId?: number; authDate?: number } = {}, comment?: string) =>
 			handle(new Request(`${ORIGIN}/api/answer?v=${put.id}&q=${ref}&n=${n}&c=${c}`, { method: 'POST', headers: { Authorization: `tma ${await launch(opened)}` }, ...(comment !== undefined ? { body: comment } : {}) })),
-		opened: async (ref: string): Promise<Record<string, unknown>> => {
-			const response = await handle(new Request(`${ORIGIN}/api/view?v=${put.id}&q=${ref}`, { headers: { Authorization: `tma ${await launch()}` } }));
+		opened: async (ref: string, userId = USER): Promise<Record<string, unknown>> => {
+			const response = await handle(new Request(`${ORIGIN}/api/view?v=${put.id}&q=${ref}`, { headers: { Authorization: `tma ${await launch({ userId })}` } }));
 			const json: unknown = await response.json();
 			return isRecord(json) ? json : {};
 		},
@@ -362,6 +362,17 @@ async function expectClosedOnHost(w: Awaited<ReturnType<typeof world>>, ref: str
 	expect(w.memory.writes, ref).toHaveLength(writes);
 	expect(w.choiceKeys().filter((key) => key.includes(`:${ref}:`)), ref).toEqual([]);
 }
+
+test('in a private chat a closed question brings the choice of the person back to them alone', async () => {
+	const w = await world();
+	await w.chat.send(w.spec(), { ref: 'layout' });
+	expect((await w.post('layout', 1, cid(1), {}, 'More air')).status).toBe(200);
+	await w.pass();
+	await w.chat.close('layout');
+	expect(await w.opened('layout')).toMatchObject({ choice: { closed: true }, picks: [{ label: 'B: Wide', comment: 'More air', own: true }] });
+	expect(await w.opened('layout', 112)).toMatchObject({ choice: { closed: true } });
+	expect(await w.opened('layout', 112)).not.toHaveProperty('picks');
+});
 
 test('a close whose edit Telegram refuses still closes the binding on the host', async () => {
 	const w = await world();

@@ -6,8 +6,9 @@ import { CHOICE_LIMITS } from './stored.ts';
 import type { CssVars } from './theme.ts';
 
 export const LATE_KEY = { window: 10_000, pause: 1_000 } as const;
-export const CHOSEN_CLOSE = 1_500;
+export const STORED = { slide: 200, morph: 240, close: 160, left: 1_500 } as const;
 export const AWAY = 1_000;
+const CHECK = 16;
 export const REQUEST = { shown: 300, deadline: 20_000 } as const;
 const LONGEST_TIMER = 2 ** 31 - 1;
 
@@ -80,13 +81,15 @@ sub, sup { line-height: 0; }
 .context > :first-child { margin-top: 0; }
 .context > :last-child { margin-bottom: 0; }
 .context .plain { white-space: pre-wrap; }
-#tabs { --tab-inset: 12px; flex: none; display: flex; gap: 6px; padding: var(--tab-inset); scroll-padding-inline: var(--tab-inset); overflow-x: auto; scrollbar-width: none; }
+#tabs { --tab-inset: 12px; container-type: inline-size; flex: none; display: flex; gap: 6px; padding: var(--tab-inset); scroll-padding-inline: var(--tab-inset); overflow-x: auto; scrollbar-width: none; }
 #tabs::-webkit-scrollbar { display: none; }
 #tabs button { flex: none; display: inline-flex; align-items: center; gap: 8px; min-width: 40px; min-height: 40px; padding: 0 16px; justify-content: center; border: 0; border-radius: 20px; background: transparent; color: var(--foreground); font: 500 15px/1 system-ui, -apple-system, sans-serif; cursor: pointer; }
 #tabs button[aria-selected="true"] { background: var(--choice-open); }
 #tabs button[aria-selected="true"][data-chosen] { background: var(--choice-success); color: var(--choice-on-success); }
 #tabs button[data-chosen]::after { content: ''; flex: none; width: 8px; height: 4px; border: solid var(--choice-success); border-width: 0 0 2px 2px; transform: translateY(-1px) rotate(-45deg); }
 #tabs button[aria-selected="true"][data-chosen]::after { border-color: var(--choice-on-success); }
+#tabs button[data-chosen] { max-width: 100cqw; }
+#tabs button[data-chosen] span { min-width: 0; padding-block: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #tabs b { flex: none; min-width: 24px; height: 24px; display: grid; place-items: center; border-radius: 50%; background: var(--choice-neutral); color: var(--foreground); font-size: 14px; font-weight: 700; }
 #tabs button[data-recommended] b { background: var(--choice-primary); color: var(--choice-on-primary); }
 #tabs button.lead { padding-inline-start: 8px; }
@@ -155,7 +158,27 @@ summary { cursor: pointer; }
 .action-row .confirm { background: var(--choice-success); color: var(--choice-on-success); }
 .action-row button:disabled { opacity: .55; cursor: default; }
 #actions textarea { box-sizing: border-box; width: 100%; min-height: 72px; margin-bottom: 8px; padding: 8px 10px; border: 1px solid var(--input); border-radius: 12px; background: var(--secondary); color: var(--foreground); font: inherit; resize: vertical; }
+#actions p { margin: 0; overflow-wrap: anywhere; }
+.own { position: relative; z-index: 1; display: flex; align-items: center; justify-content: center; gap: 11px; box-sizing: border-box; min-height: 44px; padding: 8px 20px; border-radius: 22px; background: color-mix(in srgb, var(--choice-success) 34%, var(--background)); font: 600 15px/1.2 system-ui, -apple-system, sans-serif; }
+.own::before { content: ''; flex: none; width: 10px; height: 5px; border: solid var(--choice-success); border-width: 0 0 2.5px 2.5px; transform: translateY(-2px) rotate(-45deg); }
+.said { max-height: min(30vh, 240px); margin-top: 10px; padding: 0 4px; overflow-y: auto; font-size: 15px; line-height: 20px; }
+.said.scrolls { -webkit-mask: linear-gradient(#000 calc(100% - 36px), transparent); mask: linear-gradient(#000 calc(100% - 36px), transparent); }
+.said.scrolls::after { content: ''; display: block; height: 28px; }
+.others { color: color-mix(in srgb, var(--foreground) 64%, transparent); font-size: 14px; }
+#actions .comment + .others { margin-top: 8px; }
+#actions .others p + p { margin-top: 4px; }
+@media (prefers-reduced-motion: no-preference) {
+	.action-row button { transition: transform ${STORED.slide}ms cubic-bezier(0.23, 1, 0.32, 1), opacity ${STORED.slide / 2}ms ease; }
+	.sending .confirm { position: relative; z-index: 1; transform: translateX(var(--slide)); }
+	.sending .action-row .confirm { opacity: 1; background: color-mix(in srgb, var(--choice-success) 55%, var(--background)); color: color-mix(in srgb, var(--choice-on-success) 70%, transparent); }
+	#actions.sending .action-row button:not(.confirm) { opacity: 0; }
+}
 .beside #actions { position: relative; padding: 0; }
+.beside #actions .own { position: absolute; right: 12px; bottom: calc(100% + 10px); max-width: calc(100% - var(--tabs) - 48px); }
+.beside .own span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.beside .said { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, auto); column-gap: 40px; margin: 0; padding: 0 16px 12px; }
+.beside .said .comment { max-width: 760px; }
+.beside #actions .others { grid-column: 2; max-width: 340px; margin: 0; }
 .beside #actions > .action-row { position: absolute; right: 12px; bottom: 10px; }
 .beside #actions > .action-row button { flex: none; padding: 8px 20px; white-space: nowrap; }
 .beside #actions > .action-row button:first-child { min-width: var(--pick); }
@@ -180,7 +203,7 @@ summary { cursor: pointer; }
 
 export const SHELL_LIB = String.raw`
 var RETRY = { window: ${LATE_KEY.window}, pause: ${LATE_KEY.pause} };
-var CLOSE_DELAY = ${CHOSEN_CLOSE};
+var STORED = ${JSON.stringify(STORED)};
 var PLACEHOLDER = 'data:image/svg+xml,' + encodeURIComponent(${JSON.stringify(PLACEHOLDER_SVG)});
 var BRIDGE = ${JSON.stringify(PAGE_BRIDGE)};
 var BRIDGE_HASH = '${PAGE_BRIDGE_HASH}';
@@ -879,6 +902,7 @@ var root = document.documentElement;
 var view = document.getElementById('view');
 var SANDBOX = '${PAGE_SANDBOX}';
 var AWAY = ${AWAY};
+var CHECK = ${CHECK};
 var REQUEST = { shown: ${REQUEST.shown}, deadline: ${REQUEST.deadline} };
 var MEDIA_LIFE = ${MEDIA_URL_LIFE};
 var VARS = ${JSON.stringify(THEME_VARIABLES)};
@@ -928,9 +952,10 @@ var probes = {};
 // What each Try again button of a failed load runs, by the place it stands at.
 var failures = new Map();
 // The generation the host served, its mark of the question shown, the tabs, their letters and the open one, the binding of the question once visible, and the state of a choice:
-// sending while the host has not answered, done once it stored one, refused with the reason once the
-// question takes no more, unsent while the last tap has no answer, and the option, comment and
-// choice id of that tap, which the same choice sends again.
+// sending while the host has not answered, refused with the reason once the question takes no more,
+// unsent while the last tap has no answer, and the option, comment and choice id of that tap, which
+// the same choice sends again. picks are the choices the host named, and vote is the viewer's own
+// once the host stored it here or the question is closed: its row stands in place of the buttons.
 var generation = '';
 var asked = '';
 var tabs = [];
@@ -938,10 +963,11 @@ var letters = [];
 var current = 0;
 var binding = null;
 var sending = false;
-var done = false;
 var refused = '';
 var unsent = false;
 var pending = null;
+var picks = [];
+var vote = null;
 // The comment field of each option that got one, by option index, and whether its form is open.
 var drafts = {};
 var hint = null;
@@ -949,6 +975,7 @@ var notice = null;
 var notices = {};
 var actions = null;
 var seen = { width: 0, height: 0 };
+var still = window.matchMedia('(prefers-reduced-motion: reduce)');
 
 function element(tag, className, text) {
 	var node = document.createElement(tag);
@@ -996,22 +1023,62 @@ function say(text, button) {
 	if (button) hint.append(button);
 	hint.hidden = !text;
 }
-function showPicks(list) {
-	if (!list) return;
+// Takes over the question of an answer: its binding, its mark, who chose, and the viewer's own
+// choice if the question is closed.
+function takeQuestion(answer) {
+	binding = answer.choice || null;
+	asked = answer.asked;
+	picks = answer.picks || [];
+	vote = (binding && binding.closed && picks.find(function (pick) { return pick.own && votedOption(pick); })) || null;
+}
+function votedOption(pick) {
+	return binding.options.find(function (option) { return option.label === pick.label; });
+}
+function showQuestion() {
+	say(binding && binding.closed && !vote ? labels.closed : '');
+	if (vote) return markChosen(tabOf(votedOption(vote)));
+	var lines = pickLines(picks);
+	if (lines.length === 0) return;
 	var section = element('section');
 	section.id = 'picks';
-	section.append.apply(section, list.map(function (pick) {
-		var line = element('p');
-		line.append(element('b', '', pick.by), ': ' + (pick.comment ? named(labels.chooseChanged, pick.label) + ', \u201c' + pick.comment + '\u201d' : pick.label));
-		return line;
-	}));
+	section.append.apply(section, lines);
 	hint.before(section);
+}
+function choiceName(pick) {
+	return pick.comment ? named(labels.chooseChanged, pick.label) : pick.label;
+}
+// One line for each choice with a name. One without shows only as the viewer's own.
+function pickLines(list) {
+	return list.filter(function (pick) { return pick.by !== undefined; }).map(function (pick) {
+		var line = element('p');
+		line.append(element('b', '', pick.by), ': ' + choiceName(pick) + (pick.comment ? ', \u201c' + pick.comment + '\u201d' : ''));
+		return line;
+	});
+}
+function tabOf(option) {
+	return tabs.findIndex(function (tab) { return tab.label === option.tab; });
+}
+function tabButtons() {
+	return Array.from(document.querySelectorAll('#tabs [role="tab"]'));
+}
+// Puts the check of the choice on this tab alone. The check makes the tab wider, so the open tab
+// comes back into sight.
+function markChosen(index) {
+	tabButtons().forEach(function (button, position) {
+		button.toggleAttribute('data-chosen', position === index);
+		var status = [];
+		if (button.hasAttribute('data-recommended')) status.push(labels.viewRecommended);
+		if (position === index) status.push(labels.viewSelected);
+		if (status.length) button.setAttribute('aria-description', status.join(', '));
+		else button.removeAttribute('aria-description');
+		if (position === current) button.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+	});
 }
 function openOption() {
 	return binding && tabs[current] ? boundOption(binding, tabs[current].label) : null;
 }
 function nameOf(option) {
-	return letters[tabs.findIndex(function (tab) { return tab.label === option.tab; })] || option.label;
+	return letters[tabOf(option)] || option.label;
 }
 function bottom() {
 	if (expired) return;
@@ -1036,12 +1103,14 @@ function arrange() {
 	seen.height = Math.max(seen.height, window.innerHeight);
 	if (expired || !actions) return;
 	var beside = seen.height <= seen.width && actions.room <= document.getElementById('stage').clientWidth;
-	if (beside === view.classList.contains('beside')) return;
-	var held = document.activeElement;
-	view.classList.toggle('beside', beside);
-	if (beside) document.getElementById('tabs').after(actions.node, hint);
-	else view.append(hint, actions.node);
-	if (held !== document.activeElement) held.focus({ preventScroll: true });
+	if (beside !== view.classList.contains('beside')) {
+		var held = document.activeElement;
+		view.classList.toggle('beside', beside);
+		if (beside) document.getElementById('tabs').after(actions.node, hint);
+		else view.append(hint, actions.node);
+		if (held !== document.activeElement) held.focus({ preventScroll: true });
+	}
+	actions.fit();
 }
 function forget() {
 	if (unsent) say('');
@@ -1053,13 +1122,12 @@ function placed(label, slot, value) {
 function named(label, name) {
 	return placed(label, '{option}', name);
 }
-// Posts the choice of option with the launch data. A 2xx means the host stored it: the shell
-// says so and closes. Old launch data, a closed question and a view that is gone or was
-// replaced end the choice and keep its comment in sight; any other failure keeps the view open
-// for another tap, which sends the same choice id.
+// Posts the choice of option with the launch data. A 2xx means the host stored it: the button turns
+// into the row of the choice, and the view closes while it does. Old launch data, a closed question
+// and a view that is gone or was replaced end the choice and keep its comment in sight; any other
+// failure keeps the view open for another tap, which sends the same choice id.
 function choose(option, comment) {
 	if (sending) return;
-	var desk = binding.desk;
 	if (!pending || pending.index !== option.index || pending.comment !== comment) pending = { index: option.index, comment: comment, id: choiceId(crypto.getRandomValues(new Uint8Array(16))) };
 	sending = true;
 	forget();
@@ -1068,19 +1136,17 @@ function choose(option, comment) {
 	io.fetch(url, { method: 'POST', headers: { Authorization: 'tma ' + initData }, body: comment }).then(function (response) {
 		sending = false;
 		if (response.ok) {
-			done = true;
-			if (desk) {
+			if (binding.desk) {
 				var answeredUrl = new URL(location.href);
 				if (!answeredUrl.searchParams.has('r')) answeredUrl.searchParams.set('r', '');
-				var letter = letters[tabs.findIndex(function (tab) { return tab.label === option.tab; })];
+				var letter = letters[tabOf(option)];
 				answeredUrl.searchParams.set('c', letter ? letter + ': ' + option.tab : option.tab);
 				history.replaceState(null, '', answeredUrl.href);
-				app.close();
-				return;
 			}
-			say(labels.chosen);
-			bottom();
-			setTimeout(function () { app.close(); }, CLOSE_DELAY);
+			vote = { label: option.label, comment: comment && comment.replace(/\s+/g, ' ') };
+			setTimeout(function () { app.close(); }, STORED.close);
+			setTimeout(function () { say(labels.chosen); }, STORED.left);
+			if (!expired) actions.morph(tabOf(option));
 			return;
 		}
 		refused = { 400: labels.viewChanged, 401: labels.viewExpired, 404: labels.viewGone, 409: labels.viewChanged, 410: labels.closed }[response.status] || '';
@@ -1103,6 +1169,8 @@ function choiceActions() {
 	var submit = element('button', 'confirm');
 	var cancel = element('button', '', labels.cancel);
 	var fields = element('div', 'action-row');
+	var own = element('p', 'own');
+	var said = element('div', 'said');
 	var active = null;
 	var draft = null;
 	pick.type = change.type = cancel.type = 'button';
@@ -1110,9 +1178,10 @@ function choiceActions() {
 	row.append(pick, change);
 	fields.append(submit, cancel);
 	form.append(fields);
-	bar.append(row, form);
-	// The width the tab row needs for all its tabs and, 24 px apart, each button at its longest text, so
-	// neither a tab nor Sending changes the place or the size of a button. Endless without a tab row.
+	bar.append(row, form, own, said);
+	// The width the tab row needs for all its tabs, the check of a choice and, 24 px apart, each button
+	// at its longest text, so neither a tab nor Sending changes the size of a button and a choice stays
+	// on its side of the page. Endless without a tab row.
 	function room() {
 		var list = document.querySelector('#tabs [role="tablist"]');
 		if (!list) return Infinity;
@@ -1123,7 +1192,9 @@ function choiceActions() {
 		gauge.children[1].textContent = names.map(named.bind(null, labels.chooseChanged)).join('\n');
 		view.append(gauge);
 		['--pick', '--change'].forEach(function (name, index) { bar.style.setProperty(name, gauge.children[index].getBoundingClientRect().width + 'px'); });
-		var width = list.getBoundingClientRect().width + 24 + gauge.getBoundingClientRect().width + 24;
+		var width = list.getBoundingClientRect().width + (list.querySelector('[data-chosen]') ? 0 : CHECK);
+		bar.style.setProperty('--tabs', width + 'px');
+		width += 24 + gauge.getBoundingClientRect().width + 24;
 		gauge.remove();
 		return width;
 	}
@@ -1144,10 +1215,12 @@ function choiceActions() {
 		bottom();
 	}
 	function update(option, live) {
+		own.hidden = said.hidden = !vote;
+		if (vote) return showVote();
 		active = option;
 		draft = option && draftOf(option);
 		var kept = !!draft && draft.field.value.trim() !== '';
-		bar.hidden = !option || done || !(live || kept);
+		bar.hidden = !option || !(live || kept);
 		view.classList.toggle('typing', !bar.hidden && live && draft.open);
 		if (bar.hidden) return;
 		if (draft.field.parentNode !== form) {
@@ -1165,6 +1238,70 @@ function choiceActions() {
 		pick.disabled = change.disabled = cancel.disabled = sending;
 		draft.field.readOnly = sending || !live;
 		submit.disabled = sending || !kept;
+		bar.classList.toggle('sending', sent);
+		fit();
+	}
+	function showVote() {
+		bar.hidden = false;
+		bar.classList.remove('sending');
+		view.classList.remove('typing');
+		row.hidden = form.hidden = true;
+		if (!own.firstChild) {
+			own.append(element('span', '', named(labels.voted, choiceName(vote))));
+			if (vote.comment) said.append(element('p', 'comment', '\u201c' + vote.comment + '\u201d'));
+			var others = element('div', 'others');
+			others.append.apply(others, pickLines(picks.filter(function (pick) { return !pick.own; })));
+			if (others.firstChild) said.append(others);
+		}
+		said.hidden = !said.firstChild;
+		fit();
+	}
+	// What the size of the window decides: how far the pressed button slides to the place of the row
+	// that follows it, the middle below the page and the right end beside the tabs, and the fade over
+	// a text that scrolls.
+	function fit() {
+		var pressed = form.hidden ? pick : submit;
+		var room = pressed.parentNode.offsetWidth - pressed.offsetWidth;
+		bar.style.setProperty('--slide', (view.classList.contains('beside') ? room : room / 2) + 'px');
+		said.classList.remove('scrolls');
+		said.classList.toggle('scrolls', said.scrollHeight > said.clientHeight + 1);
+	}
+	// Shows the stored choice and lets the pressed button turn into its row, from the place and size it
+	// has by now, while the tab at index takes the colour and the check. The view stands in its last
+	// state at once, and each part only plays its way there, once: first the row, then what it says.
+	function morph(index) {
+		var from = bar.classList.contains('sending') && (form.hidden ? pick : submit).getBoundingClientRect();
+		var before = tabButtons().map(lookOf);
+		var list = document.getElementById('picks');
+		if (list) list.remove();
+		bottom();
+		markChosen(index);
+		if (still.matches || !own.animate) return;
+		var glide = { duration: STORED.morph, easing: 'cubic-bezier(0.23, 1, 0.32, 1)' };
+		var late = { delay: STORED.morph / 4, duration: STORED.morph * 3 / 4, easing: 'ease-out', fill: 'backwards' };
+		var to = own.getBoundingClientRect();
+		if (from && from.width > 0) {
+			var x = (from.left + from.right - to.left - to.right) / 2;
+			var y = (from.top + from.bottom - to.top - to.bottom) / 2;
+			var inset = Math.max(0, (to.height - from.height) / 2) + 'px ' + Math.max(0, (to.width - from.width) / 2) + 'px';
+			own.animate([
+				{ transform: 'translate(' + x + 'px, ' + y + 'px)', clipPath: 'inset(' + inset + ' round 22px)', backgroundColor: 'color-mix(in srgb, var(--choice-success) 55%, var(--background))' },
+				{ transform: 'none', clipPath: 'inset(0px 0px round 22px)', backgroundColor: getComputedStyle(own).backgroundColor }
+			], glide);
+		}
+		[own.firstChild, said].forEach(function (part) { part.animate([{ opacity: 0 }, { opacity: 1 }], late); });
+		pop(own, '::before', 'translateY(-2px) rotate(-45deg)');
+		tabButtons().forEach(function (button, position) {
+			var after = lookOf(button);
+			button.animate([{ transform: 'translateX(' + (before[position].left - after.left) + 'px)', backgroundColor: before[position].color }, { transform: 'none', backgroundColor: after.color }], glide);
+			if (position === index) pop(button, '::after', 'translateY(-1px) rotate(-45deg)');
+		});
+	}
+	function lookOf(button) {
+		return { left: button.getBoundingClientRect().left, color: getComputedStyle(button).backgroundColor };
+	}
+	function pop(node, check, place) {
+		node.animate([{ transform: place + ' scale(0)' }, { transform: place + ' scale(1)' }], { delay: STORED.morph / 4, duration: STORED.morph * 3 / 4, easing: 'cubic-bezier(0.34, 1.56, 0.64, 1)', fill: 'backwards', pseudoElement: check });
 	}
 	pick.addEventListener('click', function () { choose(active); });
 	change.addEventListener('click', function () {
@@ -1181,7 +1318,7 @@ function choiceActions() {
 		event.preventDefault();
 		if (draft.field.value.trim()) choose(active, draft.field.value.trim());
 	});
-	return { node: bar, update: update, room: room() };
+	return { node: bar, update: update, fit: fit, morph: morph, room: room() };
 }
 
 function check() {
@@ -1204,7 +1341,7 @@ function keepDrafts() {
 	bar.id = 'actions';
 	Object.keys(drafts).forEach(function (index) {
 		var draft = drafts[index];
-		if (done || !draft.field.value.trim()) return;
+		if (vote || !draft.field.value.trim()) return;
 		draft.field.readOnly = true;
 		bar.append(element('p', 'hint', named(labels.chooseChanged, nameOf(draft.option))), draft.field);
 	});
@@ -1580,7 +1717,6 @@ function unfold(row, stage, nodes) {
 	box.tabIndex = -1;
 	box.setAttribute('aria-label', labels.question);
 	box.append(fold);
-	var still = window.matchMedia('(prefers-reduced-motion: reduce)');
 	var open = function () { return box.classList.contains('open'); };
 	// The links and sideways scrollers of the folded text take no focus, so Tab stays off the hidden
 	// part; focus inside it moves to the chevron.
@@ -1705,10 +1841,9 @@ function draw(answer) {
 	arm();
 	media = answer.media;
 	generation = answer.generation;
-	asked = answer.asked;
 	mediaUntil = Date.now() + MEDIA_LIFE;
 	tabs = answer.view.tabs;
-	binding = answer.choice || null;
+	takeQuestion(answer);
 	var parts = [];
 	if (answer.view.title) {
 		document.title = answer.view.title;
@@ -1720,7 +1855,8 @@ function draw(answer) {
 	letters = optionLetters(tabs);
 	var recommendation = roled ? tabs.findIndex(function (tab) { return tab.recommended === true; }) : legacyTab(tabs, recommended);
 	var selection = roled ? optionNamed(tabs, letters, chosen) : legacyTab(tabs, chosen);
-	var matched = roled || annotated ? [selection, named, recommendation] : [named, selection];
+	var mine = vote ? tabOf(votedOption(vote)) : -1;
+	var matched = roled || annotated ? [selection, named, mine, recommendation] : [named, selection, mine];
 	var initial = matched.find(function (index) { return index >= 0; });
 	current = initial === undefined ? 0 : initial;
 	var strip = element('div');
@@ -1759,16 +1895,7 @@ function draw(answer) {
 				button.append(element('b', '', letters[index]), ' ');
 			}
 			button.append(element('span', '', tab.label));
-			var status = [];
-			if (index === recommendation) {
-				button.setAttribute('data-recommended', '');
-				status.push(labels.viewRecommended);
-			}
-			if (index === selection) {
-				button.setAttribute('data-chosen', '');
-				status.push(labels.viewSelected);
-			}
-			if (status.length) button.setAttribute('aria-description', status.join(', '));
+			if (index === recommendation) button.setAttribute('data-recommended', '');
 			button.type = 'button';
 			button.setAttribute('role', 'tab');
 			button.addEventListener('click', function () { select(index); });
@@ -1791,11 +1918,11 @@ function draw(answer) {
 	stage.id = 'stage';
 	stage.append(strip, notice);
 	parts.push(stage, hint);
-	say(binding && binding.closed ? labels.closed : '');
 	view.replaceChildren.apply(view, parts);
+	markChosen(selection);
 	if (typeof ResizeObserver === 'function') new ResizeObserver(arrange).observe(stage);
 	else window.addEventListener('resize', arrange);
-	showPicks(answer.picks);
+	showQuestion();
 	if (answer.context) {
 		unfold(row, stage, contextNodes(answer.context));
 	} else if (legacyText) {
@@ -1811,10 +1938,8 @@ function draw(answer) {
 					askQuestion();
 				}));
 				unfold(row, stage, contextNodes(late.context));
-				binding = late.choice || null;
-				asked = late.asked;
-				showPicks(late.picks);
-				say(binding && binding.closed ? labels.closed : '');
+				takeQuestion(late);
+				showQuestion();
 				bottom();
 			});
 		};
@@ -1952,6 +2077,7 @@ export function shellPage(options: { labels: Labels; theme?: CssVars | undefined
 		changePrompt: labels.changePrompt,
 		cancel: labels.cancel,
 		chosen: labels.chosen,
+		voted: labels.voted,
 		closed: labels.closed,
 		question: labels.question,
 	};

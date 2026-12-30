@@ -5,7 +5,7 @@ import type { Body, ChoiceBinding, ShownPick, StoredView, StoredChoice, TabRole 
 
 export const VERSION = '0.3.0';
 export const VIEW_FORMATS: readonly number[] = [1];
-export const HOST_FORMATS: readonly (number | string)[] = [...VIEW_FORMATS, 'answers', 'roles', 'start', 'picks'];
+export const HOST_FORMATS: readonly (number | string)[] = [...VIEW_FORMATS, 'answers', 'roles', 'start', 'picks', 'own'];
 export const CHOICE_LIMITS = { perRef: 32, life: 86_400_000, deskIndex: 79, comment: LIMITS.comment } as const;
 
 const MIB = 1024 * 1024;
@@ -208,7 +208,13 @@ export const isBinding = (value: unknown, tabs: readonly string[]): value is Cho
 export const boundTabs = (value: unknown) => (isRecord(value) && arrayOf(isBound)(value.options) ? value.options.map((option) => option.tab) : []);
 
 const isPick = (value: unknown): value is ShownPick =>
-	isRecord(value) && Object.keys(value).every((key) => key === 'by' || key === 'label' || key === 'comment') && isString(value.by) && isString(value.label) && optional(isChoiceComment)(value.comment);
+	isRecord(value) &&
+	Object.keys(value).every((key) => key === 'by' || key === 'user' || key === 'label' || key === 'comment') &&
+	optional(isString)(value.by) &&
+	optional(isInt)(value.user) &&
+	(value.by !== undefined || value.user !== undefined) &&
+	isString(value.label) &&
+	optional(isChoiceComment)(value.comment);
 export const isPicks = arrayOf(isPick);
 
 export function parseContext(value: unknown): ContextRecord | undefined {
