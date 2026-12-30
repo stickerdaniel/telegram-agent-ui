@@ -1837,6 +1837,81 @@ document.getElementById('late').addEventListener('click', function (event) { eve
 			await retry(async () => expect(await lastState(tab)).toEqual(played));
 		});
 
+		const ELI = { by: 'Eli', user: 112, label: 'Cards', comment: 'Larger icons' };
+		const DANA = { by: 'Dana', user: USER, label: 'Banner', comment: 'Darker header' };
+		const answering = (tab: Page) =>
+			tab.evaluate(() => {
+				const seen = (query: string) => [...document.querySelectorAll(query)].filter((node) => node.getBoundingClientRect().width > 0);
+				return { chosen: seen('#tabs [data-chosen]').map((node) => node.textContent), others: seen('#picks p, .others p').map((node) => node.textContent), bar: seen('.own, #actions button, #actions .comment, #actions textarea').map((node) => (node instanceof HTMLTextAreaElement ? node.value : node.textContent)) };
+			});
+
+		test.each([PORTRAIT, PAD])('an open question at %p opens on the choice of the viewer and shows it where Choose stood, and another tab replaces it', async (viewport) => {
+			const { page: tab, views } = await open(CARDS, { ...asking, viewport, picks: [ELI, DANA], wanted: 'Links' });
+			await selected(tab, 'B Banner');
+			const others = ['Eli: Cards with changes, “Larger icons”'];
+			expect(await answering(tab)).toEqual({ chosen: ['B Banner'], others, bar: ['Your vote: B', 'B with changes', '“Darker header”'] });
+			const own = await boxOf(tab.locator('.own'));
+			await tab.getByRole('tab', { name: 'A Cards' }).click();
+			expect(await answering(tab)).toEqual({ chosen: ['B Banner'], others, bar: ['Choose A', 'A with changes'] });
+			const choose = await boxOf(tab.getByRole('button', { name: 'Choose A', exact: true }));
+			expect([own.left, own.right].map(Math.round)).toEqual([choose.left, choose.right].map(Math.round));
+			await tab.getByRole('button', { name: 'Choose A', exact: true }).click();
+			await tab.locator('.own', { hasText: 'Your vote: Cards' }).waitFor();
+			expect(await answering(tab)).toEqual({ chosen: ['A Cards'], others, bar: ['Your vote: Cards'] });
+			expect(await views.choices()).toMatchObject({ choices: [{ index: 0 }] });
+		});
+
+		test.each([
+			['B Banner', undefined],
+			['C Links', 'C Links'],
+		])('a question that shows late opens %s where the viewer chose Banner and opened %p before', async (shown, before) => {
+			const { page: tab, ask } = await open(CARDS, { ...asking, viewport: PORTRAIT, late: true, picks: [DANA] });
+			await selected(tab, 'A Cards');
+			if (before) await tab.getByRole('tab', { name: before }).click();
+			await ask();
+			await tab.locator('#tabs [data-chosen]', { hasText: 'Banner' }).waitFor();
+			await selected(tab, shown);
+			expect(await tab.locator('.own').isVisible()).toBe(!before);
+		});
+
+		test.each([
+			['Lighter header', 'Choose B with changes', 'Your vote: Banner with changes', ['“Lighter header”']],
+			['', 'Choose B', 'Your vote: Banner', []],
+		] as const)('the comment of the own choice opens for a change to %p, and a failure leaves the choice as it was', async (text, submit, vote, said) => {
+			let failing = true;
+			const { page: tab, views } = await open(CARDS, { ...asking, viewport: PORTRAIT, picks: [DANA], serve: async (url, route) => failing && url.pathname === '/api/answer' && route.fulfill({ status: 503, body: '{}' }).then(() => true) });
+			const change = tab.getByRole('button', { name: 'B with changes', exact: true });
+			await change.click();
+			expect(await answering(tab)).toEqual({ chosen: ['B Banner'], others: [], bar: ['Darker header', 'Choose B with changes', 'Cancel'] });
+			expect(await tab.getByRole('button', { name: 'Choose B with changes', exact: true }).isDisabled()).toBe(true);
+			await tab.getByRole('textbox').fill(text);
+			await tab.getByRole('button', { name: submit, exact: true }).click();
+			await tab.getByText('Your answer may not have arrived.').waitFor();
+			await tab.getByRole('button', { name: 'Cancel', exact: true }).click();
+			expect(await answering(tab)).toEqual({ chosen: ['B Banner'], others: [], bar: ['Your vote: B', 'B with changes', '“Darker header”'] });
+			failing = false;
+			await change.click();
+			expect(await tab.getByRole('textbox').inputValue()).toBe(text);
+			await tab.getByRole('button', { name: submit, exact: true }).click();
+			await tab.locator('.own', { hasText: vote }).waitFor();
+			expect(await answering(tab)).toEqual({ chosen: ['B Banner'], others: [], bar: [vote, ...said] });
+			const taken = await views.choices();
+			expect(taken.kind === 'ok' && taken.choices.map(({ index, comment }) => [index, comment ?? ''])).toEqual([[1, text]]);
+		});
+
+		test.each([
+			['Darker header', []],
+			['Lighter header', ['Lighter header']],
+		] as const)('a view that expires over the comment %p of an own choice keeps it only if it is new', async (text, kept) => {
+			const { page: tab } = await open(CARDS, { ...asking, viewport: PORTRAIT, clock: 'runs', picks: [DANA] });
+			await tab.getByRole('button', { name: 'B with changes', exact: true }).click();
+			await tab.getByRole('textbox').fill(text);
+			await tab.clock.setSystemTime(Date.now() + 2 * 86_400_000);
+			await tab.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+			await tab.getByText('This view expired.').waitFor();
+			expect((await answering(tab)).bar).toEqual([...kept]);
+		});
+
 		test.each([
 			['while a comparison is open shows its row in place at once and closes the view', false],
 			['after the view expired closes the view', true],

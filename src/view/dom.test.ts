@@ -678,10 +678,10 @@ test('a closed binding shows labels.closed and no choice actions', async () => {
 	expect(posts(shell.requests)).toEqual([]);
 });
 
-test('a closed question shows the viewer their own choice in place of the buttons and the others below it, also when it shows late', async () => {
+test('a question shows the viewer their own choice in place of Choose, once closed in place of both buttons, and the others below it, also when it shows late', async () => {
 	const dana = { by: 'Dana', user: USER, label: 'Use mock', comment: 'Darker header' };
 	const eli = { by: 'Eli', user: 112, label: 'Keep notes', comment: 'Shorter' };
-	const nobody = { others: [] as string[], comment: [] as string[], list: [] as string[], chosen: [] as string[] };
+	const nobody = { others: [] as string[], comment: [] as string[], list: [] as string[], chosen: [] as string[], buttons: [] as string[] };
 	const texts = (document: Window['document'], selector: string) => [...document.querySelectorAll(selector)].filter((node) => !node.closest('[hidden]')).map((node) => node.textContent);
 	const lines = ['Dana: Use mock with changes, “Darker header”', 'Eli: Keep notes with changes, “Shorter”'];
 	for (const hidden of [() => false, undefined]) {
@@ -690,14 +690,14 @@ test('a closed question shows the viewer their own choice in place of the button
 			[[{ user: USER, label: 'Keep notes' }], true, { own: ['Your vote: Keep notes'], hint: null, ...nobody, chosen: ['Notes'] }],
 			[[{ ...dana, user: 113 }, eli], true, { own: [], hint: labels.closed, ...nobody, list: lines }],
 			[[{ user: 113, label: 'Keep notes' }], true, { own: [], hint: labels.closed, ...nobody }],
-			[[dana, eli], false, { own: [], hint: null, ...nobody, list: lines }],
-			[[{ user: USER, label: 'Keep notes' }], false, { own: [], hint: null, ...nobody }],
+			[[dana, eli], false, { own: ['Your vote: Use mock'], hint: null, ...nobody, comment: ['“Darker header”'], list: lines.slice(1), chosen: ['Mock'], buttons: ['Use mock with changes'] }],
+			[[{ user: USER, label: 'Keep notes' }], false, { own: ['Your vote: Keep notes'], hint: null, ...nobody, chosen: ['Notes'], buttons: ['Keep notes with changes'] }],
+			[[{ ...dana, user: 113 }, eli], false, { own: [], hint: null, ...nobody, list: lines, buttons: ['Choose Use mock', 'Use mock with changes'] }],
 		] as const) {
 			const { document } = await openShell(`/?v=${ID}&q=ask1&t=Mock`, hidden, { binding: { ...BINDING, closed }, picks });
 			await until(() => document.querySelector('.context') && document.querySelector('#actions'));
 			const chosen = [...document.querySelectorAll('#tabs [aria-description="Chosen"]')].map((node) => node.textContent);
-			expect({ own: texts(document, '.own'), hint: hintOf(document), comment: texts(document, '.comment'), others: texts(document, '.others p'), list: texts(document, '#picks p'), chosen }).toEqual(structuredClone(seen) as never);
-			expect(shown(document)).toEqual(closed ? [] : ['Choose Use mock', 'Use mock with changes']);
+			expect({ own: texts(document, '.own'), hint: hintOf(document), comment: texts(document, '.comment'), others: texts(document, '.others p'), list: texts(document, '#picks p'), chosen, buttons: shown(document) }).toEqual(structuredClone(seen) as never);
 		}
 	}
 });
