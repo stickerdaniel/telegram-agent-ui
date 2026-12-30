@@ -80,7 +80,7 @@ test('a question from a repository and from its worktree lands in the group of t
 	expect(await at.run(at.shop, ['edit', '--ref', 'web', '-'], 'Merge it now?')).toMatchObject({ code: 0 });
 	expect(at.server.messages.get(1001, GROUP)?.rich_message).toMatchObject({ markdown: 'Merge it now?' });
 	expect(await at.run(at.plain, ['close', 'web', '-'], 'Merged.')).toMatchObject({ code: 0, out: { status: 'closed', sent: { chat: GROUP, message: 1001 } } });
-	expect(at.server.messages.get(1001, GROUP)?.reply_markup).toBeUndefined();
+	expect(at.server.messages.get(1001, GROUP)?.reply_markup).toMatchObject({ inline_keyboard: [[{ text: '✓ Wait' }]] });
 	expect(at.server.messages.get(1001, HOME)?.reply_markup).toBeDefined();
 	expect(await at.run(at.web, ['close', 'plain'])).toMatchObject({ code: 0, out: { sent: { chat: HOME, message: 1002 } } });
 	expect(await at.run(at.shop, ['close', 'shop', '-'], 'Ask @stranger.')).toMatchObject({ code: 0 });
