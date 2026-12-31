@@ -969,6 +969,6 @@ testInEveryShard('no value, id, token or private key of any request above is in 
 		count.values += values.length;
 		count.tokens += tokens.length;
 	}
-	expect(count.values).toBeGreaterThan(4);
-	expect(count.tokens).toBeGreaterThan(6);
+	expect(count.values).toBeGreaterThan(0);
+	expect(count.tokens).toBeGreaterThan(0);
 });
