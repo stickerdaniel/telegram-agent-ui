@@ -123,7 +123,7 @@
 	"scripts": {
 		"build": "tsc -p tsconfig.build.json",
 		"test": "bun test",
-		"test:browser": "bun test ./src/view/shell.browser.ts ./src/secret/form.browser.ts",
+		"test:browser": "bun scripts/test-browser.ts",
 		"test:node": "rm -rf dist && tsc -p tsconfig.build.json && ${NODE:-node} scripts/node-entries.mjs && SECRET_NODE=${NODE:-node} bun test src/secret/command.test.ts",
 		"check": "tsc --noEmit && tsc --noEmit -p tsconfig.browser.json"
 	},

@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test';
+import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test as testInEveryShard } from 'bun:test';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { type Browser, type BrowserContextOptions, chromium, type Page, webkit } from 'playwright-core';
 import { defaultLabels } from '../core/types.ts';
 import { ID, launchKey, ORIGIN, UPLOAD_KEY } from '../view/fixtures.ts';
+import { test } from '../view/shard.browser.ts';
 import { holds, newSid, pageOf, SPEC, until, viewWorker } from './fixtures.ts';
 import { newForm, type SecretForm, type SecretSpec } from './form.ts';
 import { registerForm } from './link.ts';
@@ -954,7 +955,7 @@ describe('the page', () => {
 	});
 });
 
-test('no value, id, token or private key of any request above is in an output, a file, an argument list, a request to Telegram, a log or the storage of the relay', async () => {
+testInEveryShard('no value, id, token or private key of any request above is in an output, a file, an argument list, a request to Telegram, a log or the storage of the relay', async () => {
 	await worker.stop();
 	const stored = Buffer.concat([...worker.stored(), Buffer.from(worker.log())]);
 	const texts = requests.flatMap(({ at }) => [...at.outputs, ...at.lists, ...at.server.received.map(({ payload }) => JSON.stringify(payload))]);
