@@ -831,6 +831,11 @@ describe('the page', () => {
 				});
 		});
 
+	async function seenSoon(page: Page, selector: string) {
+		for (let tries = 0; tries < 50 && !(await seen(page, selector)).every(Boolean); tries++) await page.waitForTimeout(100);
+		return seen(page, selector);
+	}
+
 	async function raiseKeyboard(page: Page, how: 'shrinks' | 'covers', width: number, room: number) {
 		if (how === 'shrinks') return page.setViewportSize({ width, height: room });
 		await page.evaluate((height) => {
@@ -867,15 +872,14 @@ describe('the page', () => {
 			await input.focus();
 			await input.fill('made-up');
 			const name = await input.getAttribute('name');
-			for (let tries = 0; tries < 50 && !(await seen(page, 'input:focus, #send')).every(Boolean); tries++) await page.waitForTimeout(100);
-			expect(await seen(page, 'input:focus, #send'), String(name)).toEqual([true, true]);
+			expect(await seenSoon(page, 'input:focus, #send'), String(name)).toEqual([true, true]);
 			expect(await input.evaluate((node) => Number.parseFloat(getComputedStyle(node).fontSize))).toBeGreaterThanOrEqual(16);
 		}
 		expect(await wide()).toBe(false);
 		await send.click();
 		await opened.alert(defaultLabels.secretUnsent);
 		await page.locator('input').nth(1).focus();
-		expect(await seen(page, '#send')).toEqual([true]);
+		expect(await seenSoon(page, '#send')).toEqual([true]);
 		expect(await wide()).toBe(false);
 		expect(errors).toEqual([]);
 	});
