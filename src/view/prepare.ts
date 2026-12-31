@@ -6,7 +6,7 @@ import type { PreparedView, Publishable, StoredContent, StoredView, TabRole } fr
 import { FileRefused, type FileRefusal, openPublishable, typeOf } from '../files/roots.ts';
 import { downloadAll, type Fetch } from './download.ts';
 import { type Attribute, htmlAttributes, type ImageRef, markdownImages } from './images.ts';
-import { imageSize, orderIssue } from './sizes.ts';
+import { pictureOrderIssue } from './sizes.ts';
 import { isMediaType, type MediaEntry, type MediaType, mediaIssue, rolesIssue, sniff, VIEW_LIMITS, viewIssue } from './stored.ts';
 
 export type ViewInput = { title?: string; tabs: TabInput[] };
@@ -216,7 +216,7 @@ export async function prepareView(input: ViewInput, options: { roots: string[]; 
 			});
 
 	function disordered(label: string, shown: readonly (Uint8Array | undefined)[]): FileRefusal | undefined {
-		const order = orderIssue(shown.flatMap((bytes) => (bytes && imageSize(bytes)) ?? []));
+		const order = pictureOrderIssue(shown.flatMap((bytes) => bytes ?? []));
 		return order === undefined ? undefined : refused(`tab "${label}": ${order}`);
 	}
 
