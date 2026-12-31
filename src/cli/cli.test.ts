@@ -444,6 +444,25 @@ test('send and ask with --label put a band below each picture, in the order of t
 	expect(shown().slice(3)).toEqual([['image/png', 300, true, '#1E1E1E', '#1E1E1E', '#1A73E8']]);
 });
 
+test('an album with a phone picture before a desktop picture is refused before anything is sent, and the other order goes out', async () => {
+	const at = await machine();
+	writeFileSync(join(at.work, 'phone.png'), picture(390, 844));
+	writeFileSync(join(at.work, 'desktop.png'), picture(1440, 900));
+	copyFileSync(CLIP, join(at.work, 'run.mp4'));
+	await at.store.set('listener', { v: 1, heartbeat: Date.now() });
+	const album = (...names: string[]) => names.flatMap((name) => ['--file', name]);
+	const labels = ['--file', 'phone.png', '--label', 'A', '--file', 'desktop.png', '--label', 'B'];
+	const body = file(at, 'm.md', 'Which one?');
+	for (const args of [['send', ...album('run.mp4', 'phone.png', 'desktop.png')], ['send', '--dry-run', ...album('phone.png', 'desktop.png')], ['send', ...labels], ['ask', '--yes-no', ...album('phone.png', 'desktop.png')]]) {
+		const { code, out } = await run(at, [...args, body]);
+		expect(code).toBe(EXIT.refused);
+		expect(JSON.stringify(out)).toContain('a phone picture (390 x 844) stands before the first desktop picture (1440 x 900). Put the desktop pictures first');
+	}
+	expect(at.server.received).toEqual([]);
+	expect(await run(at, ['send', ...album('desktop.png', 'phone.png', 'desktop.png'), body])).toMatchObject({ code: 0 });
+	expect(at.server.received.map((call) => call.method)).toEqual(['sendRichMessage', 'sendMediaGroup']);
+});
+
 test('labels that do not fit the files are refused before anything is sent, also with --dry-run', async () => {
 	const at = await machine();
 	for (const name of ['a.png', 'b.png']) writeFileSync(join(at.work, name), picture(300, 200));

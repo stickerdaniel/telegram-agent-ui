@@ -119,7 +119,7 @@ The new question goes to the chat of the old one. With `--chat <name>` or `--hom
 
 A body comes from a file or from `-` for stdin. A file must lie below the working directory or a directory of `publishRoots` in the config; a file outside them, a link that leaves them, a secret such as `.env`, and a working directory that is `/` or the home directory are refused before anything is sent.
 
-`send` and `ask` take `--file <path>` up to 10 times. Each file goes out as a reply to the message: png, jpg, jpeg and webp as photos, mp4 as videos, any other file as a document. 2 or more photos and videos arrive as one album, 2 or more documents as another, and the buttons stay on the message. Every file is read under the roots and refusals of a body file, and its size is checked, before the message is sent. A files step that fails after the message exits 4 and names the step; `ask` again with the same `--ref` sends nothing and names the missing files again.
+`send` and `ask` take `--file <path>` up to 10 times. Each file goes out as a reply to the message: png, jpg, jpeg and webp as photos, mp4 as videos, any other file as a document. 2 or more photos and videos arrive as one album, 2 or more documents as another, and the buttons stay on the message. Every file is read under the roots and refusals of a body file, and its size is checked, before the message is sent. A phone screenshot before the first desktop screenshot is refused: desktop pictures come first. A files step that fails after the message exits 4 and names the step; `ask` again with the same `--ref` sends nothing and names the missing files again.
 
 ```sh
 telegram-agent-ui send --file shots/before.png --file shots/after.png --file report.pdf result.md
@@ -142,7 +142,9 @@ import { labelImage, parseLabel } from 'telegram-agent-ui/label';
 const png = await labelImage(await readFile('after.png'), parseLabel('After: 32 px logo'), { album: true });
 ```
 
-It needs a file system and WebAssembly. The renderer and its font load with the first label.
+`pictureOrderIssue(pictures)` takes the bytes of an album's pictures in order and returns why a phone screenshot before the first desktop screenshot is refused, else `undefined`.
+
+`labelImage` needs a file system and WebAssembly. The renderer and its font load with the first label.
 
 `delete <message id>...` deletes messages that the bot sent, in a private chat or a group. With several chats it needs `--home` or `--chat <name>`, see [Several chats](#several-chats). `send` prints the ids: `message` is the text, and `files` lists its files, each a message of its own. A deletion cannot be undone, and Telegram allows it for 48 hours after the send.
 
