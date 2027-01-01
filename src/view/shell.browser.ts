@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test';
+import { afterAll, afterEach, beforeAll, describe, expect, setDefaultTimeout } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { type Browser, type BrowserContext, type BrowserContextOptions, chromium, type Frame, type Page, type Route, webkit } from 'playwright-core';
 import { groupViewUrl } from '../core/render.ts';
@@ -7,6 +7,7 @@ import { BOT, ID, launchKey, MEDIA, MEDIA_KEY, memoryStorage, ORIGIN, UPLOAD_KEY
 import { PAGE_BRIDGE, PAGE_BRIDGE_HASH, PAGE_LINKS, PAGE_LINKS_HASH } from './bridge.ts';
 import { viewClient } from './client.ts';
 import { createViewHandler } from './handler.ts';
+import { test } from './shard.browser.ts';
 
 setDefaultTimeout(30_000);
 
