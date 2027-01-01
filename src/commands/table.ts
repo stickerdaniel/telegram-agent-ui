@@ -10,7 +10,7 @@ import { mergeLabels } from '../core/labels.ts';
 import { parseQuestion } from '../core/parse.ts';
 import { bindingOf } from '../core/render.ts';
 import { HOOK_REF_PREFIX, isHookRef, LIMITS, REF, VIEW_ID } from '../core/shape.ts';
-import type { Attachment, Option, Outcome, Question, TabRole, ViewClient, Warning } from '../core/types.ts';
+import type { Attachment, Option, Outcome, PreparedView, Question, TabRole, ViewClient, Warning } from '../core/types.ts';
 import { openPublishable, typeOf } from '../files/roots.ts';
 import { isAdmin, isChatName, setChatPhoto } from '../telegram/chats.ts';
 import { fetchFile, type FileSource } from '../telegram/fetch-file.ts';
@@ -21,6 +21,7 @@ import { createTopic, setTopicIcon, type TopicRefused, type TopicUncertain, topi
 import { parseStoredUpdate, type StoredUpdate, UPDATE_ATTEMPTS, UPDATE_PREFIX } from '../telegram/updates.ts';
 import { VIEW_TTL } from '../view/client.ts';
 import { prepareView, type TabInput } from '../view/prepare.ts';
+import { findBrowser, shotsOf } from '../view/shots.ts';
 import { boundTabs as contextTabs, isBinding, isMediaType, isTabRole, optionTabs, sameTabs } from '../view/stored.ts';
 import { projectOf } from '../files/project.ts';
 import { apiUrlOf, changeConfig, type Config, KEY_NAMES, localFilesOf, readConfig } from './config.ts';
@@ -763,10 +764,19 @@ async function warnReplaced(views: ViewClient, id: string, labels: readonly stri
 	}
 }
 
+async function photographed(prepared: PreparedView, context: Context): Promise<{ kind: 'blank'; reason: string } | { kind: 'ok'; shown: { shots?: string[] } }> {
+	const browser = findBrowser(context.env);
+	const taken = browser === undefined ? { kind: 'failed' as const, reason: 'no Chrome, Chromium or Edge was found, and CHROME_PATH names none' } : await shotsOf(prepared, browser);
+	if (taken.kind === 'blank') return taken;
+	if (taken.kind === 'failed') context.log(`warning unseen: ${taken.reason}. Open each page at 1280 px and 390 px before you send the view`);
+	else if (taken.shots.length > 0) context.log('look: open each picture of shots before you send the view. It shows a page tab at 1280 px and at 390 px');
+	return { kind: 'ok', shown: taken.kind === 'ok' && taken.shots.length > 0 ? { shots: taken.shots } : {} };
+}
+
 const viewPut = command({
 	name: 'view put',
 	description:
-		'Publishes a view: uploads each file below the roots as a tab, with the images it names, and images and mp4 videos as a gallery tab, to the view host in your Cloudflare account. Prints its id, its url, its files and its expiry. send and ask open it with --view <id>.',
+		'Publishes a view: uploads each file below the roots as a tab, with the images it names, and images and mp4 videos as a gallery tab, to the view host in your Cloudflare account. Prints its id, its url, its files, its expiry and shots, a picture of each page tab at 1280 px and 390 px: open them before you send the view. send and ask open it with --view <id>.',
 	tool: 'publish_view',
 	params: [
 		{ name: 'title', type: 'string', description: 'The title above the tabs.', cli: { label: 'text' } },
@@ -807,11 +817,13 @@ const viewPut = command({
 		const views = input.dryRun ? undefined : viewsOf(session);
 		const ready = await prepareView({ ...(input.title !== undefined ? { title: input.title } : {}), tabs: read.tabs }, { roots: session.roots, ...(input.raw ? { raw: true } : {}), ...(input.script ? { script: true } : {}) });
 		if (ready.kind === 'refused') return failed({ error: 'refused', code: ready.code, message: ready.reason });
+		const seen = await photographed(ready.prepared, context);
+		if (seen.kind === 'blank') return failed({ error: 'refused', code: 'shape', message: seen.reason });
 		const labels = read.tabs.map((tab) => tab.label);
-		if (!views) return done({ dryRun: true, roots: session.roots, tabs: labels, files: ready.files, media: ready.prepared.media.length });
+		if (!views) return done({ dryRun: true, roots: session.roots, tabs: labels, files: ready.files, media: ready.prepared.media.length, ...seen.shown });
 		if (input.replace !== undefined) await warnReplaced(views, input.replace, labels, context);
 		const put = await views.put(ready.prepared, { ...(input.replace !== undefined ? { id: input.replace } : {}), ...(input.ttl !== undefined ? { ttlDays: input.ttl } : {}) });
-		if (put.kind === 'ok') return done({ id: put.id, url: put.url, expiresAt: put.expiresAt, files: ready.files });
+		if (put.kind === 'ok') return done({ id: put.id, url: put.url, expiresAt: put.expiresAt, files: ready.files, ...seen.shown });
 		if (put.kind === 'uncertain') return failed({ error: 'uncertain', message: `${put.reason}. The view may be stored: run view put --replace ${put.id} with the same tabs`, id: put.id });
 		if (put.status === 409) return failed({ error: 'no-view-host', message: `${put.reason}. The view host is of another release: a person runs telegram-agent-ui view deploy` });
 		return failed({ error: 'refused', code: 'view-host', message: put.reason });
