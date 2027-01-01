@@ -1,11 +1,13 @@
-import { afterAll, afterEach, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test';
+import { afterAll, afterEach, beforeAll, describe, expect, setDefaultTimeout } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { type Browser, type BrowserContext, type BrowserContextOptions, chromium, type Frame, type Page, type Route, webkit } from 'playwright-core';
 import { groupViewUrl } from '../core/render.ts';
 import type { ChoiceBinding, ShownPick, StoredContent, StoredView } from '../core/types.ts';
 import { BOT, ID, launchKey, MEDIA, MEDIA_KEY, memoryStorage, ORIGIN, UPLOAD_KEY, USER } from './fixtures.ts';
+import { PAGE_BRIDGE, PAGE_BRIDGE_HASH, PAGE_LINKS, PAGE_LINKS_HASH } from './bridge.ts';
 import { viewClient } from './client.ts';
 import { createViewHandler } from './handler.ts';
+import { test } from './shard.browser.ts';
 
 setDefaultTimeout(30_000);
 
@@ -54,6 +56,13 @@ window.Telegram = { WebApp: {
 	openLink(url) { opened.push(url); }, openTelegramLink(url) { opened.push(url); },
 	onEvent(name, handler) { tgHandlers[name] = handler; },
 } };`;
+
+beforeAll(async () => {
+	for (const [name, text, hash] of [['PAGE_BRIDGE_HASH', PAGE_BRIDGE, PAGE_BRIDGE_HASH], ['PAGE_LINKS_HASH', PAGE_LINKS, PAGE_LINKS_HASH]] as const) {
+		const digest = Buffer.from(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text))).toString('base64');
+		if (hash !== `sha256-${digest}`) throw new Error(`the browser would block the script of ${name}, which must be sha256-${digest}`);
+	}
+});
 
 for (const engine of [chromium, webkit])
 	describe(engine.name(), () => {

@@ -1,7 +1,5 @@
 # Changelog
 
-<!-- towncrier release notes start -->
-
 ## 0.3.0 (2026-12-25)
 
 ### Features

@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import { BOT, launchKey, MEDIA_KEY, memoryStorage, ORIGIN, UPLOAD_KEY, USER } from '../view/fixtures.ts';
+import { HOST_FORMATS } from '../view/stored.ts';
 import { createViewHandler } from '../view/handler.ts';
 import { newSid } from './fixtures.ts';
 
@@ -88,7 +89,7 @@ test('a submission over 64 KB is too large, and one with a broken id reaches no 
 test('a host names the format secret only with a relay, and has no secret route without one', async () => {
 	const { handle, without } = host();
 	const formats = async (handler: typeof handle) => ((await (await handler(new Request(`${ORIGIN}/api/version`))).json()) as { formats: unknown[] }).formats;
-	expect(await formats(handle)).toEqual([1, 'answers', 'roles', 'start', 'picks', 'secret']);
-	expect(await formats(without)).toEqual([1, 'answers', 'roles', 'start', 'picks']);
+	expect(await formats(handle)).toEqual([...HOST_FORMATS, 'secret']);
+	expect(await formats(without)).toEqual([...HOST_FORMATS]);
 	expect((await without(post('/state', '{}'))).status).toBe(404);
 });

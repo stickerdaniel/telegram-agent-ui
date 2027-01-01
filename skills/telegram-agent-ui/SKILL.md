@@ -94,7 +94,6 @@ The header keeps the logo at 32 px on phones now.
 EOF
 ```
 
-- Before `view put`, open each HTML page 390 px wide: `scrollWidth` must not exceed `clientWidth`, and a full-page screenshot must show clear contrast and no cut-off text or pictures.
 - A view goes up first. `view put` takes one `--tab <label> <file>` per `.md`, `.diff`, `.patch` or `.html` file, and `--tab <label> <file>...` with png, jpg, webp, gif and mp4 files for a gallery. It prints the view's `id`, which `--view` takes. For a pick, `--tab-json` gives each tab a `role`, `option` or `comparison`, and the option you recommend `"recommended":true`. The view adds the letters A, B, C and the mark, so a label holds the name alone:
 
 ```sh
@@ -107,6 +106,7 @@ Both layouts show the same 3 settings. Which one should the settings page keep?
 EOF
 ```
 
+- Before you send a view, open each picture `view put` prints in `shots`: at both 1280 px and 390 px, the change must be visible, no text cut off mid-word, and contrast clear. Otherwise fix it and rerun with `--replace <id>`. On `warning unseen`, check both widths yourself.
 - A pick inside the view adds `--answer-in view`. Each `-o` is the label of a tab, and the view's button picks the option of the open tab. An exit with `"error": "no-view-host"` means that the view host takes no answers yet: ask the same question without `--answer-in view`, and tell the user in the terminal that `telegram-agent-ui view deploy` updates the host.
 
 Done when: the command exits 0 and prints a `ref` for a question, a Sent for a message, or an `id` for a view.

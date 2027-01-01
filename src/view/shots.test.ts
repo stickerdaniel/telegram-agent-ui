@@ -1,0 +1,93 @@
+import { afterAll, beforeAll, expect, setDefaultTimeout, test } from 'bun:test';
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { printed } from '../commands/result.ts';
+import { commands } from '../commands/table.ts';
+import { decoded, picture } from '../label/fixtures.ts';
+import { findBrowser } from './shots.ts';
+
+setDefaultTimeout(120_000);
+
+const browser = findBrowser(process.env);
+const withBrowser = test.skipIf(browser === undefined && !process.env.CI);
+
+let dir = '';
+const shotDirs: string[] = [];
+beforeAll(() => {
+	dir = realpathSync(mkdtempSync(join(tmpdir(), 'tau-shots-')));
+	const ink = (every: number) => picture(800, 290, (x, y) => ((y * 800 + x) % every < 8 ? [20, 20, 20] : [250, 250, 250]));
+	writeFileSync(join(dir, 'empty.png'), ink(232_000));
+	writeFileSync(join(dir, 'drawn.png'), ink(1_600));
+	writeFileSync(join(dir, 'wide.html'), '<style>body { margin: 0; height: 1500px; background: #ff0000; } @media (width < 600px) { body { background: #0000ff; } }</style>');
+	for (const name of ['empty', 'drawn']) {
+		writeFileSync(join(dir, `${name}.html`), `<p>The change:</p><img src="drawn.png"><img src="${name}.png">`);
+		writeFileSync(join(dir, `${name}.md`), `![The change](${name}.png)`);
+	}
+});
+afterAll(() => {
+	for (const path of [dir, ...shotDirs]) rmSync(path, { recursive: true, force: true });
+});
+
+async function put(tabs: { label: string; file: string }[], { chrome = browser ?? 'no browser', script = false } = {}) {
+	const fake = mkdtempSync(join(dir, 'fake-'));
+	const log: string[] = [];
+	const command = commands.find(({ name }) => name === 'view put');
+	const result = await command?.invoke({ raw: true, script, tabs }, { env: { TELEGRAM_AGENT_UI_FAKE: fake, HOME: dir, CHROME_PATH: chrome }, roots: [dir], cwd: dir, log: (line) => log.push(line), signal: new AbortController().signal });
+	const out = result ? printed(result) : {};
+	const shots = Array.isArray(out.shots) ? out.shots.map(String) : [];
+	if (shots[0] !== undefined) shotDirs.push(dirname(shots[0]));
+	return { out, shots, log: log.join('\n'), published: existsSync(join(fake, 'views.jsonl')) };
+}
+
+withBrowser('view put prints a picture of each page tab at 1280 px beside 390 px', async () => {
+	const { out, shots, log, published } = await put([{ label: 'Page', file: 'wide.html' }, { label: 'Notes', file: 'drawn.md' }, { label: 'Other', file: 'drawn.html' }]);
+	expect(out).toMatchObject({ id: expect.any(String) });
+	expect(published).toBe(true);
+	expect(shots).toHaveLength(2);
+	expect(log).toContain('open each picture');
+	const { width, height, at } = decoded(readFileSync(shots[0] ?? ''));
+	expect(width).toBeGreaterThan(1280 + 390);
+	expect(height).toBeGreaterThan(1500);
+	expect([at(600, 1400), at(1500, 1400)]).toEqual(['#FF0000', '#0000FF']);
+});
+
+withBrowser('view put runs no script of a page on this machine, and names the tab it did not open', async () => {
+	let asked = 0;
+	using server = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: () => (asked++, new Response('')) });
+	const address = `http://127.0.0.1:${server.port}/`;
+	writeFileSync(join(dir, 'board.html'), `<p>Board</p><script>fetch('${address}', { mode: 'no-cors' }); new Image().src = '${address}';</script>`);
+	const { out, shots, log } = await put([{ label: 'Board', file: 'board.html' }, { label: 'Notes', file: 'drawn.md' }], { script: true });
+	expect(out).toMatchObject({ id: expect.any(String) });
+	expect(shots).toEqual([]);
+	expect(log).toContain('warning unseen: tab "Board" runs scripts');
+	expect(asked).toBe(0);
+});
+
+withBrowser.each([
+	['a page', ['empty.html'], 'picture 2 (800 x 290)'],
+	['a Markdown tab', ['empty.md'], 'picture 1 (800 x 290)'],
+	['a gallery', ['drawn.png', 'empty.png'], 'picture 2 (800 x 290)'],
+])('view put refuses %s with a picture that shows almost nothing, and publishes nothing', async (_, files, named) => {
+	const { out, published } = await put([{ label: 'After', file: 'drawn.html' }, ...files.map((file) => ({ label: 'Before', file }))]);
+	expect(out).toMatchObject({ error: 'refused', code: 'shape', message: expect.stringContaining(`tab "Before": ${named}`) });
+	expect(published).toBe(false);
+});
+
+test('an empty CHROME_PATH publishes without pictures and without a warning', async () => {
+	const { out, log, published } = await put([{ label: 'Page', file: 'empty.html' }], { chrome: '' });
+	expect(out).not.toHaveProperty('shots');
+	expect(log).toBe('');
+	expect(published).toBe(true);
+});
+
+test.each([
+	['a browser that ends at once', '/bin/false'],
+	['a browser path that is missing', '/nowhere/chrome'],
+])('with %s view put still publishes, and asks for a look at both widths', async (_, chrome) => {
+	const { out, log, published } = await put([{ label: 'Page', file: 'empty.html' }], { chrome });
+	expect(out).toMatchObject({ id: expect.any(String) });
+	expect(out).not.toHaveProperty('shots');
+	expect(published).toBe(true);
+	expect(log).toMatch(/warning unseen: .*1280 px and 390 px/);
+});
