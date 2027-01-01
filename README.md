@@ -68,6 +68,13 @@ screenshots on Telegram.
 Delete the screenshots you sent me on Telegram.
 ```
 
+`secret ask` opens a one-time form for a password or token in your private chat. `secret run` passes the value to a command without showing it to the chat or the agent. The form needs the view host from `view deploy` ([Secrets](docs/reference.md#secrets)):
+
+```text
+Ask me on Telegram for the staging registry token,
+then log in and push the image.
+```
+
 ## Approve tool calls on Telegram
 
 `hook init` writes the hook into Claude Code or Codex settings. The hook sends permission prompts to Telegram: tool name and input with `Allow` and `Deny`. Oversized calls get a Telegram note without buttons: Claude Code asks in the terminal and Codex denies them. Unanswered prompts are denied after 570 s, before the harness cancels the hook at 600 s.
@@ -84,11 +91,13 @@ A view shows Markdown, a diff, a gallery or your own HTML pages as tabs. It runs
 
 ```sh
 telegram-agent-ui view deploy
-telegram-agent-ui view put --tab Compact mocks/compact.html --tab Wide mocks/wide.html
+telegram-agent-ui view put \
+  --tab-json '{"label":"Compact","file":"mocks/compact.html","role":"option"}' \
+  --tab-json '{"label":"Wide","file":"mocks/wide.html","role":"option","recommended":true}'
 telegram-agent-ui ask --view <id> --answer-in view -o Compact -o Wide question.md
 ```
 
-With `--answer-in view` each option opens its tab. The bottom of the view shows `Choose Compact` and `Compact with changes`, which takes a comment that the answer carries. A tab can say that it is an option, a comparison or the option you recommend: the view then puts A, B, C before the options and marks the recommended one. [Views](docs/reference.md#views) covers themes, routes, expiry and replacement.
+A tab is an `option` or a `comparison`. The view puts A, B, C before the options and marks the recommended one. With `--answer-in view` each option opens its tab. The bottom of the view shows `Choose A` and `A with changes`, which takes a comment that the answer carries. [Views](docs/reference.md#views) covers themes, routes, expiry and replacement.
 
 ## Decide together in a group
 
