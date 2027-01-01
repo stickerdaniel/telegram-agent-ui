@@ -1,7 +1,7 @@
 import { kindOf } from '../core/render.ts';
 import { type Attachment, type Publishable, type Readable, ShapeError } from '../core/types.ts';
 import { FileRefused } from '../files/roots.ts';
-import { type Label, labelImage, parseLabel } from '../label/index.ts';
+import { type Label, labelImage, parseLabel, pictureOrderIssue } from '../label/index.ts';
 import { FILE_LIMITS } from './config.ts';
 import { Failed } from './result.ts';
 
@@ -15,6 +15,22 @@ export function labelsOf(texts: readonly string[] | undefined, attach: readonly 
 	const twice = attach.find((file, index) => attach.findIndex(({ path }) => path === file.path) !== index);
 	if (twice) throw usage(`with labels each picture goes out once, and ${twice.path} is named twice`);
 	return { labels: texts.map(parseLabel) };
+}
+
+export async function disordered(files: readonly Publishable[]): Promise<Extract<Readable, { kind: 'refused' }> | undefined> {
+	const close = () => Promise.allSettled(files.map((file) => file.close()));
+	try {
+		const pictures: Uint8Array[] = [];
+		for (const file of files) if (kindOf(file) === 'photo' && file.size <= FILE_LIMITS.cloud) pictures.push(await file.bytes());
+		const reason = pictureOrderIssue(pictures);
+		if (reason === undefined) return undefined;
+		await close();
+		return { kind: 'refused', code: 'shape', reason };
+	} catch (error) {
+		await close();
+		if (error instanceof FileRefused) return error.refusal;
+		throw error;
+	}
 }
 
 export async function labelled(files: readonly Publishable[], labels: readonly Label[]): Promise<Readable> {

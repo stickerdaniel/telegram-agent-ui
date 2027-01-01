@@ -23,7 +23,7 @@ function webpSize(bytes: Uint8Array, view: DataView): Size | undefined {
 	return undefined;
 }
 
-export function imageSize(bytes: Uint8Array): Size | undefined {
+function imageSize(bytes: Uint8Array): Size | undefined {
 	const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
 	try {
 		if (text(bytes, 1, 3) === 'PNG') return { width: view.getUint32(16), height: view.getUint32(20) };
@@ -39,10 +39,12 @@ export function imageSize(bytes: Uint8Array): Size | undefined {
 const isPhone = ({ width, height }: Size) => height >= width * 1.9 && (width < 1000 || (width <= 1320 && width % 3 === 0));
 const isDesktop = (size: Size) => size.width >= 1000 && !isPhone(size);
 
-export function orderIssue(sizes: readonly Size[]): string | undefined {
+function orderIssue(sizes: readonly Size[]): string | undefined {
 	const phone = sizes.findIndex(isPhone);
 	const desktop = sizes.findIndex(isDesktop);
 	const [first, second] = [sizes[phone], sizes[desktop]];
 	if (!first || !second || desktop < phone) return undefined;
 	return `a phone picture (${first.width} x ${first.height}) stands before the first desktop picture (${second.width} x ${second.height}). Put the desktop pictures first and the phone pictures after them`;
 }
+
+export const pictureOrderIssue = (pictures: readonly Uint8Array[]): string | undefined => orderIssue(pictures.flatMap((bytes) => imageSize(bytes) ?? []));
