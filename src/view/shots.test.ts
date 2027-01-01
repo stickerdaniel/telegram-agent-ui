@@ -74,8 +74,14 @@ withBrowser.each([
 	expect(published).toBe(false);
 });
 
+test('an empty CHROME_PATH publishes without pictures and without a warning', async () => {
+	const { out, log, published } = await put([{ label: 'Page', file: 'empty.html' }], { chrome: '' });
+	expect(out).not.toHaveProperty('shots');
+	expect(log).toBe('');
+	expect(published).toBe(true);
+});
+
 test.each([
-	['no browser', ''],
 	['a browser that ends at once', '/bin/false'],
 	['a browser path that is missing', '/nowhere/chrome'],
 ])('with %s view put still publishes, and asks for a look at both widths', async (_, chrome) => {

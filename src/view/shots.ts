@@ -21,7 +21,7 @@ const BROWSERS = [
 	'/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
 ];
 
-export const findBrowser = (env: Record<string, string | undefined>): string | undefined => (env.CHROME_PATH === undefined ? BROWSERS.find((path) => existsSync(path)) : env.CHROME_PATH || undefined);
+export const findBrowser = (env: Record<string, string | undefined>): string | undefined => env.CHROME_PATH ?? BROWSERS.find((path) => existsSync(path));
 
 const SCREENS = [
 	{ width: 1280, height: 800 },

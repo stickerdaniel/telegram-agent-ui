@@ -765,6 +765,7 @@ async function warnReplaced(views: ViewClient, id: string, labels: readonly stri
 }
 
 async function photographed(prepared: PreparedView, context: Context): Promise<{ kind: 'blank'; reason: string } | { kind: 'ok'; shown: { shots?: string[] } }> {
+	if (context.env.CHROME_PATH === '') return { kind: 'ok', shown: {} };
 	const browser = findBrowser(context.env);
 	const taken = browser === undefined ? { kind: 'failed' as const, reason: 'no Chrome, Chromium or Edge was found, and CHROME_PATH names none' } : await shotsOf(prepared, browser);
 	if (taken.kind === 'blank') return taken;
