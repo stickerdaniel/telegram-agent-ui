@@ -41,26 +41,23 @@ function drawOf(): Draw {
 	return lib;
 }
 
-type Sheet = { label: string; html: string; script: boolean; shown: boolean };
+type Sheet = { label: string; html: string; shown: boolean };
 
 function sheetsOf({ view, media }: PreparedView): Sheet[] {
 	const draw = drawOf();
 	const urls = media.map(({ type, bytes }) => `data:${type};base64,${Buffer.from(bytes).toString('base64')}`);
 	const pictures = (indexes: readonly number[]) => indexes.map((index) => `<img src="${urls[index] ?? ''}">`).join('');
 	const sheetOf = ({ label, content }: StoredView['tabs'][number]): Sheet => {
-		if ('page' in content) {
-			const script = content.script === true;
-			return { label, script, shown: true, html: draw.pagePrefix({}, false, content.raw === true, false, script) + draw.resolveMedia(content.page, urls) };
-		}
+		if ('page' in content) return { label, shown: true, html: content.script ? '' : draw.pagePrefix({}, false, content.raw === true, false, false) + draw.resolveMedia(content.page, urls) };
 		const indexes = 'gallery' in content ? content.gallery.filter(({ type }) => type.startsWith('image/')).map((item) => item.media) : 'markdown' in content ? Object.values(content.media ?? {}) : [];
-		return { label, script: false, shown: false, html: pictures(indexes) };
+		return { label, shown: false, html: pictures(indexes) };
 	};
 	return view.tabs.map(sheetOf).filter(({ html }) => html !== '');
 }
 
-const sheetPage = ({ html, script }: Sheet) => `<!doctype html><meta charset="utf-8">
+const sheetPage = ({ html }: Sheet) => `<!doctype html><meta charset="utf-8">
 <style>body { display: flex; align-items: flex-start; gap: ${GAP}px; width: max-content; margin: 0; padding: ${GAP}px; background: #888; font: 20px system-ui, sans-serif; } figure { margin: 0; } figcaption { padding-bottom: 8px; color: #fff; } iframe { display: block; border: 0; background: #fff; }</style>
-${SCREENS.map(({ width, height }) => `<figure><figcaption>${width} px</figcaption><iframe sandbox="allow-same-origin${script ? ' allow-scripts' : ''}" width="${width}" height="${height}" srcdoc="${html.replaceAll('&', '&amp;').replaceAll('"', '&quot;')}"></iframe></figure>`).join('\n')}`;
+${SCREENS.map(({ width, height }) => `<figure><figcaption>${width} px</figcaption><iframe sandbox="allow-same-origin" width="${width}" height="${height}" srcdoc="${html.replaceAll('&', '&amp;').replaceAll('"', '&quot;')}"></iframe></figure>`).join('\n')}`;
 
 const MEASURE = `(async function () {
 	if (document.readyState !== 'complete') await new Promise(function (resolve) { addEventListener('load', resolve); });

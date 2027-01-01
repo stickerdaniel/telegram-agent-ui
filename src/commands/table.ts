@@ -769,7 +769,10 @@ async function photographed(prepared: PreparedView, context: Context): Promise<{
 	const taken = browser === undefined ? { kind: 'failed' as const, reason: 'no Chrome, Chromium or Edge was found, and CHROME_PATH names none' } : await shotsOf(prepared, browser);
 	if (taken.kind === 'blank') return taken;
 	if (taken.kind === 'failed') context.log(`warning unseen: ${taken.reason}. Open each page at 1280 px and 390 px before you send the view`);
-	else if (taken.shots.length > 0) context.log('look: open each picture of shots before you send the view. It shows a page tab at 1280 px and at 390 px');
+	for (const { label, content } of prepared.view.tabs) {
+		if ('page' in content && content.script) context.log(`warning unseen: tab "${label}" runs scripts, which view put does not run on this machine. Open it in the view before you send it`);
+	}
+	if (taken.kind === 'ok' && taken.shots.length > 0) context.log('look: open each picture of shots before you send the view. It shows a page tab at 1280 px and at 390 px');
 	return { kind: 'ok', shown: taken.kind === 'ok' && taken.shots.length > 0 ? { shots: taken.shots } : {} };
 }
 
