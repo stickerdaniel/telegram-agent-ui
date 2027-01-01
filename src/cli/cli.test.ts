@@ -46,7 +46,7 @@ async function machine(options: { fresh?: boolean } = {}): Promise<Machine> {
 	const server = fakeBotApi();
 	const root = mkdtempSync(join(tmpdir(), 'tau-cli-'));
 	const cleanups: Machine['cleanups'] = [done, () => rmSync(root, { recursive: true, force: true }), () => server.stop()];
-	const env = { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: root, XDG_CONFIG_HOME: join(root, 'config'), XDG_DATA_HOME: join(root, 'data'), TELEGRAM_AGENT_UI_API_URL: server.url };
+	const env = { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: root, XDG_CONFIG_HOME: join(root, 'config'), XDG_DATA_HOME: join(root, 'data'), TELEGRAM_AGENT_UI_API_URL: server.url, CHROME_PATH: '' };
 	if (!options.fresh) await writeConfig(env, { ...CONFIG, apiUrl: server.url }, TOKEN);
 	const store = fileStore(paths(env).store(222));
 	const work = join(root, 'work');
@@ -660,7 +660,7 @@ test.concurrent('view put --replace without --ttl refuses a view whose open ques
 	using folder = scratch('tau-replace-');
 	const { dir } = folder;
 	for (const name of ['a', 'b']) writeFileSync(join(dir, `${name}.html`), `<h1>${name}</h1>`);
-	const context = { env: { TELEGRAM_AGENT_UI_FAKE: join(dir, 'fake'), HOME: dir }, roots: [dir], cwd: dir, log: () => {}, signal: new AbortController().signal };
+	const context = { env: { TELEGRAM_AGENT_UI_FAKE: join(dir, 'fake'), HOME: dir, CHROME_PATH: '' }, roots: [dir], cwd: dir, log: () => {}, signal: new AbortController().signal };
 	const invoke = (name: string, raw: Record<string, unknown>) => {
 		const command = commands.find((candidate) => candidate.name === name);
 		if (!command) throw new Error(`no command ${name}`);
@@ -716,7 +716,7 @@ test('view put --dry-run lists a copied address with its bytes like a file, and 
 	const view = commands.find((candidate) => candidate.name === 'view put');
 	const put = async (markdown: string) => {
 		writeFileSync(join(dir, 'notes.md'), markdown);
-		const result = await view?.invoke({ dryRun: true, tabs: [{ label: 'Notes', file: 'notes.md' }] }, { env: { TELEGRAM_AGENT_UI_FAKE: join(dir, 'fake'), HOME: dir }, roots: [dir], cwd: dir, log: () => {}, signal: new AbortController().signal });
+		const result = await view?.invoke({ dryRun: true, tabs: [{ label: 'Notes', file: 'notes.md' }] }, { env: { TELEGRAM_AGENT_UI_FAKE: join(dir, 'fake'), HOME: dir, CHROME_PATH: '' }, roots: [dir], cwd: dir, log: () => {}, signal: new AbortController().signal });
 		return result && { code: exitCode(result), out: printed(result) };
 	};
 	const source = '![shot](https://img.example/shot.png)';
