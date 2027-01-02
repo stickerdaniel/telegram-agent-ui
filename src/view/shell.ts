@@ -116,7 +116,7 @@ sub, sup { line-height: 0; }
 .panel { flex: 0 0 100%; min-width: 0; box-sizing: border-box; overflow-y: auto; scroll-snap-align: start; scroll-snap-stop: always; padding: 0 16px 16px; }
 .panel.page { display: flex; padding: 0; overflow: hidden; }
 .panel.page iframe { flex: 1; width: 100%; height: 100%; border: 0; background: var(--background); }
-.markdown { position: relative; overflow-wrap: anywhere; }
+.markdown { overflow-wrap: anywhere; }
 .markdown img { max-width: 100%; height: auto; border-radius: calc(var(--radius) - 2px); }
 pre, code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 14px; }
 .markdown pre { padding: 12px; overflow-x: auto; border-radius: var(--radius); background: var(--muted); }
@@ -138,7 +138,7 @@ summary { cursor: pointer; }
 .del { background: color-mix(in srgb, var(--destructive) 18%, transparent); }
 .hunk { color: var(--muted-foreground); background: var(--muted); }
 .meta { font-weight: 600; }
-.gallery { position: relative; display: grid; gap: 20px; padding-top: 4px; }
+.gallery { display: grid; gap: 20px; padding-top: 4px; }
 .gallery figure { margin: 0; }
 .gallery img, .gallery video { display: block; width: 100%; height: auto; max-height: 70vh; object-fit: contain; border-radius: var(--radius); background: var(--muted); }
 .gallery figcaption { margin-top: 6px; color: var(--muted-foreground); font-size: 14px; overflow-wrap: anywhere; }
@@ -1470,9 +1470,10 @@ function picture(kind, src, alt, again, gone) {
 	return parts;
 }
 
-// A picture over the whole view, above Telegram's Back. It fills the height and shows the place
-// shot.x, shot.y first, both from 0 to 1. Where that is hardly larger than shot.width, its width
-// in the tab, it opens at twice that width. One finger scrolls it, two zoom it, and a tap closes it.
+// A picture over the whole view, under Telegram's Back. It shows the place shot.x, shot.y first,
+// both from 0 to 1, at twice shot.width, its width in the tab: that reads well on a phone. Past
+// 1000 px it opens only a quarter larger. It never opens above its own size, nor smaller than the
+// whole picture fits. One finger scrolls it, two zoom it, and a tap closes it.
 function enlarge(shot, closed) {
 	if (document.getElementById('view-large')) return;
 	var layer = element('dialog');
@@ -1507,7 +1508,7 @@ function enlarge(shot, closed) {
 	}
 	// Draws the picture at a scale with its place x, y at the point left, top of the screen.
 	function zoom(wanted, x, y, left, top) {
-		scale = Math.min(2, Math.max(wanted, Math.min(box.clientWidth / image.naturalWidth, box.clientHeight / image.naturalHeight)));
+		scale = Math.min(2, Math.max(wanted, Math.min(1, box.clientWidth / image.naturalWidth, box.clientHeight / image.naturalHeight)));
 		image.style.width = image.naturalWidth * scale + 'px';
 		image.style.height = image.naturalHeight * scale + 'px';
 		var now = image.getBoundingClientRect();
@@ -1518,10 +1519,10 @@ function enlarge(shot, closed) {
 	function fit() {
 		if (!image.naturalWidth) return;
 		fitted = box.clientWidth + ' ' + box.clientHeight;
-		var fill = box.clientHeight / image.naturalHeight;
-		var before = share * window.innerWidth / image.naturalWidth;
+		var before = share * window.innerWidth;
+		var width = Math.min(image.naturalWidth, Math.max(before * 1.25, Math.min(before * 2, 1000)));
 		var seen = box.getBoundingClientRect();
-		zoom(fill > before * 1.25 ? fill : Math.min(1, before * 2), spot.x, spot.y, seen.left + seen.width / 2, seen.top + seen.height / 2);
+		zoom(width / image.naturalWidth, spot.x, spot.y, seen.left + seen.width / 2, seen.top + seen.height / 2);
 	}
 	// A scroll that one finger began ends with the second one, because the box stops scrolling.
 	function touch(event) {

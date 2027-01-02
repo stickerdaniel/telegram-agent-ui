@@ -38,75 +38,69 @@ export const TAB_VIDEOS = `function tabVideos(scope) {
 const CONTROLS = `a[href], area[href], button, input, select, textarea, label, summary, video, audio, iframe, [contenteditable]:not([contenteditable="false"]), [role="button"], [role="link"], [role="tab"], [role="checkbox"], [role="radio"], [role="switch"], [role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"], [role="option"], [role="slider"], [role="spinbutton"], [role="combobox"], [role="textbox"], [role="searchbox"], [role="treeitem"]`;
 
 export const ENLARGE_PICTURES = `function enlargePictures(scope, label, open) {
-	var host = document.createElement('div');
-	host.style.cssText = 'all: initial !important; position: absolute !important; top: 0 !important; left: 0 !important; z-index: 2147483647 !important;';
-	var root = host.attachShadow({ mode: 'open' });
-	root.innerHTML = '<style>button { position: absolute; display: grid; place-items: center; width: 34px; height: 34px; padding: 0; border: 0; border-radius: 50%; background: rgb(54 46 57 / 88%); color: #fff; cursor: pointer; -webkit-tap-highlight-color: transparent; } button[hidden] { display: none; } button:focus-visible { outline: 2px solid var(--ring, #3b6ec1); outline-offset: 2px; }</style>';
-	var buttons = new Map();
+	var own = new Map();
 	var wait = 0;
+	var style = document.createElement('style');
+	style.textContent = '[data-view-enlarge] { cursor: zoom-in; -webkit-tap-highlight-color: transparent; } [data-view-enlarge]:focus { outline: none !important; } [data-view-enlarge=""]:focus-visible { outline: 3px solid var(--ring, #3b6ec1) !important; outline-offset: -3px !important; }';
+	document.head.append(style);
 	function drawn(image) {
 		var box = image.getBoundingClientRect();
 		var scale = Math[getComputedStyle(image).objectFit === 'cover' ? 'max' : 'min'](box.width / image.naturalWidth, box.height / image.naturalHeight);
-		return { box: box, x: box.left + box.width / 2, y: box.top + box.height / 2, width: image.naturalWidth * scale, height: image.naturalHeight * scale };
+		return { x: box.left + box.width / 2, y: box.top + box.height / 2, width: image.naturalWidth * scale, height: image.naturalHeight * scale };
 	}
 	function enlargeable(image) {
 		var width = image.naturalWidth;
 		if (width < 1000 || (image.naturalHeight >= width * 1.9 && width <= 1320 && width % 3 === 0)) return false;
-		if (!/^(data:image\\/|https:)/.test(image.currentSrc) || image.closest('${CONTROLS}') || getComputedStyle(image).cursor === 'pointer') return false;
+		if (!/^(data:image\\/|https:)/.test(image.currentSrc) || getComputedStyle(image).cursor === 'pointer') return false;
+		if (own.has(image) ? image.parentElement.closest('${CONTROLS}') : image.hasAttribute('tabindex') || image.closest('${CONTROLS}')) return false;
 		var shown = drawn(image).width;
 		return shown >= 120 && shown < width - 1;
 	}
-	function pictureAt(x, y) {
-		var stack = document.elementsFromPoint(x, y).filter(function (node) { return node !== host; });
-		var at = stack.findIndex(function (node) { return buttons.has(node); });
-		return stack.slice(0, Math.max(at, 0)).every(function (node) { return node.contains(stack[at]); }) ? stack[at] : undefined;
-	}
-	function send(image, x, y) {
-		open({ src: image.currentSrc, alt: image.alt, x: x, y: y, width: drawn(image).width });
+	function send(image, x, y, mark) {
+		open({ src: image.currentSrc, alt: image.alt, x: x, y: y, width: drawn(image).width }, function () {
+			if (own.has(image)) image.setAttribute('data-view-enlarge', mark);
+			image.focus({ preventScroll: true });
+		});
 	}
 	function sendClicksOnIos() {}
-	function add(image) {
-		var button = document.createElement('button');
-		button.type = 'button';
-		button.setAttribute('aria-label', image.alt ? label + ': ' + image.alt : label);
-		button.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 3H3v6M3 3l7 7M21 21l-7-7M15 21h6v-6"/></svg>';
-		button.addEventListener('click', function () { send(image, 0.5, 0.5); });
-		image.addEventListener('click', sendClicksOnIos);
-		root.append(button);
-		buttons.set(image, button);
-	}
-	function place() {
+	function update() {
 		wait = 0;
-		if (document.getElementById('view-large')) return;
-		var images = Array.from(scope.querySelectorAll('img')).filter(enlargeable);
-		buttons.forEach(function (button, image) {
-			if (images.indexOf(image) > -1) return;
-			button.remove();
-			buttons.delete(image);
+		own.forEach(function (before, image) {
+			if (scope.contains(image) && enlargeable(image)) return;
+			own.delete(image);
+			Object.keys(before).forEach(function (name) {
+				if (before[name] === null) image.removeAttribute(name);
+				else image.setAttribute(name, before[name]);
+			});
 		});
-		var origin = host.getBoundingClientRect();
-		var bounds = scope.getBoundingClientRect();
-		images.forEach(function (image) {
-			if (!buttons.has(image)) add(image);
-			var at = drawn(image);
-			var x = Math.min(at.box.right, at.x + at.width / 2) - 25;
-			var y = Math.max(at.y, Math.min(at.box.bottom, at.y + at.height / 2) - 25);
-			var button = buttons.get(image);
-			button.style.left = x - 17 - origin.left + 'px';
-			button.style.top = y - 17 - origin.top + 'px';
-			var onScreen = x >= 0 && x < innerWidth && y >= 0 && y < innerHeight;
-			button.hidden = onScreen ? pictureAt(x, y) !== image : x < bounds.left || x > bounds.right || y < bounds.top || y > bounds.bottom;
+		scope.querySelectorAll('img').forEach(function (image) {
+			if (!own.has(image)) {
+				if (!enlargeable(image)) return;
+				own.set(image, { role: image.getAttribute('role'), 'aria-label': image.getAttribute('aria-label'), tabindex: null, 'data-view-enlarge': null });
+				image.setAttribute('role', 'button');
+				image.setAttribute('tabindex', '0');
+				image.setAttribute('data-view-enlarge', '');
+				image.addEventListener('click', sendClicksOnIos);
+			}
+			var alt = own.get(image)['aria-label'] || image.alt;
+			var name = alt ? label + ': ' + alt : label;
+			if (image.getAttribute('aria-label') !== name) image.setAttribute('aria-label', name);
 		});
 	}
-	function soon() { wait = wait || window.requestAnimationFrame(place); }
+	function soon() { wait = wait || window.requestAnimationFrame(update); }
 	scope.addEventListener('click', function (event) {
-		var image = pictureAt(event.clientX, event.clientY);
+		var image = document.elementsFromPoint(event.clientX, event.clientY).find(function (node) { return own.has(node); });
 		if (!image || event.defaultPrevented || !event.target.contains(image)) return;
 		var at = drawn(image);
-		send(image, (event.clientX - at.x) / at.width + 0.5, (event.clientY - at.y) / at.height + 0.5);
+		send(image, (event.clientX - at.x) / at.width + 0.5, (event.clientY - at.y) / at.height + 0.5, 'tapped');
 	});
-	scope.append(host);
-	['load', 'scroll', 'toggle', 'transitionend', 'animationend', 'close'].forEach(function (name) { document.addEventListener(name, soon, { capture: true, passive: true }); });
+	scope.addEventListener('keydown', function (event) {
+		if (!own.has(event.target) || event.defaultPrevented || (event.key !== 'Enter' && event.key !== ' ')) return;
+		event.preventDefault();
+		send(event.target, 0.5, 0.5, '');
+	});
+	scope.addEventListener('focusout', function (event) { if (own.has(event.target)) event.target.setAttribute('data-view-enlarge', ''); });
+	['load', 'toggle'].forEach(function (name) { document.addEventListener(name, soon, true); });
 	window.addEventListener('resize', soon);
 	new window.ResizeObserver(soon).observe(scope);
 	new window.MutationObserver(soon).observe(scope, { subtree: true, childList: true, attributes: true });
@@ -247,7 +241,7 @@ document.addEventListener('pointerup', function (event) {
 	var key = event.clientX < innerWidth / 4 ? 'ArrowLeft' : event.clientX >= innerWidth * 3 / 4 ? 'ArrowRight' : undefined;
 	var path = event.composedPath();
 	if (!key || !(path[0] instanceof Element) || !getSelection().isCollapsed || getComputedStyle(path[0]).cursor === 'pointer') return;
-	if (path.some(function (node) { return node instanceof Element && node.matches(INTERACTIVE); })) return;
+	if (path.some(function (node) { return node instanceof Element && node.matches(INTERACTIVE) && !node.matches('[data-view-enlarge]'); })) return;
 	post({ type: 'view-tap', key: key });
 }, options);
 window.addEventListener('message', function (event) {
@@ -280,7 +274,7 @@ document.addEventListener('toggle', soon, true);
 new ResizeObserver(soon).observe(document.documentElement);
 })();`;
 
-export const PAGE_BRIDGE_HASH = 'sha256-zVFKPVpGAiMRUKGPGwfZD8PJU7q0XXepl0udToXAXYo=';
+export const PAGE_BRIDGE_HASH = 'sha256-z6v4i9167FEl4o4+9vdKktX7oelUFQDB1g4NV9DotJ0=';
 
 export const PAGE_LINKS = `(function () {
 'use strict';
@@ -410,14 +404,13 @@ addEventListener('message', function (event) {
 		});
 	});
 });
-var focused = null;
+var back = null;
 addEventListener('message', function (event) {
 	if (event.source !== parent || !event.data) return;
-	if (event.data.type === 'view-focus' && focused) focused.focus({ preventScroll: true });
+	if (event.data.type === 'view-focus' && back) back();
 	if (event.data.type !== 'view-enlarge') return;
-	enlargePictures(document.documentElement, event.data.label, function (picture) {
-		focused = document.activeElement;
-		if (focused && focused.shadowRoot) focused = focused.shadowRoot.activeElement;
+	enlargePictures(document.documentElement, event.data.label, function (picture, closed) {
+		back = closed;
 		focus();
 		post(Object.assign({ type: 'view-picture' }, picture));
 	});
@@ -426,7 +419,7 @@ var frame = location.search;
 addEventListener('pagehide', function () { post({ type: 'view-leave', frame: frame }); });
 })();`;
 
-export const PAGE_LINKS_HASH = 'sha256-FTzmUnMSH0MnYnEg5CQD2jQrlgO2ZrIlTkcf48Bh3qo=';
+export const PAGE_LINKS_HASH = 'sha256-T4gINbJI/RHOqZf1wJoA9N8xOdD7P864QvTDnx32UqA=';
 
 export const PAGE_STORAGE = `(function () {
 'use strict';
