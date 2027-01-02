@@ -12,7 +12,7 @@ import { bindingOf } from '../core/render.ts';
 import { HOOK_REF_PREFIX, isHookRef, LIMITS, REF, VIEW_ID } from '../core/shape.ts';
 import type { Attachment, Option, Outcome, PreparedView, Question, TabRole, ViewClient, Warning } from '../core/types.ts';
 import { openPublishable, typeOf } from '../files/roots.ts';
-import { isAdmin, isChatName, setChatPhoto } from '../telegram/chats.ts';
+import { CHAT_DESCRIPTION, isAdmin, isChatName, setChatDescription, setChatPhoto } from '../telegram/chats.ts';
 import { fetchFile, type FileSource } from '../telegram/fetch-file.ts';
 import { CURSOR_KEY, listen, parseCursor } from '../telegram/listen.ts';
 import { MESSAGE_PREFIX, parseStoredMessage, type StoredMessage, storedKey } from '../telegram/messages.ts';
@@ -717,6 +717,23 @@ const chatPhoto = command({
 	},
 });
 
+const chatDescription = command({
+	name: 'chat description',
+	description: 'Sets the description of a group. The bot must be an admin there that may change the group info.',
+	params: [
+		{ name: 'name', type: 'string', required: true, description: 'The name of the group in chats.', cli: { positional: true } },
+		{ name: 'text', type: 'string', required: true, description: `Plain text of at most ${CHAT_DESCRIPTION.most} characters. Empty removes the description.`, cli: { positional: true } },
+	],
+	async run({ name, text }, context) {
+		if (text.length > CHAT_DESCRIPTION.most) return failed({ error: 'refused', code: 'shape', message: `a description has at most ${CHAT_DESCRIPTION.most} characters, not ${text.length}` });
+		const { call, config } = await openSession(context);
+		const chat = own(config.chats, name);
+		if (chat === undefined) return failed({ error: 'refused', code: 'chat', message: `the config has no chat ${name}: chat add adds one` });
+		const set = await setChatDescription(call, chat, text);
+		return set.kind === 'ok' ? done({ chat: name, description: text }) : telegramFailure(set, 'run chat description again');
+	},
+});
+
 const topicCreate = command({
 	name: 'topic create',
 	description: 'Makes a topic in the private chat and prints its id, which send and ask take as --topic. Needs topic mode.',
@@ -1001,6 +1018,7 @@ export const commands: readonly Command[] = [
 	reactCommand,
 	chatAdd,
 	chatPhoto,
+	chatDescription,
 	topicCreate,
 	topicIconsCommand,
 	topicIcon,

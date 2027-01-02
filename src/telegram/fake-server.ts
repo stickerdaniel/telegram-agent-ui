@@ -226,6 +226,8 @@ export function fakeBotApi() {
 			}
 			case 'setChatPhoto':
 				return adminIn.has(Number(payload.chat_id)) && files.some((file) => file.field === 'photo') ? ok(true) : refusal(400, 'Bad Request: not enough rights to change chat photo');
+			case 'setChatDescription':
+				return adminIn.has(Number(payload.chat_id)) ? ok(true) : refusal(400, 'Bad Request: not enough rights to set chat description');
 			case 'createForumTopic':
 				return ok({ message_thread_id: ++nextTopic, name: payload.name, icon_color: 7322096 });
 			case 'getForumTopicIconStickers':

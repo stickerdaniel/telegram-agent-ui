@@ -286,6 +286,13 @@ telegram-agent-ui chat photo web logo.png
 # {"chat":"web","photo":"/work/web/logo.png"}
 ```
 
+`chat description` sets the text on the info page of a named group, such as the link to its live site. It has at most 255 characters. An empty text removes it:
+
+```sh
+telegram-agent-ui chat description web https://example.com
+# {"chat":"web","description":"https://example.com"}
+```
+
 An `--on-message` item of a named chat carries its name as `chat`. An item of the home chat has no `chat`. An item that waited while its chat left the config carries the chat id as a number. An `--on-update` item holds the chat id in `update`. `users` decides who may write, in every chat. `fetch` reads the files of all configured chats.
 
 ```sh

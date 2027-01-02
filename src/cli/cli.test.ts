@@ -1037,6 +1037,24 @@ test.concurrent('chat photo uploads the image to the named group, and refuses an
 	expect(await run(at, ['chat', 'photo', 'web', logo])).toMatchObject({ code: EXIT.refused, out: { code: 'server', message: expect.stringContaining('not enough rights') } });
 });
 
+test.concurrent('chat description sets and removes the text of the named group, and refuses an unknown name, a long text and a group without the right', async () => {
+	await using at = await machine();
+	at.server.setAdmin(-4000);
+	at.server.setAdmin(-4001);
+	for (const [name, id] of [['web', '-4000'], ['docs', '-4001']] as const) await run(at, ['chat', 'add', name, id]);
+	const sent = () => at.server.calls('setChatDescription').map((call) => call.payload);
+	expect(await run(at, ['chat', 'description', 'docs', 'https://example.com'])).toMatchObject({ code: 0, out: { chat: 'docs', description: 'https://example.com' } });
+	expect(await run(at, ['chat', 'description', 'web', ''])).toMatchObject({ code: 0, out: { chat: 'web', description: '' } });
+	const both = [{ chat_id: -4001, description: 'https://example.com' }, { chat_id: -4000, description: '' }];
+	expect(sent()).toEqual(both);
+	expect(await run(at, ['chat', 'description', 'toString', 'x'])).toMatchObject({ code: EXIT.refused, out: { code: 'chat' } });
+	expect(await run(at, ['chat', 'description', 'web', 'x'.repeat(256)])).toMatchObject({ code: EXIT.refused, out: { code: 'shape' } });
+	expect(sent()).toEqual(both);
+	expect(await run(at, ['chat', 'description', 'web', 'x'.repeat(255)])).toMatchObject({ code: 0 });
+	at.server.fail('setChatDescription', { status: 400, description: 'Bad Request: not enough rights to set chat description' });
+	expect(await run(at, ['chat', 'description', 'web', 'x'])).toMatchObject({ code: EXIT.refused, out: { code: 'server', message: expect.stringContaining('not enough rights') } });
+});
+
 test.concurrent('a listener killed after its update command ran and before the receipt was cleared hands the update over again under the same key', async () => {
 	await using at = await machine();
 	const first = await listener(at, ['--on-update', 'cat >> updates.jsonl; sleep 60']);
