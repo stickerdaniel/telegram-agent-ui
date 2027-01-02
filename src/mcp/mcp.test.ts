@@ -37,7 +37,7 @@ async function connect(server: { command: string; args: string[]; cwd: string; e
 
 function fake(root: string, cwd: string, options: { roots?: string[]; scenario?: string; modern?: boolean } = {}) {
 	const { roots, scenario, modern } = options;
-	const env = { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: root, TELEGRAM_AGENT_UI_FAKE: join(root, 'fake'), ...(scenario ? { TELEGRAM_AGENT_UI_FAKE_SCENARIO: scenario } : {}) };
+	const env = { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: root, CHROME_PATH: '', TELEGRAM_AGENT_UI_FAKE: join(root, 'fake'), ...(scenario ? { TELEGRAM_AGENT_UI_FAKE_SCENARIO: scenario } : {}) };
 	return connect({ command: process.execPath, args: [BIN, 'mcp'], cwd, env }, roots, modern);
 }
 
@@ -66,7 +66,7 @@ test('the packed tarball, installed into an empty directory, serves the tools, a
 	execFileSync('npm', ['install', '--prefer-offline', '--no-audit', '--no-fund', '--silent', join(root, tarball)], { cwd: consumer, stdio: 'pipe' });
 
 	const bin = join(consumer, 'node_modules', 'telegram-agent-ui', 'dist', 'cli', 'bin.js');
-	const env = { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: root, TELEGRAM_AGENT_UI_FAKE: join(root, 'fake') };
+	const env = { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: root, CHROME_PATH: '', TELEGRAM_AGENT_UI_FAKE: join(root, 'fake') };
 	const client = await connect({ command: 'node', args: [bin, 'mcp'], cwd: consumer, env }, [consumer]);
 	const { tools } = await client.listTools();
 	expect(tools.map((tool) => tool.name)).toEqual(['get_status', 'send_message', 'edit_message', 'ask_question', 'get_answer', 'close_question', 'delete_messages', 'publish_view', 'fetch_file']);
@@ -289,7 +289,7 @@ test('a client with a root sends to the group of its project, and one without a 
 	cleanups.push(() => server.stop());
 	const project = join(root, 'web');
 	execFileSync('git', ['init', '--quiet', project]);
-	const env = { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: root, XDG_CONFIG_HOME: join(root, 'config'), XDG_DATA_HOME: join(root, 'data') };
+	const env = { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: root, CHROME_PATH: '', XDG_CONFIG_HOME: join(root, 'config'), XDG_DATA_HOME: join(root, 'data') };
 	await writeConfig(env, { v: 1, bot: { id: 222, username: 'probe_bot' }, chat: 111, chats: { web: GROUP }, projects: { [project]: 'web' }, users: [111], labels: {}, publishRoots: [], views: {}, apiUrl: server.url }, TOKEN);
 	const [rooted, rootless] = await Promise.all([connect({ command: process.execPath, args: [BIN, 'mcp'], cwd: root, env }, [project]), connect({ command: process.execPath, args: [BIN, 'mcp'], cwd: project, env })]);
 	const sent = async (client: Client, input: Record<string, unknown> = {}) => json(await client.callTool({ name: 'send_message', arguments: { body: 'Build passed.', ...input } }));
@@ -306,7 +306,7 @@ test('in a group send_message, ask_question and edit_message refuse the name of 
 	const server = fakeBotApi();
 	cleanups.push(() => server.stop());
 	server.setMember(111, 'Dana', 'dana_k');
-	const env = { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: root, XDG_CONFIG_HOME: join(root, 'config'), XDG_DATA_HOME: join(root, 'data') };
+	const env = { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: root, CHROME_PATH: '', XDG_CONFIG_HOME: join(root, 'config'), XDG_DATA_HOME: join(root, 'data') };
 	await writeConfig(env, { v: 1, bot: { id: 222, username: 'probe_bot' }, chat: GROUP, users: [111], labels: {}, publishRoots: [], views: {}, apiUrl: server.url }, TOKEN);
 	const client = await connect({ command: process.execPath, args: [BIN, 'mcp'], cwd: root, env });
 	const refusal = { error: 'refused', code: 'shape', message: expect.stringContaining('The usernames that work here are @dana_k, @probe_bot') };

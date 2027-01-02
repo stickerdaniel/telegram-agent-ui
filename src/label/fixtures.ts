@@ -36,25 +36,26 @@ const paeth = (left: number, up: number, corner: number) => {
 
 export function decoded(bytes: Uint8Array) {
 	const png = Buffer.from(bytes);
-	if (!png.subarray(0, 8).equals(SIGNATURE) || png[24] !== 8 || png[25] !== 6) throw new Error('the picture is no PNG of 8-bit RGBA');
+	if (!png.subarray(0, 8).equals(SIGNATURE) || png[24] !== 8 || (png[25] !== 6 && png[25] !== 2)) throw new Error('the picture is no PNG of 8-bit RGB or RGBA');
+	const channels = png[25] === 6 ? 4 : 3;
 	const [width, height] = [png.readUInt32BE(16), png.readUInt32BE(20)];
 	const data: Buffer[] = [];
 	for (let at = 8; at < png.length; at += 12 + png.readUInt32BE(at)) if (png.toString('latin1', at + 4, at + 8) === 'IDAT') data.push(png.subarray(at + 8, at + 8 + png.readUInt32BE(at)));
 	const rows = inflateSync(Buffer.concat(data));
-	const stride = width * 4;
+	const stride = width * channels;
 	const pixels = Buffer.alloc(stride * height);
 	for (let y = 0; y < height; y++) {
 		const filter = rows[y * (stride + 1)];
 		for (let x = 0; x < stride; x++) {
 			const at = y * stride + x;
-			const left = x < 4 ? 0 : (pixels[at - 4] ?? 0);
+			const left = x < channels ? 0 : (pixels[at - channels] ?? 0);
 			const up = y === 0 ? 0 : (pixels[at - stride] ?? 0);
-			const corner = x < 4 || y === 0 ? 0 : (pixels[at - stride - 4] ?? 0);
+			const corner = x < channels || y === 0 ? 0 : (pixels[at - stride - channels] ?? 0);
 			const predicted = filter === 1 ? left : filter === 2 ? up : filter === 3 ? (left + up) >> 1 : filter === 4 ? paeth(left, up, corner) : 0;
 			pixels[at] = (rows[y * (stride + 1) + 1 + x] ?? 0) + predicted;
 		}
 	}
-	const at = (x: number, y: number) => `#${pixels.toString('hex', y * stride + x * 4, y * stride + x * 4 + 3).toUpperCase()}`;
+	const at = (x: number, y: number) => `#${pixels.toString('hex', y * stride + x * channels, y * stride + x * channels + 3).toUpperCase()}`;
 	return { width, height, at, corner: at(width - 1, height - 1) };
 }
 
