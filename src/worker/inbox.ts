@@ -1,7 +1,7 @@
 import { isNat, isRecord } from '../core/check.ts';
 import type { ViewStorage } from '../view/handler.ts';
 
-type Socket = { send(text: string): void };
+type Socket = { send(text: string): void; close(code: number, reason: string): void };
 type Kept = { value: Uint8Array<ArrayBuffer>; expiresAt: number };
 type InboxState = {
 	storage: {
@@ -57,6 +57,10 @@ export class ChoiceInbox {
 		if (ends.length > 0) await storage.setAlarm(Math.min(...ends));
 	}
 
+	webSocketClose(socket: Socket): void {
+		socket.close(1000, 'closed');
+	}
+
 	async #keep(key: string, kept: Kept): Promise<Response> {
 		const { storage } = this.#state;
 		await storage.put(key, kept);
@@ -99,7 +103,7 @@ export function inboxStorage(kv: ViewStorage, inbox: Inbox): ViewStorage {
 		},
 		async list(prefix) {
 			if (!prefix.startsWith(PREFIX)) return kv.list(prefix);
-			const [kept, older]: [string[], string[]] = await Promise.all([ask('/list', { key: prefix }).then((response) => response.json() as Promise<string[]>), kv.list(prefix)]);
+			const [kept, older]: [string[], string[]] = await Promise.all([ask('/list', { key: prefix }).then((response) => response.json() as Promise<string[]>), kv.list(prefix).catch(() => [])]);
 			return [...new Set([...kept, ...older])];
 		},
 	};

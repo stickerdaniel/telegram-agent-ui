@@ -4,7 +4,7 @@ import { ChoiceInbox, inboxStorage } from './inbox.ts';
 
 Object.assign(globalThis, { WebSocketRequestResponsePair: class {} });
 
-test('the comment of an expired pick leaves the inbox, and the next pick to expire stays until then', async () => {
+test('the comment of an expired pick leaves the inbox, and the other stays listed while KV refuses to list', async () => {
 	const kept = new Map<string, unknown>();
 	const alarms: number[] = [];
 	const inbox = new ChoiceInbox({
@@ -20,7 +20,8 @@ test('the comment of an expired pick leaves the inbox, and the next pick to expi
 		getWebSockets: () => [],
 		setWebSocketAutoResponse: () => {},
 	});
-	const storage = inboxStorage(memoryStorage().storage, (request) => inbox.fetch(request));
+	const kv = { ...memoryStorage().storage, list: () => Promise.reject(new Error('KV list() limit exceeded for the day.')) };
+	const storage = inboxStorage(kv, (request) => inbox.fetch(request));
 	const start = Date.now();
 	try {
 		await storage.put('a:v:late:1', new TextEncoder().encode('later'), { expiresAt: start + 2_000 });

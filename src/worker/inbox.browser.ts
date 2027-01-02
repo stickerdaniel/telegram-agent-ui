@@ -9,7 +9,7 @@ import { fetchCall } from '../telegram/fetch.ts';
 import { LISTEN, listen } from '../telegram/listen.ts';
 import { viewClient } from '../view/client.ts';
 import { launchKey, ORIGIN, UPLOAD_KEY } from '../view/fixtures.ts';
-import { WATCH_PATH, WATCH_PROTOCOL } from '../view/watch.ts';
+import { WATCH_PATH, WATCH_PROTOCOL, watchTicket } from '../view/watch.ts';
 
 setDefaultTimeout(240_000);
 
@@ -85,7 +85,7 @@ test('a pick marks the message over the open connection, without a pass of the c
 	second?.close();
 });
 
-test('the connection opens only with the ticket of the upload key', async () => {
+test('the connection opens only with the ticket of the upload key, and closes at once', async () => {
 	const opens = (protocols: string[]) =>
 		new Promise<boolean>((resolve) => {
 			const socket = new WebSocket(`${worker.origin.replace('http', 'ws')}${WATCH_PATH}`, protocols);
@@ -98,8 +98,11 @@ test('the connection opens only with the ticket of the upload key', async () => 
 	expect(await opens([WATCH_PROTOCOL, 'f'.repeat(64)])).toBe(false);
 	expect(await opens([WATCH_PROTOCOL])).toBe(false);
 	expect((await fetch(`${worker.origin}${WATCH_PATH}`, { headers: { Authorization: `Bearer ${UPLOAD_KEY}` } })).status).toBe(401);
-	const { views } = await published();
-	const watch = views.watch?.(() => {});
-	await until(() => watch?.open(), 10_000, 'the connection of the listener');
-	watch?.close();
+	const socket = new WebSocket(`${worker.origin.replace('http', 'ws')}${WATCH_PATH}`, [WATCH_PROTOCOL, await watchTicket(UPLOAD_KEY)]);
+	await new Promise((resolve) => (socket.onopen = resolve));
+	let closed = false;
+	socket.onclose = () => (closed = true);
+	socket.close();
+	await until(() => closed, 3_000, 'the end of the connection');
+	expect(closed).toBe(true);
 });
