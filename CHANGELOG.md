@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.4.0 (2027-01-01)
+
+### Features
+
+- `secret ask` asks for passwords in a form, and `secret run` gives them to one command. ([#48](https://github.com/stickerdaniel/telegram-agent-ui/pull/48))
+- The skill reports milestones on Telegram, not every small step. ([#62](https://github.com/stickerdaniel/telegram-agent-ui/pull/62))
+- The skill shows a GitHub draft as an image before you approve it. ([#66](https://github.com/stickerdaniel/telegram-agent-ui/pull/66))
+- A view with a phone screenshot before the first desktop screenshot is refused. ([#69](https://github.com/stickerdaniel/telegram-agent-ui/pull/69))
+- `listen` takes messages from several chats of one bot, and `chat add` adds one. ([#70](https://github.com/stickerdaniel/telegram-agent-ui/pull/70))
+- `chat photo` sets the photo of a group. ([#73](https://github.com/stickerdaniel/telegram-agent-ui/pull/73))
+- The agent skill checks each HTML page of a view at phone width before sending it. ([#74](https://github.com/stickerdaniel/telegram-agent-ui/pull/74))
+- The same picture sits at the same height in every page tab, and the place stays in pixels. ([#78](https://github.com/stickerdaniel/telegram-agent-ui/pull/78))
+- Test a chat and its view host with `fakeBotApi`, `memoryStorage` and `launchKey`. ([#80](https://github.com/stickerdaniel/telegram-agent-ui/pull/80))
+- Send what an agent writes in a repository to the group of its project. ([#81](https://github.com/stickerdaniel/telegram-agent-ui/pull/81))
+- `send` and `ask` put a label below each picture, and `telegram-agent-ui/label` draws it. ([#83](https://github.com/stickerdaniel/telegram-agent-ui/pull/83))
+- `ask --version-of` replaces an open question and says so on its old message. ([#85](https://github.com/stickerdaniel/telegram-agent-ui/pull/85))
+- An album with a phone screenshot before the first desktop screenshot is refused. ([#94](https://github.com/stickerdaniel/telegram-agent-ui/pull/94))
+- `view put` prints a picture of each page at 1280 and 390 px and refuses empty pictures. ([#98](https://github.com/stickerdaniel/telegram-agent-ui/pull/98))
+
+### Bug Fixes
+
+- A video over 10 MiB keeps its shape, and one without a readable size is refused. ([#61](https://github.com/stickerdaniel/telegram-agent-ui/pull/61))
+- A pick between tabs without roles gets a warning, and `ask --strict` refuses it. ([#68](https://github.com/stickerdaniel/telegram-agent-ui/pull/68))
+- A listener or a question keeps its lock when another process has a different time zone. ([#71](https://github.com/stickerdaniel/telegram-agent-ui/pull/71))
+
+
 ## 0.3.0 (2026-12-25)
 
 ### Features

@@ -554,3 +554,67 @@ test('the listener applies a choice made in the view within its pass and hands t
 		server.stop();
 	}
 });
+
+test('over an open connection the listener applies a pick that came during a pass, and tries one again that failed', async () => {
+	const handle = createViewHandler({ storage: memoryStorage().storage, botId: BOT, allowedUsers: [USER], uploadKey: UPLOAD_KEY, mediaKey: MEDIA_KEY, publicKey: hex });
+	const client = viewClient({ origin: ORIGIN, uploadKey: UPLOAD_KEY, fetch: handle, lateWindow: 0 });
+	const put = await client.put({ view: { v: 1, tabs: ['Compact', 'Wide'].map((label) => ({ label, content: { markdown: label } })) }, media: [] });
+	if (put.kind !== 'ok') throw new Error('not published');
+	const post = async (ref: string, n: number, c: string) => (await handle(new Request(`${ORIGIN}/api/answer?v=${put.id}&q=${ref}&n=${n}&c=${c}`, { method: 'POST', headers: { Authorization: `tma ${await launch()}` } }))).status;
+	LISTEN.choices = 50;
+	const store = memoryStore();
+	const server = fakeBotApi();
+	const call = fetchCall({ token: TOKEN, apiUrl: server.url });
+	const chat = createChat({ call, store, chat: 111 });
+	const controller = new AbortController();
+	let tell = () => {};
+	let held: Promise<void> | undefined;
+	let asked = 0;
+	const views: ViewClient = {
+		...client,
+		async choices() {
+			const read = await client.choices();
+			asked++;
+			await held;
+			return read;
+		},
+		watch(onChoice) {
+			tell = onChoice;
+			return { open: () => true, close: () => {} };
+		},
+	};
+	const applied: number[] = [];
+	const onViewChoice = async ({ index }: { index: number }) => {
+		if (index === 1 && !applied.includes(-1)) {
+			applied.push(-1);
+			throw new Error('the message is being edited');
+		}
+		applied.push(index);
+	};
+	const ask = (ref: string) => client.context(put.id, ref, BODY, { options: ['Compact', 'Wide'].map((label, index) => ({ index, label, tab: label })), once: false, desk: true });
+	const reached = async (count: number) => {
+		for (const end = Date.now() + 10_000; applied.length < count; await Bun.sleep(10)) if (Date.now() > end) throw new Error(`only ${JSON.stringify(applied)} within 10 s`);
+	};
+	const running = listen({ chat, target: 111, origin: server.url, allow: [111], call, store, views, onViewChoice, signal: controller.signal });
+	try {
+		for (const ref of ['d1', 'd2']) expect(await ask(ref)).toEqual({ kind: 'ok' });
+		const first = Promise.withResolvers<void>();
+		held = first.promise;
+		const before = asked;
+		tell();
+		while (asked === before) await Bun.sleep(5);
+		expect(await post('d1', 0, cid(1))).toBe(200);
+		tell();
+		held = undefined;
+		first.resolve();
+		await reached(1);
+		expect(await post('d2', 1, cid(2))).toBe(200);
+		tell();
+		await reached(3);
+		expect(applied).toEqual([0, -1, 1]);
+	} finally {
+		controller.abort();
+		await running;
+		server.stop();
+	}
+});

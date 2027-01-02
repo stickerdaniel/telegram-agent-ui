@@ -6,7 +6,7 @@ import type { ChoiceBinding, Labels, StoredChoice, User } from '../core/types.ts
 import { pageFiles } from '../secret/page.ts';
 import { SECRET_FORMAT, type SecretRelays, secretHost } from '../secret/host.ts';
 import { FRAME_PAGE, FRAME_POLICY } from './frame.ts';
-import { readCapped, sameSecret } from './http.ts';
+import { offered, readCapped, sameSecret, upgraded } from './http.ts';
 import { isPublicKey, verifyLaunchData } from './launch.ts';
 import { MEDIA_URL_LIFE, MEDIA_WAIT, mediaPath, mediaSigned, PLACEHOLDER_SVG, parseRange } from './media.ts';
 import { shellPage, shellPolicy, shellScriptHash } from './shell.ts';
@@ -43,6 +43,7 @@ import {
 	type ViewRecord,
 } from './stored.ts';
 import { type CssVars, parseTheme, themeIssue } from './theme.ts';
+import { WATCH_PATH, WATCH_PROTOCOL, watchTicket } from './watch.ts';
 
 export { type LaunchVerdict, TELEGRAM_PUBLIC_KEY, verifyLaunchData } from './launch.ts';
 export { SHELL_SCRIPT, shellScriptHash } from './shell.ts';
@@ -73,6 +74,7 @@ export type ViewHandlerConfig = {
 	theme?: CssVars;
 	publicKey?: string;
 	secretRelay?: SecretRelays;
+	watchChoices?: () => Promise<Response>;
 };
 
 type Status = 400 | 401 | 403 | 404 | 409 | 410 | 413 | 415 | 416 | 429 | 500;
@@ -361,6 +363,14 @@ export function createViewHandler(config: ViewHandlerConfig): (request: Request)
 		return json({ choices });
 	}
 
+	async function watchAnswers(request: Request): Promise<Response> {
+		if (!config.watchChoices) return refuse(404, 'this host announces no choices');
+		const ticket = offered(request, WATCH_PROTOCOL);
+		if (ticket === undefined || !(await sameSecret(ticket, await watchTicket(uploadKey)))) return refuse(401, `a listener offers the protocols ${WATCH_PROTOCOL} and its ticket`);
+		const response = await config.watchChoices();
+		return response.status === 101 ? upgraded(response, WATCH_PROTOCOL) : refuse(500, 'the choices cannot be watched');
+	}
+
 	async function deleteAnswer(encoded: string): Promise<Response> {
 		let key: string;
 		try {
@@ -407,6 +417,7 @@ export function createViewHandler(config: ViewHandlerConfig): (request: Request)
 		if (method === 'GET' && url.pathname === '/api/view') return getView(request, url);
 		if (method === 'GET' && first === 'm' && parts.length === 4) return getMedia(request, url, parts.slice(1));
 		if (method === 'POST' && url.pathname === '/api/answer') return postAnswer(request, url);
+		if (method === 'GET' && url.pathname === WATCH_PATH) return watchAnswers(request);
 		const answers = method === 'GET' && url.pathname === '/api/answers';
 		const answer = method === 'DELETE' && first === 'api' && second === 'answer' && parts.length === 3 && third !== undefined;
 		if (answers || answer) {

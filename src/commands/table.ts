@@ -12,10 +12,11 @@ import { bindingOf, inView } from '../core/render.ts';
 import { HOOK_REF_PREFIX, isHookRef, LIMITS, REF, VIEW_ID } from '../core/shape.ts';
 import type { Attachment, Option, Outcome, PreparedView, Question, TabRole, ViewClient, Warning } from '../core/types.ts';
 import { openPublishable, typeOf } from '../files/roots.ts';
-import { isAdmin, isChatName, setChatPhoto } from '../telegram/chats.ts';
+import { CHAT_DESCRIPTION, isAdmin, isChatName, setChatDescription, setChatPhoto } from '../telegram/chats.ts';
 import { fetchFile, type FileSource } from '../telegram/fetch-file.ts';
 import { CURSOR_KEY, listen, parseCursor } from '../telegram/listen.ts';
 import { MESSAGE_PREFIX, parseStoredMessage, type StoredMessage, storedKey } from '../telegram/messages.ts';
+import { pin } from '../telegram/pin.ts';
 import { type ReactResult, react } from '../telegram/react.ts';
 import { createTopic, setTopicIcon, type TopicRefused, type TopicUncertain, topicIcons, topicMode } from '../telegram/topics.ts';
 import { parseStoredUpdate, type StoredUpdate, UPDATE_ATTEMPTS, UPDATE_PREFIX } from '../telegram/updates.ts';
@@ -353,11 +354,26 @@ const send = command({
 	name: 'send',
 	description: 'Sends a message that asks nothing, from Markdown, with its files as replies. Prints its Sent, which edit takes.',
 	tool: 'send_message',
-	params: [FILES, LABELS, VIEW, CHAT, HOME, TOPIC, REPLY_TO, { name: 'silent', type: 'boolean', description: 'Sends without a notification sound.' }, STRICT, DRY_RUN, BODY],
+	params: [
+		FILES,
+		LABELS,
+		VIEW,
+		{ name: 'link', type: 'string', description: 'An https address: the message gets a button that opens it.', cli: { label: 'url' } },
+		{ name: 'linkText', type: 'string', description: 'The link button text, Open by default.', cli: { label: 'text' } },
+		CHAT,
+		HOME,
+		TOPIC,
+		REPLY_TO,
+		{ name: 'silent', type: 'boolean', description: 'Sends without a notification sound.' },
+		STRICT,
+		DRY_RUN,
+		BODY,
+	],
 	async run(input, context) {
+		if (input.linkText !== undefined && input.link === undefined) return failed({ error: 'usage', message: '--link-text needs --link' });
 		const attach = attachOf(input.files, context);
 		const session = await openSession(context, { chat: recipient(input, context, replyIn(input)), ...labelsOf(input.labels, attach.attach) });
-		const spec = message({ markdown: input.body }, { ...attach, ...viewHost(session, input.view), ...(input.silent ? { silent: true } : {}) });
+		const spec = message({ markdown: input.body }, { ...attach, ...viewHost(session, input.view), ...(input.link !== undefined ? { link: { text: input.linkText ?? 'Open', url: input.link } } : {}), ...(input.silent ? { silent: true } : {}) });
 		const outcome = await session.chat.send(spec, { ...placeOf(input), ...(input.strict ? { strict: true } : {}), ...(input.dryRun ? { dryRun: true } : {}) });
 		if (outcome.kind === 'ok' || outcome.kind === 'dry') report(context, outcome.warnings);
 		return fromOutcome(outcome, (result) => (result.kind === 'dry' ? dry(result, session) : { ...result.sent }));
@@ -658,6 +674,22 @@ const reactCommand = command({
 	},
 });
 
+const pinCommand = command({
+	name: 'pin',
+	description: 'Pins a message. In a group the bot needs the admin right to pin.',
+	params: [
+		CHAT,
+		HOME,
+		{ name: 'message', type: 'integer', required: true, description: 'The message id.', cli: { positional: true, label: 'message id' } },
+		{ name: 'off', type: 'boolean', description: 'Unpins it.' },
+	],
+	async run(input, context) {
+		const session = await openSession(context, { chat: recipient(input, context, `message ${input.message}`) });
+		const set = await pin(session.call, session.chatId, input.message, !input.off);
+		return set.kind === 'ok' ? done({ message: input.message, pinned: !input.off }) : telegramFailure(set, 'run pin again');
+	},
+});
+
 function refuseTaken(config: Config, name: string, id: number): void {
 	const known = Object.entries(config.chats ?? {});
 	if (known.some(([taken]) => taken === name)) throw new Failed({ error: 'refused', code: 'conflict', message: `the name ${name} is taken` });
@@ -717,6 +749,23 @@ const chatPhoto = command({
 	},
 });
 
+const chatDescription = command({
+	name: 'chat description',
+	description: 'Sets the description of a group. The bot must be an admin there that may change the group info.',
+	params: [
+		{ name: 'name', type: 'string', required: true, description: 'The name of the group in chats.', cli: { positional: true } },
+		{ name: 'text', type: 'string', required: true, description: `Plain text of at most ${CHAT_DESCRIPTION.most} characters. Empty removes the description.`, cli: { positional: true } },
+	],
+	async run({ name, text }, context) {
+		if (text.length > CHAT_DESCRIPTION.most) return failed({ error: 'refused', code: 'shape', message: `a description has at most ${CHAT_DESCRIPTION.most} characters, not ${text.length}` });
+		const { call, config } = await openSession(context);
+		const chat = own(config.chats, name);
+		if (chat === undefined) return failed({ error: 'refused', code: 'chat', message: `the config has no chat ${name}: chat add adds one` });
+		const set = await setChatDescription(call, chat, text);
+		return set.kind === 'ok' ? done({ chat: name, description: text }) : telegramFailure(set, 'run chat description again');
+	},
+});
+
 const topicCreate = command({
 	name: 'topic create',
 	description: 'Makes a topic in the private chat and prints its id, which send and ask take as --topic. Needs topic mode.',
@@ -764,11 +813,11 @@ async function warnReplaced(views: ViewClient, id: string, labels: readonly stri
 	}
 }
 
-async function photographed(prepared: PreparedView, context: Context): Promise<{ kind: 'blank'; reason: string } | { kind: 'ok'; shown: { shots?: string[] } }> {
+async function photographed(prepared: PreparedView, context: Context): Promise<{ kind: 'unfit'; reason: string } | { kind: 'ok'; shown: { shots?: string[] } }> {
 	if (context.env.CHROME_PATH === '') return { kind: 'ok', shown: {} };
 	const browser = findBrowser(context.env);
 	const taken = browser === undefined ? { kind: 'failed' as const, reason: 'no Chrome, Chromium or Edge was found, and CHROME_PATH names none' } : await shotsOf(prepared, browser);
-	if (taken.kind === 'blank') return taken;
+	if (taken.kind === 'unfit') return taken;
 	if (taken.kind === 'failed') context.log(`warning unseen: ${taken.reason}. Open each page at 1280 px and 390 px before you send the view`);
 	for (const { label, content } of prepared.view.tabs) {
 		if ('page' in content && content.script) context.log(`warning unseen: tab "${label}" runs scripts, which view put does not run on this machine. Open it in the view before you send it`);
@@ -822,7 +871,7 @@ const viewPut = command({
 		const ready = await prepareView({ ...(input.title !== undefined ? { title: input.title } : {}), tabs: read.tabs }, { roots: session.roots, ...(input.raw ? { raw: true } : {}), ...(input.script ? { script: true } : {}) });
 		if (ready.kind === 'refused') return failed({ error: 'refused', code: ready.code, message: ready.reason });
 		const seen = await photographed(ready.prepared, context);
-		if (seen.kind === 'blank') return failed({ error: 'refused', code: 'shape', message: seen.reason });
+		if (seen.kind === 'unfit') return failed({ error: 'refused', code: 'shape', message: seen.reason });
 		const labels = read.tabs.map((tab) => tab.label);
 		if (!views) return done({ dryRun: true, roots: session.roots, tabs: labels, files: ready.files, media: ready.prepared.media.length, ...seen.shown });
 		if (input.replace !== undefined) await warnReplaced(views, input.replace, labels, context);
@@ -999,8 +1048,10 @@ export const commands: readonly Command[] = [
 	listenCommand,
 	fetchCommand,
 	reactCommand,
+	pinCommand,
 	chatAdd,
 	chatPhoto,
+	chatDescription,
 	topicCreate,
 	topicIconsCommand,
 	topicIcon,

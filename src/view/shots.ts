@@ -8,7 +8,7 @@ import { isNat, isRecord, isString } from '../core/check.ts';
 import type { PreparedView, StoredView } from '../core/types.ts';
 import { SHELL_LIB } from './shell.ts';
 
-export type Shots = { kind: 'ok'; shots: string[] } | { kind: 'blank'; reason: string } | { kind: 'failed'; reason: string };
+export type Shots = { kind: 'ok'; shots: string[] } | { kind: 'unfit'; reason: string } | { kind: 'failed'; reason: string };
 
 const BROWSERS = [
 	'/usr/bin/google-chrome',
@@ -30,6 +30,8 @@ const SCREENS = [
 const GAP = 24;
 const WIDTH = SCREENS.reduce((sum, { width }) => sum + width + GAP, GAP);
 const LIMITS = { height: 6_000, ms: 45_000 };
+const CUT = 8;
+const DESKTOP = { width: 1_000, hidden: 40_000 };
 const BLANK = { share: 0.002, colour: 24, width: 300, height: 150 };
 
 type Draw = { pagePrefix: (vars: object, dark: boolean, raw: boolean, bridge: boolean, script: boolean) => string; resolveMedia: (text: string, urls: readonly string[]) => string };
@@ -50,7 +52,7 @@ function sheetsOf({ view, media }: PreparedView): Sheet[] {
 	const sheetOf = ({ label, content }: StoredView['tabs'][number]): Sheet => {
 		if ('page' in content) return { label, shown: true, html: content.script ? '' : draw.pagePrefix({}, false, content.raw === true, false, false) + draw.resolveMedia(content.page, urls) };
 		const indexes = 'gallery' in content ? content.gallery.filter(({ type }) => type.startsWith('image/')).map((item) => item.media) : 'markdown' in content ? Object.values(content.media ?? {}) : [];
-		return { label, shown: false, html: pictures(indexes) };
+		return { label, shown: false, html: indexes.length > 0 ? `<style>img { max-width: 100%; }</style>${pictures(indexes)}` : '' };
 	};
 	return view.tabs.map(sheetOf).filter(({ html }) => html !== '');
 }
@@ -96,9 +98,51 @@ const MEASURE = `(async function () {
 		});
 		return other / (data.length / 4);
 	}
+	function shownWidth(element, view) {
+		var box = element.getBoundingClientRect();
+		var left = Math.max(box.left, 0);
+		var right = Math.min(box.right, view.document.documentElement.clientWidth);
+		var position = view.getComputedStyle(element).position;
+		for (var around = element.parentElement; around && around !== view.document.body && position !== 'fixed'; around = around.parentElement) {
+			var style = view.getComputedStyle(around);
+			if (position === 'absolute' && style.position === 'static') continue;
+			position = style.position;
+			if (style.overflowX === 'visible') continue;
+			var edge = around.getBoundingClientRect().left + around.clientLeft;
+			left = Math.max(left, edge);
+			right = Math.min(right, edge + around.clientWidth);
+		}
+		return Math.max(0, right - left);
+	}
+	var cut = frames.flatMap(function (frame) {
+		return Array.from(frame.contentDocument.querySelectorAll('img, video')).flatMap(function (element, index, every) {
+			var width = element.getBoundingClientRect().width;
+			var shown = shownWidth(element, frame.contentWindow);
+			if (width - shown <= ${CUT}) return [];
+			var kind = element.localName === 'video' ? 'video' : 'picture';
+			var nth = every.slice(0, index + 1).filter(function (other) { return other.localName === element.localName; }).length;
+			return [kind + ' ' + nth + ' is ' + Math.round(width) + ' px wide on a screen of ' + frame.width + ' px, which shows ' + Math.round(shown) + ' px of it'];
+		});
+	})[0];
+	function folded() {
+		var wide = Array.from(frames[0].contentDocument.body.querySelectorAll('*'));
+		var narrow = Array.from(frames[1].contentDocument.body.querySelectorAll('*'));
+		if (wide.length !== narrow.length) return;
+		var at = wide.findIndex(function (element, index) {
+			var box = element.getBoundingClientRect();
+			return box.width * box.height >= ${DESKTOP.hidden} && narrow[index].getClientRects().length === 0 && frames[0].contentWindow.getComputedStyle(element).visibility === 'visible';
+		});
+		if (at < 0) return;
+		var pictured = narrow.slice(0, at).some(function (element) {
+			return element.localName === 'img' && element.getClientRects().length > 0 && element.naturalWidth >= ${DESKTOP.width} && element.naturalHeight < element.naturalWidth * 1.9;
+		});
+		if (pictured) return;
+		var box = wide[at].getBoundingClientRect();
+		return 'a phone hides a part of ' + Math.round(box.width) + ' x ' + Math.round(box.height) + ' px that a desktop shows' + (wide[at].innerText.trim() ? ', "' + wide[at].innerText.trim().replace(/\\s+/g, ' ').slice(0, 60) + '"' : '') + ', and no desktop picture stands above it. Put a screenshot of the desktop version, at least ${DESKTOP.width} px wide, above it';
+	}
 	var blank = all[0].findIndex(function (image) { return image.naturalWidth >= ${BLANK.width} && image.naturalHeight >= ${BLANK.height} && drawn(image) < ${BLANK.share}; });
 	var found = all[0][blank];
-	return { height: document.documentElement.scrollHeight, blank: found ? 'picture ' + (blank + 1) + ' (' + found.naturalWidth + ' x ' + found.naturalHeight + ')' : '' };
+	return { height: document.documentElement.scrollHeight, unfit: found ? 'picture ' + (blank + 1) + ' (' + found.naturalWidth + ' x ' + found.naturalHeight + ') shows one colour and almost nothing else. Open the picture, cut it again so that it shows the change' : cut ? cut + '. Fit it into the page with max-width: 100%. If it is too small to read there, show the changed part below it as a picture of its own' : folded() || '' };
 })()`;
 
 type Message = Record<string, unknown>;
@@ -153,9 +197,9 @@ function launch(path: string, home: string): Browser {
 	};
 }
 
-const isMeasure = (value: unknown): value is { height: number; blank: string } => isRecord(value) && isNat(value.height) && isString(value.blank);
+const isMeasure = (value: unknown): value is { height: number; unfit: string } => isRecord(value) && isNat(value.height) && isString(value.unfit);
 
-async function photographer({ ask }: Browser): Promise<(file: string) => Promise<{ blank: string } | { png: Buffer }>> {
+async function photographer({ ask }: Browser): Promise<(file: string) => Promise<{ unfit: string } | { png: Buffer }>> {
 	const { targetId } = await ask('Target.createTarget', { url: 'about:blank' });
 	const { sessionId } = await ask('Target.attachToTarget', { targetId, flatten: true });
 	if (!isString(sessionId)) throw new Error('the browser opened no page');
@@ -165,7 +209,7 @@ async function photographer({ ask }: Browser): Promise<(file: string) => Promise
 		const { result } = await ask('Runtime.evaluate', { expression: MEASURE, awaitPromise: true, returnByValue: true }, sessionId);
 		const measure = isRecord(result) ? result.value : undefined;
 		if (!isMeasure(measure)) throw new Error('the browser measured no page');
-		if (measure.blank !== '') return { blank: measure.blank };
+		if (measure.unfit !== '') return { unfit: measure.unfit };
 		const { data } = await ask('Page.captureScreenshot', { format: 'png', captureBeyondViewport: true, clip: { x: 0, y: 0, width: WIDTH, height: measure.height, scale: 1 } }, sessionId);
 		if (!isString(data)) throw new Error('the browser took no picture');
 		return { png: Buffer.from(data, 'base64') };
@@ -185,7 +229,7 @@ export async function shotsOf(prepared: PreparedView, browserPath: string): Prom
 			const file = join(home, 'sheet.html');
 			writeFileSync(file, sheetPage(sheet));
 			const shot = await photograph(file);
-			if ('blank' in shot) return { kind: 'blank', reason: `tab "${sheet.label}": ${shot.blank} shows one colour and almost nothing else. Open the picture, cut it again so that it shows the change, and put the view again` };
+			if ('unfit' in shot) return { kind: 'unfit', reason: `tab "${sheet.label}": ${shot.unfit}, and put the view again` };
 			if (sheet.shown) taken.push(shot.png);
 		}
 		if (taken.length === 0) return { kind: 'ok', shots: [] };

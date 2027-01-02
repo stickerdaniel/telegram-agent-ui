@@ -226,6 +226,8 @@ export function fakeBotApi() {
 			}
 			case 'setChatPhoto':
 				return adminIn.has(Number(payload.chat_id)) && files.some((file) => file.field === 'photo') ? ok(true) : refusal(400, 'Bad Request: not enough rights to change chat photo');
+			case 'setChatDescription':
+				return adminIn.has(Number(payload.chat_id)) ? ok(true) : refusal(400, 'Bad Request: not enough rights to set chat description');
 			case 'createForumTopic':
 				return ok({ message_thread_id: ++nextTopic, name: payload.name, icon_color: 7322096 });
 			case 'getForumTopicIconStickers':
@@ -244,6 +246,9 @@ export function fakeBotApi() {
 				if (isRecord(payload.reply_markup) && !Array.isArray(payload.reply_markup.inline_keyboard)) return refusal(400, 'Bad Request: inline keyboard expected');
 				return edited(message, {}, payload.reply_markup);
 			}
+			case 'pinChatMessage':
+			case 'unpinChatMessage':
+				return named(payload) ? ok(true) : refusal(400, `Bad Request: message to ${method === 'pinChatMessage' ? 'pin' : 'unpin'} not found`);
 			case 'deleteMessage': {
 				const message = named(payload);
 				if (!message) return refusal(400, 'Bad Request: message to delete not found');

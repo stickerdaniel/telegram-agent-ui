@@ -85,6 +85,15 @@ telegram-agent-ui listen --on-update 'my-desk ingest -'
 
 `fetch <file id>` downloads a file the user sent and prints `{ id, path, bytes, cached }`. It reads only a file id that a message of an allowed user in a configured chat carried, which the listener records; any other id is refused with `forbidden` before a request goes out. Files go to `media/` in the store, one copy per file: a second fetch, also of another file id of the same file, returns that copy. The cloud Bot API serves files up to 20 MB. With a local Bot API server, `localFiles` in the config, or `TELEGRAM_AGENT_UI_LOCAL_FILES`, names its file directory beside `apiUrl`, and `fetch` copies a file from there, up to 2,000 MB.
 
+`send --link <url>` puts a button under the message that opens an https address, and `--link-text` names it in place of `Open`. `pin <message id>` pins a message at the top of its chat, and `pin <message id> --off` takes the pin off. Telegram for iPhone shows that button in the pinned bar too, one tap away:
+
+```sh
+telegram-agent-ui send --link https://example.com - <<< 'Live site'
+# {"chat":111,"message":640,"files":[],"link":{"text":"Open","url":"https://example.com"}}
+telegram-agent-ui pin 640
+# {"message":640,"pinned":true}
+```
+
 `topic create <name>` makes a topic in the private chat and prints its id, which `send --topic <id>` and `ask --topic <id>` take; a lost answer is not sent again, since it could make a second topic. `topic icons` lists the icons a topic may have, and `topic icon <id> <custom emoji id>` sets one. `send` and `ask` take `--reply-to <message id>` to reply to that message in the chat. They need topic mode, which a person turns on in @BotFather and `info` shows as `topics`. `react <message id> <emoji>` sets the bot's emoji on a message, or clears it without an emoji.
 
 `ask` sends a question and returns at once. `wait` returns the answer, or `pending` after 10 s. A tap turns the picked button green with a `✓` before its label, and the other buttons lose their style.
@@ -176,7 +185,7 @@ It deploys the Worker of the installed package as `telegram-agent-ui-<bot id>` w
 
 `view deploy` passes the environment on to wrangler, so a changed `XDG_CONFIG_HOME` hides wrangler's own login.
 
-`view put` publishes a view, one `--tab <label> <file>` per tab, and prints its id. A tab is a `.md`, `.diff`, `.patch` or `.html` file below the roots. Tabs outside the roots are refused like body files. The view includes local and `https:` PNG, JPEG, WebP, GIF and MP4 files a tab names. A failed `https:` download refuses the view. The error names the tab, address and reason. A tab that shows a phone screenshot before its first desktop screenshot is refused: desktop pictures come first. `view put` opens each tab in Chrome, Chromium or Edge before the upload, `CHROME_PATH` names another one, and an empty `CHROME_PATH` skips this. It prints `shots`, one PNG per page tab with the page at 1280 px beside 390 px: open them before you send the view. A tab whose picture shows one colour and under 0.2 % else is refused, such as a screenshot cut at the wrong place. Without a browser the view goes up with `warning unseen`, and so does a `--script` page: `view put` runs no page script on your machine. `--tab <label> <file>...` with png, jpg, jpeg, webp, gif and mp4 files is a gallery tab: the view shows the images and plays each video inline, seeking through the host's `Range` answers. `send --view <id>` and `ask --view <id>` give the message a button that opens the view. A question's body shows above the tab row: its first two lines, flowing around a chevron button at the top right. A tap on the chevron or on the text slides the rest in and pushes the page down; a second tap on the chevron or Escape slides it out. A body of two lines shows whole, without the button. An option whose label equals a tab label opens that tab once it is picked.
+`view put` publishes a view, one `--tab <label> <file>` per tab, and prints its id. A tab is a `.md`, `.diff`, `.patch` or `.html` file below the roots. Tabs outside the roots are refused like body files. The view includes local and `https:` PNG, JPEG, WebP, GIF and MP4 files a tab names. A failed `https:` download refuses the view. The error names the tab, address and reason. A tab that shows a phone screenshot before its first desktop screenshot is refused: desktop pictures come first. `view put` opens each tab in Chrome, Chromium or Edge before the upload, `CHROME_PATH` names another one, and an empty `CHROME_PATH` skips this. It prints `shots`, one PNG per page tab with the page at 1280 px beside 390 px: open them before you send the view. A tab whose picture shows one colour and under 0.2 % else is refused, such as a screenshot cut at the wrong place. A page that cuts off a picture or video at its side at either width is refused, also when the cut part scrolls into view. A page that hides a part on a phone that it shows on a desktop, such as the sidebar of a live drawing, is refused unless a desktop picture at least 1000 px wide stands above that part. Without a browser the view goes up with `warning unseen`, and so does a `--script` page: `view put` runs no page script on your machine. `--tab <label> <file>...` with png, jpg, jpeg, webp, gif and mp4 files is a gallery tab: the view shows the images and plays each video inline, seeking through the host's `Range` answers. `send --view <id>` and `ask --view <id>` give the message a button that opens the view. A question's body shows above the tab row: its first two lines, flowing around a chevron button at the top right. A tap on the chevron or on the text slides the rest in and pushes the page down; a second tap on the chevron or Escape slides it out. A body of two lines shows whole, without the button. An option whose label equals a tab label opens that tab once it is picked.
 
 ```sh
 telegram-agent-ui view put --title 'Settings page' --tab Compact mocks/compact.html --tab Wide mocks/wide.html
@@ -195,7 +204,7 @@ telegram-agent-ui view put \
 
 The view puts A, B, C before the options in order, colours the letter of the recommended one and opens there; a comparison shows its label alone. Every tab has a role or none has. A question answered in such a view has its options in the order of the view, and `--replace` keeps that order while the question is open. The view host must list the format `roles`: an older one needs `view deploy` first. A view without roles shows its labels as they are; `ask` warns about a pick in it, and `--strict` refuses it.
 
-An option of `ask --view` whose label is a tab can be picked on the message and in the view: the bottom of the view shows `Choose` with the option of the open tab and `with changes`, which takes a comment of up to 2000 characters. The answer carries that comment as `comment`. The view host stores the pick, and the listener applies it within about 3 s, plus up to 60 s while Cloudflare KV shows a new key. The message shows the pick either way. When the view host refuses the options, only the message takes the pick. Once a question is closed, by `close` or by its expiry, the view hides these buttons and takes no pick. Telegram's own control at the top closes a view.
+An option of `ask --view` whose label is a tab can be picked on the message and in the view: the bottom of the view shows `Choose` with the option of the open tab and `with changes`, which takes a comment of up to 2000 characters. The answer carries that comment as `comment`. The view host stores the pick and tells the listener over a WebSocket, so the listener applies it at once. On a view host deployed by an earlier version, and with Node 20, the listener asks every 3 s, and the pick can wait up to 60 s more in Cloudflare KV: run `view deploy` after the update. The message shows the pick either way. When the view host refuses the options, only the message takes the pick. Once a question is closed, by `close` or by its expiry, the view hides these buttons and takes no pick. Telegram's own control at the top closes a view.
 
 `ask --answer-in view` leaves the option buttons out of the message, and each option needs a tab of its label. The view button turns green and reads `✓` and the option after a pick, but stays unchanged in a group of 2 or more `users` because the message shows the picks. Before the message goes out, the view host must list the format `answers`, show every bound tab and store the question with its options; otherwise `ask` sends nothing and exits 7. Such a question closes when its view expires.
 
@@ -286,6 +295,13 @@ telegram-agent-ui chat add web -1001234567890
 ```sh
 telegram-agent-ui chat photo web logo.png
 # {"chat":"web","photo":"/work/web/logo.png"}
+```
+
+`chat description` sets the text on the info page of a named group, such as the link to its live site. It has at most 255 characters. An empty text removes it:
+
+```sh
+telegram-agent-ui chat description web https://example.com
+# {"chat":"web","description":"https://example.com"}
 ```
 
 An `--on-message` item of a named chat carries its name as `chat`. An item of the home chat has no `chat`. An item that waited while its chat left the config carries the chat id as a number. An `--on-update` item holds the chat id in `update`. `users` decides who may write, in every chat. `fetch` reads the files of all configured chats.

@@ -19,9 +19,11 @@ beforeAll(() => {
 	const ink = (every: number) => picture(800, 290, (x, y) => ((y * 800 + x) % every < 8 ? [20, 20, 20] : [250, 250, 250]));
 	writeFileSync(join(dir, 'empty.png'), ink(232_000));
 	writeFileSync(join(dir, 'drawn.png'), ink(1_600));
+	writeFileSync(join(dir, 'large.png'), picture(1600, 900, (x) => (x % 200 < 100 ? [20, 20, 20] : [250, 250, 250])));
 	writeFileSync(join(dir, 'wide.html'), '<style>body { margin: 0; height: 1500px; background: #ff0000; } @media (width < 600px) { body { background: #0000ff; } }</style>');
+	writeFileSync(join(dir, 'fits.html'), '<style>img { max-width: 100%; }</style><pre style="overflow-x: auto"><code>' + 'a long line of code '.repeat(20) + '</code></pre><div style="overflow: hidden; border-radius: 12px"><img src="drawn.png"></div>');
 	for (const name of ['empty', 'drawn']) {
-		writeFileSync(join(dir, `${name}.html`), `<p>The change:</p><img src="drawn.png"><img src="${name}.png">`);
+		writeFileSync(join(dir, `${name}.html`), `<style>img { max-width: 100%; }</style><p>The change:</p><img src="drawn.png"><img src="${name}.png">`);
 		writeFileSync(join(dir, `${name}.md`), `![The change](${name}.png)`);
 	}
 });
@@ -41,7 +43,7 @@ async function put(tabs: { label: string; file: string }[], { chrome = browser ?
 }
 
 withBrowser('view put prints a picture of each page tab at 1280 px beside 390 px', async () => {
-	const { out, shots, log, published } = await put([{ label: 'Page', file: 'wide.html' }, { label: 'Notes', file: 'drawn.md' }, { label: 'Other', file: 'drawn.html' }]);
+	const { out, shots, log, published } = await put([{ label: 'Page', file: 'wide.html' }, { label: 'Notes', file: 'drawn.md' }, { label: 'Other', file: 'drawn.html' }, { label: 'Shots', file: 'large.png' }]);
 	expect(out).toMatchObject({ id: expect.any(String) });
 	expect(published).toBe(true);
 	expect(shots).toHaveLength(2);
@@ -72,6 +74,40 @@ withBrowser.each([
 	const { out, published } = await put([{ label: 'After', file: 'drawn.html' }, ...files.map((file) => ({ label: 'Before', file }))]);
 	expect(out).toMatchObject({ error: 'refused', code: 'shape', message: expect.stringContaining(`tab "Before": ${named}`) });
 	expect(published).toBe(false);
+});
+
+withBrowser.each([
+	['a picture in a box that scrolls sideways', '<div style="margin: 0 16px; overflow-x: auto"><img src="drawn.png" style="width: 760px"></div>', 'picture 1 is 760 px wide on a screen of 390 px, which shows 358 px of it'],
+	['a picture wider than the page', '<p>The change:</p><img src="drawn.png"><img src="drawn.png" style="max-width: none">', 'picture 2 is 800 px wide on a screen of 390 px'],
+	['a picture cut at its left edge', '<div style="margin-left: 200px; overflow: hidden"><img src="drawn.png" style="width: 300px; margin-left: -100px"></div>', 'picture 1 is 300 px wide on a screen of 1280 px, which shows 200 px of it'],
+])('view put refuses %s, and publishes nothing', async (_, html, named) => {
+	writeFileSync(join(dir, 'cut.html'), `<style>body { margin: 0; } img { display: block; max-width: 100%; } div img { max-width: none; }</style>${html}`);
+	const { out, published } = await put([{ label: 'After', file: 'fits.html' }, { label: 'Before', file: 'cut.html' }]);
+	expect(out).toMatchObject({ error: 'refused', code: 'shape', message: expect.stringContaining(`tab "Before": ${named}`) });
+	expect(published).toBe(false);
+});
+
+const FOLDING = '<style>body { margin: 0; } img { display: block; max-width: 100%; } aside { width: 260px; height: 600px; } small { display: block; width: 90px; height: 40px; } @media (width < 768px) { aside, small { display: none; } }</style>';
+const DRAWING = '<aside>Inbox and accounts</aside><main>Files</main>';
+
+withBrowser.each([
+	['stands alone', DRAWING],
+	['stands above its desktop picture', `${DRAWING}<img src="large.png">`],
+	['stands below a picture too narrow for a desktop', `<img src="drawn.png">${DRAWING}`],
+])('view put refuses a drawing that folds on a phone and %s, and publishes nothing', async (_, html) => {
+	writeFileSync(join(dir, 'folds.html'), FOLDING + html);
+	const { out, published } = await put([{ label: 'After', file: 'fits.html' }, { label: 'Before', file: 'folds.html' }]);
+	expect(out).toMatchObject({ error: 'refused', code: 'shape', message: expect.stringContaining('tab "Before": a phone hides a part of 260 x 600 px that a desktop shows, "Inbox and accounts"') });
+	expect(published).toBe(false);
+});
+
+withBrowser.each([
+	['a drawing that folds on a phone below its desktop picture', `<img src="large.png">${DRAWING}`],
+	['a page that hides only a small part on a phone', '<small>Menu</small><main>Files</main>'],
+])('view put publishes %s', async (_, html) => {
+	writeFileSync(join(dir, 'folds.html'), FOLDING + html);
+	const { published } = await put([{ label: 'After', file: 'folds.html' }]);
+	expect(published).toBe(true);
 });
 
 test('an empty CHROME_PATH publishes without pictures and without a warning', async () => {
