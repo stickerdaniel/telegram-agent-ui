@@ -31,6 +31,7 @@ const GAP = 24;
 const WIDTH = SCREENS.reduce((sum, { width }) => sum + width + GAP, GAP);
 const LIMITS = { height: 6_000, ms: 45_000 };
 const CUT = 8;
+const DESKTOP = { width: 1_000, hidden: 40_000 };
 const BLANK = { share: 0.002, colour: 24, width: 300, height: 150 };
 
 type Draw = { pagePrefix: (vars: object, dark: boolean, raw: boolean, bridge: boolean, script: boolean) => string; resolveMedia: (text: string, urls: readonly string[]) => string };
@@ -123,9 +124,25 @@ const MEASURE = `(async function () {
 			return [kind + ' ' + nth + ' is ' + Math.round(width) + ' px wide on a screen of ' + frame.width + ' px, which shows ' + Math.round(shown) + ' px of it'];
 		});
 	})[0];
+	function folded() {
+		var wide = Array.from(frames[0].contentDocument.body.querySelectorAll('*'));
+		var narrow = Array.from(frames[1].contentDocument.body.querySelectorAll('*'));
+		if (wide.length !== narrow.length) return;
+		var at = wide.findIndex(function (element, index) {
+			var box = element.getBoundingClientRect();
+			return box.width * box.height >= ${DESKTOP.hidden} && narrow[index].getClientRects().length === 0 && frames[0].contentWindow.getComputedStyle(element).visibility === 'visible';
+		});
+		if (at < 0) return;
+		var pictured = narrow.slice(0, at).some(function (element) {
+			return element.localName === 'img' && element.getClientRects().length > 0 && element.naturalWidth >= ${DESKTOP.width} && element.naturalHeight < element.naturalWidth * 1.9;
+		});
+		if (pictured) return;
+		var box = wide[at].getBoundingClientRect();
+		return 'a phone hides a part of ' + Math.round(box.width) + ' x ' + Math.round(box.height) + ' px that a desktop shows' + (wide[at].innerText.trim() ? ', "' + wide[at].innerText.trim().replace(/\\s+/g, ' ').slice(0, 60) + '"' : '') + ', and no desktop picture stands above it. Put a screenshot of the desktop version, at least ${DESKTOP.width} px wide, above it';
+	}
 	var blank = all[0].findIndex(function (image) { return image.naturalWidth >= ${BLANK.width} && image.naturalHeight >= ${BLANK.height} && drawn(image) < ${BLANK.share}; });
 	var found = all[0][blank];
-	return { height: document.documentElement.scrollHeight, unfit: found ? 'picture ' + (blank + 1) + ' (' + found.naturalWidth + ' x ' + found.naturalHeight + ') shows one colour and almost nothing else. Open the picture, cut it again so that it shows the change' : cut ? cut + '. Fit it into the page with max-width: 100%. If it is too small to read there, show the changed part below it as a picture of its own' : '' };
+	return { height: document.documentElement.scrollHeight, unfit: found ? 'picture ' + (blank + 1) + ' (' + found.naturalWidth + ' x ' + found.naturalHeight + ') shows one colour and almost nothing else. Open the picture, cut it again so that it shows the change' : cut ? cut + '. Fit it into the page with max-width: 100%. If it is too small to read there, show the changed part below it as a picture of its own' : folded() || '' };
 })()`;
 
 type Message = Record<string, unknown>;
