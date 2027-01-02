@@ -77,9 +77,9 @@ withBrowser.each([
 });
 
 withBrowser.each([
-	['a picture in a box that scrolls sideways', '<div style="overflow-x: auto"><img src="drawn.png" style="width: 760px"></div>', 'picture 1 is 760 px wide on a screen of 390 px, which shows 390 px of it'],
+	['a picture in a box that scrolls sideways', '<div style="margin: 0 16px; overflow-x: auto"><img src="drawn.png" style="width: 760px"></div>', 'picture 1 is 760 px wide on a screen of 390 px, which shows 358 px of it'],
 	['a picture wider than the page', '<p>The change:</p><img src="drawn.png"><img src="drawn.png" style="max-width: none">', 'picture 2 is 800 px wide on a screen of 390 px'],
-	['a picture cut at its left edge', '<div style="overflow: hidden"><img src="drawn.png" style="width: 300px; margin-left: -100px"></div>', 'picture 1 is 300 px wide on a screen of 1280 px, which shows 200 px of it'],
+	['a picture cut at its left edge', '<div style="margin-left: 200px; overflow: hidden"><img src="drawn.png" style="width: 300px; margin-left: -100px"></div>', 'picture 1 is 300 px wide on a screen of 1280 px, which shows 200 px of it'],
 ])('view put refuses %s, and publishes nothing', async (_, html, named) => {
 	writeFileSync(join(dir, 'cut.html'), `<style>body { margin: 0; } img { display: block; max-width: 100%; } div img { max-width: none; }</style>${html}`);
 	const { out, published } = await put([{ label: 'After', file: 'fits.html' }, { label: 'Before', file: 'cut.html' }]);
