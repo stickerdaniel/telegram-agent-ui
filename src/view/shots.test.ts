@@ -31,11 +31,11 @@ afterAll(() => {
 	for (const path of [dir, ...shotDirs]) rmSync(path, { recursive: true, force: true });
 });
 
-async function put(tabs: { label: string; file: string }[], { chrome = browser ?? 'no browser', script = false } = {}) {
+async function put(tabs: { label: string; file: string }[], { chrome = browser ?? 'no browser', script = false, raw = true } = {}) {
 	const fake = mkdtempSync(join(dir, 'fake-'));
 	const log: string[] = [];
 	const command = commands.find(({ name }) => name === 'view put');
-	const result = await command?.invoke({ raw: true, script, tabs }, { env: { TELEGRAM_AGENT_UI_FAKE: fake, HOME: dir, CHROME_PATH: chrome }, roots: [dir], cwd: dir, log: (line) => log.push(line), signal: new AbortController().signal });
+	const result = await command?.invoke({ raw, script, tabs }, { env: { TELEGRAM_AGENT_UI_FAKE: fake, HOME: dir, CHROME_PATH: chrome }, roots: [dir], cwd: dir, log: (line) => log.push(line), signal: new AbortController().signal });
 	const out = result ? printed(result) : {};
 	const shots = Array.isArray(out.shots) ? out.shots.map(String) : [];
 	if (shots[0] !== undefined) shotDirs.push(dirname(shots[0]));
@@ -52,6 +52,44 @@ withBrowser('view put prints a picture of each page tab at 1280 px beside 390 px
 	expect(width).toBeGreaterThan(1280 + 390);
 	expect(height).toBeGreaterThan(1500);
 	expect([at(600, 1400), at(1500, 1400)]).toEqual(['#FF0000', '#0000FF']);
+});
+
+const SITE = '<!doctype html><html><head><style>:root { background: #faf9f7; color: #241f38; } main { padding: 20px; }';
+const OWN = 'body { margin: 0; background: #faf9f7; color: #241f38; }';
+
+withBrowser.each([
+	['a page with its own ground on html alone', `${SITE}</style></head><body><main>Get involved</main>`, 'in the light theme its body is rgb(255, 255, 255) on a page of rgb(250, 249, 247)'],
+	['a page as wide as the phone', '<style>* { margin: 0; } main { width: 100vw; }</style><main>Get involved</main>', 'its <main> ends 16 px outside a screen of 390 px'],
+	['text that takes its colour from the theme and its ground from the page', '<style>p { background: #fff; }</style><p>Get involved</p>', 'in the dark theme its text "Get involved" is rgb(255, 255, 255) on rgb(255, 255, 255)'],
+])('view put refuses %s, with and without scripts, and takes it with --raw', async (_, html, named) => {
+	writeFileSync(join(dir, 'site.html'), html);
+	const tabs = [{ label: 'After', file: 'fits.html' }, { label: 'Before', file: 'site.html' }];
+	for (const script of [false, true]) {
+		const { out, published } = await put(tabs, { raw: false, script });
+		expect(out).toMatchObject({ error: 'refused', code: 'shape', message: expect.stringContaining(`tab "Before": the theme of the view draws over the page: ${named}. Put the view with --raw`) });
+		expect(published).toBe(false);
+		expect((await put(tabs, { script })).published).toBe(true);
+	}
+});
+
+withBrowser.each([
+	['a page that sets its own body', `${SITE}${OWN}</style></head><body><main style="width: 100vw">Get involved</main>`],
+	['a page that uses the theme', '<style>p { background: var(--background); } pre { overflow-x: auto; } code { display: inline-block; width: 380px; }</style><p>Get involved</p><pre><code>code</code></pre>'],
+	['a page with a ground for each colour scheme', '<style>p { background: #eee; } @media (prefers-color-scheme: dark) { p { background: #222; } }</style><p>Get involved</p>'],
+	['a page with text on a picture', '<style>p { background: url(data:image/gif;base64,R0lGODlhAQABAAAAACw=) #fff; }</style><p>Get involved</p>'],
+])('view put publishes %s in the theme of the view', async (_, html) => {
+	writeFileSync(join(dir, 'site.html'), html);
+	const { out, published } = await put([{ label: 'After', file: 'site.html' }], { raw: false });
+	expect(out).not.toHaveProperty('error');
+	expect(published).toBe(true);
+});
+
+withBrowser('the picture of a page shows the dark theme of a phone beside the light one', async () => {
+	writeFileSync(join(dir, 'themed.html'), '<p style="height: 300px">Notes</p>');
+	const { shots } = await put([{ label: 'Page', file: 'themed.html' }], { raw: false });
+	const { width, at } = decoded(readFileSync(shots[0] ?? ''));
+	expect(width).toBeGreaterThan(1280 + 390 + 390);
+	expect([at(600, 300), at(1500, 300), at(1900, 300)]).toEqual(['#FFFFFF', '#FFFFFF', '#000000']);
 });
 
 withBrowser('view put runs no script of a page on this machine, and names the tab it did not open', async () => {

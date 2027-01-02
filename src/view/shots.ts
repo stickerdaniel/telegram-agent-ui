@@ -24,14 +24,17 @@ const BROWSERS = [
 export const findBrowser = (env: Record<string, string | undefined>): string | undefined => env.CHROME_PATH ?? BROWSERS.find((path) => existsSync(path));
 
 const SCREENS = [
-	{ width: 1280, height: 800 },
-	{ width: 390, height: 844 },
+	{ width: 1280, height: 800, dark: false },
+	{ width: 390, height: 844, dark: false },
+	{ width: 390, height: 844, dark: true },
 ];
+const THEMES = { light: { background: '#ffffff', foreground: '#000000' }, dark: { background: '#000000', foreground: '#ffffff' } };
 const GAP = 24;
 const WIDTH = SCREENS.reduce((sum, { width }) => sum + width + GAP, GAP);
 const LIMITS = { height: 6_000, ms: 45_000 };
 const CUT = 8;
 const DESKTOP = { width: 1_000, hidden: 40_000 };
+const THEME = { pushed: 8, contrast: 1.5 };
 const BLANK = { share: 0.002, colour: 24, width: 300, height: 150 };
 
 type Draw = { pagePrefix: (vars: object, dark: boolean, raw: boolean, bridge: boolean, script: boolean) => string; resolveMedia: (text: string, urls: readonly string[]) => string };
@@ -43,23 +46,30 @@ function drawOf(): Draw {
 	return lib;
 }
 
-type Sheet = { label: string; html: string; shown: boolean };
+type Sheet = { label: string; html: (dark: boolean) => string; shown: boolean; script: boolean };
 
 function sheetsOf({ view, media }: PreparedView): Sheet[] {
 	const draw = drawOf();
 	const urls = media.map(({ type, bytes }) => `data:${type};base64,${Buffer.from(bytes).toString('base64')}`);
 	const pictures = (indexes: readonly number[]) => indexes.map((index) => `<img src="${urls[index] ?? ''}">`).join('');
-	const sheetOf = ({ label, content }: StoredView['tabs'][number]): Sheet => {
-		if ('page' in content) return { label, shown: true, html: content.script ? '' : draw.pagePrefix({}, false, content.raw === true, false, false) + draw.resolveMedia(content.page, urls) };
+	const sheetOf = ({ label, content }: StoredView['tabs'][number]): Sheet[] => {
+		if ('page' in content) {
+			const { raw = false, script = false, page } = content;
+			if (raw && script) return [];
+			const text = draw.resolveMedia(page, urls);
+			return [{ label, shown: !script, script, html: (dark) => draw.pagePrefix(dark ? THEMES.dark : THEMES.light, dark, raw, false, false) + text }];
+		}
 		const indexes = 'gallery' in content ? content.gallery.filter(({ type }) => type.startsWith('image/')).map((item) => item.media) : 'markdown' in content ? Object.values(content.media ?? {}) : [];
-		return { label, shown: false, html: indexes.length > 0 ? `<style>img { max-width: 100%; }</style>${pictures(indexes)}` : '' };
+		const html = `<style>img { max-width: 100%; }</style>${pictures(indexes)}`;
+		return indexes.length > 0 ? [{ label, shown: false, script: false, html: () => html }] : [];
 	};
-	return view.tabs.map(sheetOf).filter(({ html }) => html !== '');
+	return view.tabs.flatMap(sheetOf);
 }
 
-const sheetPage = ({ html }: Sheet) => `<!doctype html><meta charset="utf-8">
-<style>body { display: flex; align-items: flex-start; gap: ${GAP}px; width: max-content; margin: 0; padding: ${GAP}px; background: #888; font: 20px system-ui, sans-serif; } figure { margin: 0; } figcaption { padding-bottom: 8px; color: #fff; } iframe { display: block; border: 0; background: #fff; }</style>
-${SCREENS.map(({ width, height }) => `<figure><figcaption>${width} px</figcaption><iframe sandbox="allow-same-origin" width="${width}" height="${height}" srcdoc="${html.replaceAll('&', '&amp;').replaceAll('"', '&quot;')}"></iframe></figure>`).join('\n')}`;
+const sheetPage = ({ html, script }: Sheet) => `<!doctype html><meta charset="utf-8">
+<style>body { display: flex; align-items: flex-start; gap: ${GAP}px; width: max-content; margin: 0; padding: ${GAP}px; background: #888; font: 20px system-ui, sans-serif; } figure { margin: 0; } figcaption { padding-bottom: 8px; color: #fff; } iframe { display: block; border: 0; background: #fff; } iframe.dark { background: #000; color-scheme: dark; }</style>
+<body${script ? ' data-script' : ''}>
+${SCREENS.map(({ width, height, dark }) => `<figure><figcaption>${width} px${dark ? ', dark' : ''}</figcaption><iframe${dark ? ' class="dark"' : ''} sandbox="allow-same-origin" width="${width}" height="${height}" srcdoc="${html(dark).replaceAll('&', '&amp;').replaceAll('"', '&quot;')}"></iframe></figure>`).join('\n')}`;
 
 const MEASURE = `(async function () {
 	if (document.readyState !== 'complete') await new Promise(function (resolve) { addEventListener('load', resolve); });
@@ -72,6 +82,63 @@ const MEASURE = `(async function () {
 		frame.height = Math.min(height, ${LIMITS.height});
 		if (height > ${LIMITS.height}) frame.previousElementSibling.textContent += ', the first ${LIMITS.height} of ' + height + ' px';
 	});
+	function parts(colour) {
+		return (colour.match(/[\\d.]+/g) || []).map(Number);
+	}
+	function light(colour) {
+		var levels = parts(colour).slice(0, 3).map(function (level) { return level <= 10 ? level / 3294.6 : Math.pow((level / 255 + 0.055) / 1.055, 2.4); });
+		return 0.2126 * levels[0] + 0.7152 * levels[1] + 0.0722 * levels[2];
+	}
+	function opaque(colour) {
+		return colour.startsWith('rgb') && (parts(colour).length === 3 || parts(colour)[3] === 1);
+	}
+	function ground(element, view) {
+		for (var around = element; around; around = around.parentElement) {
+			var style = view.getComputedStyle(around);
+			if (style.backgroundImage !== 'none') return;
+			if (opaque(style.backgroundColor)) return style.backgroundColor;
+		}
+	}
+	function overdrawn(frame) {
+		var page = frame.contentDocument;
+		var view = frame.contentWindow;
+		var theme = page.querySelector('style[data-view-theme]');
+		if (!theme) return;
+		var still = page.createElement('style');
+		still.textContent = '*, ::before, ::after { transition: none !important; }';
+		page.documentElement.append(still);
+		var elements = Array.from(page.body.querySelectorAll('*')).filter(function (element) { return element.getClientRects().length > 0; });
+		function look() {
+			return elements.map(function (element) { return { right: element.getBoundingClientRect().right, colour: view.getComputedStyle(element).color }; });
+		}
+		var root = view.getComputedStyle(page.documentElement).backgroundColor;
+		var body = view.getComputedStyle(page.body).backgroundColor;
+		var grounds = elements.map(function (element) { return ground(element, view); });
+		var themed = look();
+		theme.disabled = true;
+		var plain = look();
+		var own = view.getComputedStyle(page.body).backgroundColor;
+		theme.disabled = false;
+		still.remove();
+		var scheme = frame.className === 'dark' ? 'dark' : 'light';
+		if (opaque(root) && opaque(body) && !opaque(own) && root !== body) return 'in the ' + scheme + ' theme its body is ' + body + ' on a page of ' + root;
+		var pushed = elements.findIndex(function (element, index) {
+			if (plain[index].right > frame.clientWidth + 1 || themed[index].right <= frame.clientWidth + ${THEME.pushed}) return false;
+			for (var around = element.parentElement; around && around !== page.body; around = around.parentElement) if (view.getComputedStyle(around).overflowX !== 'visible') return false;
+			return true;
+		});
+		if (pushed >= 0) return 'its <' + elements[pushed].localName + '> ends ' + Math.round(themed[pushed].right - frame.clientWidth) + ' px outside a screen of ' + frame.width + ' px';
+		var unread = elements.findIndex(function (element, index) {
+			if (themed[index].colour === plain[index].colour || !grounds[index] || !opaque(themed[index].colour)) return false;
+			if (!Array.from(element.childNodes).some(function (node) { return node.nodeType === 3 && node.data.trim() !== ''; })) return false;
+			var levels = [light(themed[index].colour), light(grounds[index])];
+			return (Math.max(levels[0], levels[1]) + 0.05) / (Math.min(levels[0], levels[1]) + 0.05) < ${THEME.contrast};
+		});
+		if (unread >= 0) return 'in the ' + scheme + ' theme its text "' + elements[unread].textContent.trim().replace(/\\s+/g, ' ').slice(0, 40) + '" is ' + themed[unread].colour + ' on ' + grounds[unread];
+	}
+	var overdraw = frames.slice(1).map(overdrawn).find(Boolean);
+	if (overdraw) return { height: document.documentElement.scrollHeight, unfit: 'the theme of the view draws over the page: ' + overdraw + '. Put the view with --raw (raw: true), or give the body of the page its own margin, background and color' };
+	if (document.body.hasAttribute('data-script')) return { height: document.documentElement.scrollHeight, unfit: '' };
 	function drawn(image) {
 		var canvas = document.createElement('canvas');
 		canvas.width = Math.ceil(image.naturalWidth / 4);
@@ -114,7 +181,7 @@ const MEASURE = `(async function () {
 		}
 		return Math.max(0, right - left);
 	}
-	var cut = frames.flatMap(function (frame) {
+	var cut = frames.slice(0, 2).flatMap(function (frame) {
 		return Array.from(frame.contentDocument.querySelectorAll('img, video')).flatMap(function (element, index, every) {
 			var width = element.getBoundingClientRect().width;
 			var shown = shownWidth(element, frame.contentWindow);
