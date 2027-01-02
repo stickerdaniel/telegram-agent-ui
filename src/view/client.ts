@@ -2,8 +2,10 @@ import { arrayOf, isInt, isNat, isRecord, isString } from '../core/check.ts';
 import { isUser } from '../core/guards.ts';
 import { viewUrl } from '../core/render.ts';
 import { CHOICE_ID, REF, VIEW_ID } from '../core/shape.ts';
-import type { Body, ChoiceBinding, HostRefusal, PreparedView, ShownPick, StoredChoice, ViewClient } from '../core/types.ts';
+import { type KeptSocket, keepSocket } from '../core/socket.ts';
+import type { Body, ChoiceBinding, ChoiceWatch, HostRefusal, PreparedView, ShownPick, StoredChoice, ViewClient } from '../core/types.ts';
 import { isChoiceComment, optionTabs } from './stored.ts';
+import { WATCH_PATH, WATCH_PROTOCOL, watchTicket } from './watch.ts';
 
 export const VIEW_TTL = { default: 7, most: 3650 } as const;
 export const LATE_VIEW = { window: 10_000, pause: 500 } as const;
@@ -82,6 +84,21 @@ const isStoredChoice = (value: unknown): value is StoredChoice =>
 	(value.asked === undefined || isString(value.asked)) &&
 	(value.desk === undefined || value.desk === true) &&
 	(value.comment === undefined || isChoiceComment(value.comment));
+
+function watchHost(origin: string, uploadKey: string, onChoice: () => void): ChoiceWatch {
+	let socket: KeptSocket | undefined;
+	let closed = false;
+	void watchTicket(uploadKey).then((ticket) => {
+		if (!closed) socket = keepSocket({ url: `${origin.replace(/^http/, 'ws')}${WATCH_PATH}`, protocols: [WATCH_PROTOCOL, ticket], onOpen: onChoice, onMessage: (text) => text === 'choice' && onChoice() });
+	});
+	return {
+		open: () => socket?.open() === true,
+		close() {
+			closed = true;
+			socket?.close();
+		},
+	};
+}
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
@@ -207,6 +224,8 @@ export function viewClient(config: ViewClientConfig): ViewClient {
 			await response.body?.cancel();
 			return { kind: 'ok' };
 		},
+
+		...(config.fetch || typeof WebSocket === 'undefined' ? {} : { watch: (onChoice: () => void) => watchHost(origin, uploadKey, onChoice) }),
 
 		async delete(id: string) {
 			const response = await request('DELETE', viewPath(id));

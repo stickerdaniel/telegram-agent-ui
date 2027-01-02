@@ -4,7 +4,7 @@ import { setup } from '../chat/harness.ts';
 import { choice } from '../core/builders.ts';
 import { isRecord } from '../core/check.ts';
 import { bindingOf, viewUrl } from '../core/render.ts';
-import type { Answer, Outcome, Sent, ViewClient } from '../core/types.ts';
+import type { Answer, Outcome, Sent, Update, ViewClient } from '../core/types.ts';
 import { NOW } from '../fixtures.ts';
 import { memoryStore } from '../store/memory.ts';
 import { fakeBotApi, TOKEN } from '../telegram/fake-server.ts';
@@ -206,7 +206,7 @@ test('a pass that dies after the store and before the delete applies nothing twi
 	expect(w.delivered.map((answer) => answer.delivery).sort()).toEqual(['layout:1', 'second:1']);
 });
 
-test('choices visible across two passes apply as corrections, and one pass applies by time, then by choice id', async () => {
+test('an older choice that shows up a pass late leaves the newer one, and one pass applies by time, then by choice id', async () => {
 	const hidden = new Set<string>();
 	const w = await world({ unlisted: (key) => [...hidden].some((id) => key.endsWith(id)) });
 	await w.chat.send(w.spec(), { ref: 'layout' });
@@ -218,12 +218,12 @@ test('choices visible across two passes apply as corrections, and one pass appli
 	expect(await w.pass()).toEqual({ answered: 1, removed: 1, left: 0 });
 	expect(await w.chat.get('layout')).toMatchObject({ seq: 1, answer: { index: 1 } });
 	hidden.clear();
-	expect(await w.pass()).toEqual({ answered: 1, removed: 1, left: 0 });
-	expect(await w.chat.get('layout')).toMatchObject({ seq: 2, answer: { index: 0 }, previous: { index: 1 } });
+	expect(await w.pass()).toEqual({ answered: 0, removed: 1, left: 0 });
+	expect(await w.chat.get('layout')).toMatchObject({ seq: 1, answer: { index: 1 } });
 
 	for (const [ms, n, id] of [
 		[6_000, 2, 4],
-		[4_000, 1, 9],
+		[4_000, 0, 9],
 		[6_000, 2, 3],
 		[7_000, 0, 5],
 	] as const) {
@@ -233,7 +233,7 @@ test('choices visible across two passes apply as corrections, and one pass appli
 	expect(await w.pass()).toEqual({ answered: 3, removed: 4, left: 0 });
 	const question = await w.chat.get('layout');
 	expect(question?.applied.slice(-3)).toEqual([`view:${cid(9)}`, `view:${cid(3)}`, `view:${cid(5)}`]);
-	expect(question).toMatchObject({ seq: 5, answer: { index: 0 }, previous: { index: 2 } });
+	expect(question).toMatchObject({ seq: 4, answer: { index: 0 }, previous: { index: 2 } });
 });
 
 test('a duplicate POST race stores one choice in effect', async () => {
@@ -448,6 +448,34 @@ test('a close whose host writes failed reaches the host after a replacement drop
 	await expectClosedOnHost(w, 'replaced');
 });
 
+test('a pick in the view that arrives after a later tap on the message leaves that tap as the answer', async () => {
+	const w = await world();
+	const spec = w.spec();
+	const sent = sentOf(await w.chat.send({ ...spec, answer: { ...spec.answer, in: 'chat' } } as typeof spec, { ref: 'both' }));
+	expect((await w.post('both', 0, cid(1))).status).toBe(200);
+	w.at(NOW + 20_000);
+	const tap: unknown = { update_id: 1, callback_query: { id: 'tap', from: { id: USER, is_bot: false, first_name: 'Dana' }, chat_instance: 'c', data: 'q:both:1', message: { message_id: sent.message, date: 0, chat: { id: sent.chat, type: 'private', first_name: 'Dana' } } } };
+	expect(await w.chat.handle(tap as Update)).toMatchObject({ kind: 'answered', answer: { index: 1 } });
+	expect(await w.pass()).toEqual({ answered: 0, removed: 1, left: 0 });
+	expect(await w.chat.get('both')).toMatchObject({ answer: { index: 1 }, seq: 1 });
+	w.at(NOW + 40_000);
+	expect((await w.post('both', 2, cid(2))).status).toBe(200);
+	expect(await w.pass()).toMatchObject({ answered: 1 });
+	expect(await w.chat.get('both')).toMatchObject({ answer: { index: 2 }, seq: 2 });
+});
+
+test('a closed question with buttons on its message closes in its view too once the host is back', async () => {
+	const w = await world();
+	const spec = w.spec();
+	sentOf(await w.chat.send({ ...spec, answer: { ...spec.answer, in: 'chat' } } as typeof spec, { ref: 'both' }));
+	w.fail((request) => request.url.endsWith('/context/both'));
+	expect(await w.chat.close('both')).toMatchObject({ kind: 'ok', status: 'closed' });
+	expect((await w.opened('both')).choice).not.toHaveProperty('closed');
+	w.at(NOW + 60_000);
+	await w.chat.flush();
+	expect((await w.opened('both')).choice).toMatchObject({ closed: true });
+});
+
 test('a closed binding the host did not store stays owed, and the next flush stores it', async () => {
 	const w = await world();
 	await w.chat.send(w.spec(), { ref: 'owed' });
@@ -531,6 +559,70 @@ test('the listener applies a choice made in the view within its pass and hands t
 		expect(delivered).toMatchObject([{ ref: 'live', seq: 1, answer: { index: 1, label: 'Wide' } }]);
 		expect(server.messages.get(sent.message)?.reply_markup).toEqual({ inline_keyboard: [[{ text: '✓ Wide', web_app: { url: viewUrl({ id: put.id, origin: ORIGIN }, 'live', 'Wide') }, style: 'success' }]] });
 		expect([...memory.entries.keys()].filter((key) => key.startsWith('a:'))).toEqual([]);
+	} finally {
+		controller.abort();
+		await running;
+		server.stop();
+	}
+});
+
+test('over an open connection the listener applies a pick that came during a pass, and tries one again that failed', async () => {
+	const handle = createViewHandler({ storage: memoryStorage().storage, botId: BOT, allowedUsers: [USER], uploadKey: UPLOAD_KEY, mediaKey: MEDIA_KEY, publicKey: hex });
+	const client = viewClient({ origin: ORIGIN, uploadKey: UPLOAD_KEY, fetch: handle, lateWindow: 0 });
+	const put = await client.put({ view: { v: 1, tabs: ['Compact', 'Wide'].map((label) => ({ label, content: { markdown: label } })) }, media: [] });
+	if (put.kind !== 'ok') throw new Error('not published');
+	const post = async (ref: string, n: number, c: string) => (await handle(new Request(`${ORIGIN}/api/answer?v=${put.id}&q=${ref}&n=${n}&c=${c}`, { method: 'POST', headers: { Authorization: `tma ${await launch()}` } }))).status;
+	LISTEN.choices = 50;
+	const store = memoryStore();
+	const server = fakeBotApi();
+	const call = fetchCall({ token: TOKEN, apiUrl: server.url });
+	const chat = createChat({ call, store, chat: 111 });
+	const controller = new AbortController();
+	let tell = () => {};
+	let held: Promise<void> | undefined;
+	let asked = 0;
+	const views: ViewClient = {
+		...client,
+		async choices() {
+			const read = await client.choices();
+			asked++;
+			await held;
+			return read;
+		},
+		watch(onChoice) {
+			tell = onChoice;
+			return { open: () => true, close: () => {} };
+		},
+	};
+	const applied: number[] = [];
+	const onViewChoice = async ({ index }: { index: number }) => {
+		if (index === 1 && !applied.includes(-1)) {
+			applied.push(-1);
+			throw new Error('the message is being edited');
+		}
+		applied.push(index);
+	};
+	const ask = (ref: string) => client.context(put.id, ref, BODY, { options: ['Compact', 'Wide'].map((label, index) => ({ index, label, tab: label })), once: false, desk: true });
+	const reached = async (count: number) => {
+		for (const end = Date.now() + 10_000; applied.length < count; await Bun.sleep(10)) if (Date.now() > end) throw new Error(`only ${JSON.stringify(applied)} within 10 s`);
+	};
+	const running = listen({ chat, target: 111, origin: server.url, allow: [111], call, store, views, onViewChoice, signal: controller.signal });
+	try {
+		for (const ref of ['d1', 'd2']) expect(await ask(ref)).toEqual({ kind: 'ok' });
+		const first = Promise.withResolvers<void>();
+		held = first.promise;
+		const before = asked;
+		tell();
+		while (asked === before) await Bun.sleep(5);
+		expect(await post('d1', 0, cid(1))).toBe(200);
+		tell();
+		held = undefined;
+		first.resolve();
+		await reached(1);
+		expect(await post('d2', 1, cid(2))).toBe(200);
+		tell();
+		await reached(3);
+		expect(applied).toEqual([0, -1, 1]);
 	} finally {
 		controller.abort();
 		await running;

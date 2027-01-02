@@ -18,6 +18,7 @@ const { createViewHandler, verifyLaunchData } = await import('telegram-agent-ui/
 const { readPublishable } = await import('telegram-agent-ui/files');
 const { prepareView, viewClient } = await import('telegram-agent-ui/view');
 const { default: worker } = await import('telegram-agent-ui/worker');
+const { HOST_FORMATS } = await import('../dist/view/stored.js');
 const { labelImage, parseLabel } = await import('telegram-agent-ui/label');
 const mcp = await import('telegram-agent-ui/mcp');
 const { Client, InMemoryTransport } = await import('@modelcontextprotocol/client');
@@ -136,7 +137,7 @@ const views = viewClient({ origin: `http://127.0.0.1:${hostServer.address().port
 const put = await views.put(ready.prepared);
 assert.equal(put.kind, 'ok');
 assert.deepEqual(await views.has(put.id), { kind: 'present', tabs: ['Notes'], expiresAt: put.expiresAt });
-assert.deepEqual(await views.version(), { kind: 'ok', formats: ['1', 'answers', 'roles', 'start', 'picks', 'own'] });
+assert.deepEqual(await views.version(), { kind: 'ok', formats: HOST_FORMATS.map(String) });
 assert.deepEqual(await views.choices(), { kind: 'ok', choices: [] });
 assert.deepEqual(await views.context(put.id, 'node4', { markdown: 'Ship it?' }), { kind: 'ok' });
 const shown = await viewHost(new Request(`https://views.example.com/api/view?v=${put.id}&q=node4`, { headers: { Authorization: `tma ${initData}` } }));
@@ -145,14 +146,14 @@ hostServer.close();
 
 const kv = { getWithMetadata: async () => ({ value: null, metadata: null }), put: async () => {}, delete: async () => {}, list: async () => ({ keys: [], list_complete: true }) };
 const version = await worker.fetch(new Request('https://views.example.com/api/version'), { VIEWS: kv, BOT_ID: '222', ALLOWED_USERS: '[111]', UPLOAD_KEY: 'upload-key-0123456789', MEDIA_KEY: 'media-key-0123456789' });
-assert.deepEqual((await version.json()).formats, [1, 'answers', 'roles', 'start', 'picks', 'own']);
+assert.deepEqual((await version.json()).formats, HOST_FORMATS);
 const relaying = createViewHandler({ storage, botId: '222', allowedUsers: [111], uploadKey: 'upload-key-0123456789', mediaKey: 'media-key-0123456789', secretRelay: async () => Response.json({ state: 'open' }) });
-assert.deepEqual((await (await relaying(new Request('https://views.example.com/api/version'))).json()).formats, [1, 'answers', 'roles', 'start', 'picks', 'own', 'secret']);
+assert.deepEqual((await (await relaying(new Request('https://views.example.com/api/version'))).json()).formats, [...HOST_FORMATS, 'secret']);
 assert.equal((await relaying(new Request('https://views.example.com/secret/state', { method: 'POST', headers: { Origin: 'null' }, body: '{}' }))).status, 403);
 
 assert.deepEqual(
 	commands.map((command) => command.name),
-	['init', 'info', 'send', 'edit', 'ask', 'wait', 'close', 'delete', 'pick', 'view put', 'view delete', 'view context', 'view status', 'view deploy', 'listen', 'fetch', 'react', 'chat add', 'chat photo', 'topic create', 'topic icons', 'topic icon', 'secret ask', 'secret wait', 'secret forget', 'hook permission-request', 'hook notification', 'hook init', 'mcp init'],
+	['init', 'info', 'send', 'edit', 'ask', 'wait', 'close', 'delete', 'pick', 'view put', 'view delete', 'view context', 'view status', 'view deploy', 'listen', 'fetch', 'react', 'pin', 'chat add', 'chat photo', 'chat description', 'topic create', 'topic icons', 'topic icon', 'secret ask', 'secret wait', 'secret forget', 'hook permission-request', 'hook notification', 'hook init', 'mcp init'],
 );
 assert.deepEqual(Object.values(EXIT), [1, 2, 3, 4, 5, 6, 7]);
 const bin = join(dirname(fileURLToPath(import.meta.url)), '..', 'dist', 'cli', 'bin.js');

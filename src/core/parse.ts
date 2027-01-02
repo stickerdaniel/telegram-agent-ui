@@ -13,7 +13,7 @@ function defined<T extends object>(from: T): Defined<T> {
 
 export function parseQuestion(value: unknown): Question | undefined {
 	if (!storable(value) || !isRecord(value) || value.v !== 1) return undefined;
-	const { ref, spec, chat, topic, viewOrigin, allow, expiresAt, seq, applied, shown, delivery, meta, createdAt, status, bindingOwed, votes, people, recommended, replacedBy } = value;
+	const { ref, spec, chat, topic, viewOrigin, allow, expiresAt, seq, applied, shown, delivery, meta, createdAt, status, bindingOwed, correctable, votes, people, recommended, replacedBy } = value;
 	if (!isString(ref) || !REF.test(ref) || !isSpec(spec) || !isInt(chat) || !optional(isInt)(topic) || !optional(isString)(viewOrigin)) return undefined;
 	if (!arrayOf(isInt)(allow) || !optional(isNat)(expiresAt) || !isNat(seq) || !isNat(createdAt) || !optional(isJson)(meta) || (meta !== undefined && metaIssue(meta) !== undefined)) return undefined;
 	if (!arrayOf(isString)(applied) || applied.length > APPLIED_WINDOW) return undefined;
@@ -45,6 +45,7 @@ export function parseQuestion(value: unknown): Question | undefined {
 	if (votes && (answerer === undefined || votes.some((vote) => vote.by.id === answerer))) return undefined;
 	if (previous !== undefined && (answer === undefined || seq < 2)) return undefined;
 	if (bindingOwed !== undefined && (bindingOwed !== true || status !== 'closed')) return undefined;
+	if (correctable !== undefined && (correctable !== true || status !== 'closed' || answer === undefined)) return undefined;
 
 	if (!optional(isString)(replacedBy) || (replacedBy !== undefined && (!REF.test(replacedBy) || replacedBy === ref))) return undefined;
 
@@ -59,7 +60,7 @@ export function parseQuestion(value: unknown): Question | undefined {
 				? { ...common, status, sent, answer, by, answeredAt, ...defined({ previous }) }
 				: undefined;
 		case 'closed':
-			return (answer !== undefined ? seq >= 1 : delivery.seq === seq) ? { ...common, status, ...defined({ sent, resolved, answer, by, answeredAt, previous }), ...(bindingOwed === true ? { bindingOwed } : {}) } : undefined;
+			return (answer !== undefined ? seq >= 1 : delivery.seq === seq) ? { ...common, status, ...defined({ sent, resolved, answer, by, answeredAt, previous }), ...(bindingOwed === true ? { bindingOwed } : {}), ...(correctable === true ? { correctable } : {}) } : undefined;
 		default:
 			return undefined;
 	}

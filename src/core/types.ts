@@ -9,14 +9,17 @@ export type Spec = {
 	answer?: AnswerSpec;
 	attach?: Attachment[];
 	view?: string;
+	link?: Link;
 	silent?: boolean;
 };
+
+export type Link = { text: string; url: string };
 
 export type AnswerSpec = { type: 'choice'; options: Option[]; layout?: 'rows' | 'row'; once?: boolean; in?: 'chat' | 'view'; decider?: number } | { type: 'text'; once?: boolean };
 export type Option = { label: string; value?: string; style?: 'primary' | 'danger'; tab?: string; recommended?: true };
 export type Attachment = { path: string; as?: 'photo' | 'video' | 'document'; caption?: string };
 
-export type Sent = { chat: number; topic?: number; message: number; date?: number; files: number[]; ref?: string; view?: { id: string; origin: string } };
+export type Sent = { chat: number; topic?: number; message: number; date?: number; files: number[]; ref?: string; view?: { id: string; origin: string }; link?: Link };
 
 export type Answer = { kind: 'choice'; index: number; label: string; value?: string; comment?: string; entered?: true } | { kind: 'text'; text: string };
 export type User = { id: number; name?: string };
@@ -43,6 +46,7 @@ export type Question = {
 	recommended?: number;
 	meta?: Json;
 	bindingOwed?: true;
+	correctable?: true;
 	replacedBy?: string;
 	createdAt: number;
 } & (
@@ -60,7 +64,7 @@ export type QuestionEvent =
 	| { type: 'sent'; sent: Sent }
 	| { type: 'input'; update: Update }
 	| { type: 'edit'; body: Body }
-	| { type: 'close'; body?: Body }
+	| { type: 'close'; body?: Body; correctable?: true }
 	| { type: 'shown'; want: number; outcome: CallClass }
 	| { type: 'delivered'; seq: number; error?: string }
 	| { type: 'choice'; id: string; user: User; index: number; at: number; comment?: string; entered?: true }
@@ -118,7 +122,10 @@ export type ViewClient = {
 	version(): Promise<{ kind: 'ok'; formats: string[] } | HostRefusal>;
 	choices(): Promise<{ kind: 'ok'; choices: StoredChoice[] } | HostRefusal>;
 	removeChoice(key: string): Promise<{ kind: 'ok' } | HostRefusal>;
+	watch?(onChoice: () => void): ChoiceWatch;
 };
+
+export type ChoiceWatch = { open(): boolean; close(): void };
 
 export class ShapeError extends Error {
 	override name = 'ShapeError';
@@ -187,6 +194,8 @@ export type Labels = {
 	viewMediaError: string;
 	viewMediaOld: string;
 	viewMediaGone: string;
+	viewEnlarge: string;
+	viewShrink: string;
 	secretButton: string;
 	secretAsker: string;
 	secretOnce: string;
@@ -282,6 +291,8 @@ export const defaultLabels: Readonly<Labels> = Object.freeze({
 	viewMediaError: 'This image or video could not load.',
 	viewMediaOld: 'Open the view again from the chat to see this image or video.',
 	viewMediaGone: 'This image or video is not available. Ask for it in the chat.',
+	viewEnlarge: 'Enlarge picture',
+	viewShrink: 'Close picture',
 	secretButton: 'Open form',
 	secretAsker: 'Asked by {asker}',
 	secretOnce: 'Works once, within 24 h.',

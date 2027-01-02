@@ -32,3 +32,10 @@ export async function setChatPhoto(call: Transport, chat: number, photo: Publish
 	const set = classify('setChatPhoto', await call({ method: 'setChatPhoto', payload: { chat_id: chat }, files: [{ field: 'photo', path: photo.path }] }, { photo }));
 	return set.kind === 'ok' ? { kind: 'ok' } : failure(set, 'setChatPhoto');
 }
+
+export const CHAT_DESCRIPTION = { most: 255 } as const;
+
+export async function setChatDescription(call: Transport, chat: number, description: string): Promise<{ kind: 'ok' } | TopicRefused | TopicUncertain> {
+	const set = classify('setChatDescription', await call({ method: 'setChatDescription', payload: { chat_id: chat, description } }));
+	return set.kind === 'ok' ? { kind: 'ok' } : failure(set, 'setChatDescription');
+}

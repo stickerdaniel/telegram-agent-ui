@@ -3,7 +3,7 @@ import { isBody, isUser } from '../core/guards.ts';
 import { CHOICE_ID, LIMITS, questionBodyIssue, REF, VIEW_ID } from '../core/shape.ts';
 import type { Body, ChoiceBinding, ShownPick, StoredView, StoredChoice, TabRole } from '../core/types.ts';
 
-export const VERSION = '0.3.0';
+export const VERSION = '0.4.0';
 export const VIEW_FORMATS: readonly number[] = [1];
 export const HOST_FORMATS: readonly (number | string)[] = [...VIEW_FORMATS, 'answers', 'roles', 'start', 'picks', 'own'];
 export const CHOICE_LIMITS = { perRef: 32, life: 86_400_000, deskIndex: 79, comment: LIMITS.comment } as const;
@@ -182,7 +182,7 @@ export function bindingIssue(binding: unknown, tabs: readonly string[]): string 
 	if (!isRecord(binding) || Object.keys(binding).some((key) => key !== 'options' && key !== 'once' && key !== 'expiresAt' && key !== 'closed' && key !== 'desk')) return 'a binding is { options, once, expiresAt?, closed? }';
 	const { options } = binding;
 	if (!isBool(binding.once) || !optional(isNat)(binding.expiresAt) || !optional(isBool)(binding.closed) || (binding.desk !== undefined && binding.desk !== true) || !arrayOf(isBound)(options)) return 'a binding is { options: [{ index, label, tab }], once, expiresAt?, closed? }';
-	const [least, most] = binding.desk ? [1, CHOICE_LIMITS.deskIndex + 1] : LIMITS.options;
+	const [least, most] = [1, binding.desk ? CHOICE_LIMITS.deskIndex + 1 : LIMITS.options[1]];
 	const maxIndex = binding.desk ? CHOICE_LIMITS.deskIndex : most - 1;
 	const maxLabel = binding.desk ? 64 : LIMITS.label;
 	if (options.length < least || options.length > most) return `a binding has ${least} to ${most} options, this one ${options.length}`;

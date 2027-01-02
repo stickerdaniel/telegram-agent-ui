@@ -14,7 +14,7 @@ import { isUpdate } from '../telegram/listen.ts';
 import { viewClient } from '../view/client.ts';
 import { bytesMedia, createViewHandler, type ViewStorage } from '../view/handler.ts';
 import { apiUrlOf, type Config, type Env, FILE_LIMITS, findSecret, findToken, KEY_NAMES, originOf, paths, readConfig } from './config.ts';
-import { labelled } from './labels.ts';
+import { disordered, labelled } from './labels.ts';
 import { Failed, type Failure } from './result.ts';
 
 export type Context = {
@@ -151,7 +151,10 @@ function personAnswer(ref: string, message: number, answer: { kind: 'choice' } |
 function fileReader(roots: readonly string[], context: Pick<Context, 'env' | 'cwd'>, labels: SessionOptions['labels']): (paths: string[]) => Promise<Readable> {
 	return async (paths) => {
 		const read = await openPublishable(paths, { roots, cwd: context.cwd ?? '/', home: context.env.HOME || homedir() });
-		return read.kind === 'ok' && labels ? labelled(read.files, labels) : read;
+		if (read.kind !== 'ok') return read;
+		const refused = await disordered(read.files);
+		if (refused) return refused;
+		return labels ? labelled(read.files, labels) : read;
 	};
 }
 

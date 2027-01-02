@@ -67,7 +67,7 @@ describe('the desk lifecycle through reduce', () => {
 			resolved: { html: '<b>Decision 3 on question 1382. State: placeholder.</b>' },
 			viewOrigin: ORIGIN,
 		});
-		expect(renderEdit(question).payload.reply_markup).toEqual({ inline_keyboard: [[{ text: 'Open view', web_app: { url: `${ORIGIN}/?v=UIDbZdFHAVxhNRS_1nBn9w&q=eqbe` } }]] });
+		expect(renderEdit(question).payload.reply_markup).toEqual({ inline_keyboard: [[{ text: '✓ A: Gap opens', callback_data: 'q:eqbe:0', style: 'success' }], [{ text: 'Open view', web_app: { url: `${ORIGIN}/?v=UIDbZdFHAVxhNRS_1nBn9w&q=eqbe` } }]] });
 	});
 
 	test('a correction and a repeat, as the desk listener decides them today (desk msg 1382 with 2 more taps)', () => {

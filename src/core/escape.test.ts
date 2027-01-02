@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 import { bodyLike } from './render.ts';
 
 const RECORDED: [input: string, returned: string][] = [
@@ -43,14 +43,14 @@ test('the model of the server reproduces the 5 recorded answers', () => {
 	for (const [input, returned] of RECORDED) expect(shown(input)).toBe(returned);
 });
 
-test('a label escaped for Markdown reads back as the label', () => {
+test('a label escaped for Markdown reads back as the label', async () => {
 	const tricky = '</details> <b>x</b> & a < b > c *bold* _x_ `code` [a](b) # h | p ~ ! C:\\dir\\x \\*';
 	const escaped = bodyLike({ markdown: '' }, tricky);
 	if (!('markdown' in escaped)) throw new Error('not Markdown');
 	expect(escaped.markdown).not.toMatch(/\\[<&]/);
 	expect(shown(escaped.markdown)).toBe(tricky);
 	const characters = fc.constantFrom(...'abltgmp <>&*_`[]()#|~!;/\\'.split(''));
-	fc.assert(
+	await fc.assert(
 		fc.property(fc.array(characters, { minLength: 1, maxLength: 200 }), (chars) => {
 			const label = chars.join('');
 			const body = bodyLike({ markdown: '' }, label);

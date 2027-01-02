@@ -172,7 +172,7 @@ async function run(options: ListenOptions, push: { metaKeys: string[] } | undefi
 
 	const previous = parseListener(await store.get(LISTENER_KEY));
 	let polled = previous?.polled ?? previous?.heartbeat;
-	const record = (extra: { stopped?: string } = {}) => ({ heartbeat: now(), deciders: true as const, chats: [target, ...names.keys()], ...(polled !== undefined ? { polled } : {}), ...(push ? { push } : {}), ...extra });
+	const record = (extra: { stopped?: string } = {}) => ({ heartbeat: now(), deciders: true as const, corrections: true as const, chats: [target, ...names.keys()], ...(polled !== undefined ? { polled } : {}), ...(push ? { push } : {}), ...extra });
 	let writing: Promise<void> = Promise.resolve();
 	const write = (extra: { stopped?: string } = {}) => {
 		writing = writing.then(() => writeListener(store, record(extra))).catch((error: unknown) => log(`the listener record was not stored: ${describe(error)}`));
@@ -194,22 +194,28 @@ async function run(options: ListenOptions, push: { metaKeys: string[] } | undefi
 
 	const { views } = options;
 	let picking = false;
+	let again = false;
+	let owed = false;
 	const pick = () => {
 		if (!views || picking || stopped) return;
 		picking = true;
+		again = false;
 		track(
 			applyChoices({ chat, views, ...(options.onViewChoice ? { onViewChoice: options.onViewChoice } : {}), log, stopped: () => stopped !== undefined })
 				.then(
 					(pass) => {
+						owed = pass.left > 0;
 						if (pass.answered > 0) flush();
 					},
 					(error: unknown) => {
+						owed = true;
 						if (error instanceof TokenRefused) halt(tokenStop(error));
 						else log(`the choices of the view host were not read: ${describe(error)}`);
 					},
 				)
 				.finally(() => {
 					picking = false;
+					if (again) pick();
 				}),
 		);
 	};
@@ -317,12 +323,19 @@ async function run(options: ListenOptions, push: { metaKeys: string[] } | undefi
 		beat();
 		flush();
 		deliverMessages();
+		pick();
 		if (now() - cleaned >= CLEAN_EVERY) {
 			cleaned = now();
 			cleaning();
 		}
 	}, LISTEN.beat);
-	const choiceTimer = views ? setInterval(pick, LISTEN.choices) : undefined;
+	const watch = views?.watch?.(() => {
+		again = picking;
+		pick();
+	});
+	const choiceTimer = setInterval(() => {
+		if (owed || !watch?.open()) pick();
+	}, LISTEN.choices);
 	try {
 		const hook = await unlessStopped(call({ method: 'getWebhookInfo', payload: {} }));
 		if (hook) {
@@ -404,6 +417,7 @@ async function run(options: ListenOptions, push: { metaKeys: string[] } | undefi
 	} finally {
 		clearInterval(timer);
 		clearInterval(choiceTimer);
+		watch?.close();
 		updates?.stop();
 		signal.removeEventListener('abort', onSignal);
 		while (pending.size > 0) await Promise.allSettled([...pending]);

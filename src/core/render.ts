@@ -2,8 +2,8 @@ import type { InlineKeyboardButton, InputRichBlock } from '@grammyjs/types';
 import { isRecord } from './check.ts';
 import { checkLabels } from './labels.ts';
 import { chooserOf, choicesOf, deciderOf, isGroup, isShared, nameOf, PICK_LIMITS, placed, plainText, waitingOf } from './people.ts';
-import { checkSpec, messageBodyIssue, specWarnings } from './shape.ts';
-import { type AnswerSpec, type Attachment, type Body, type Call, type ChoiceBinding, defaultLabels, type Labels, type Question, type Sent, ShapeError, type Spec, type Step, type Vote, type Warning } from './types.ts';
+import { checkSpec, linkIssue, messageBodyIssue, specWarnings } from './shape.ts';
+import { type AnswerSpec, type Attachment, type Body, type Call, type ChoiceBinding, defaultLabels, type Labels, type Link, type Question, type Sent, ShapeError, type Spec, type Step, type Vote, type Warning } from './types.ts';
 import type { VideoShape } from './video.ts';
 
 export const callbackData = (ref: string, index: number) => `q:${ref}:${index}`;
@@ -33,8 +33,9 @@ export const inView = (answer: AnswerSpec | undefined) => answer?.type === 'choi
 
 export function bindingOf(question: Pick<Question, 'spec' | 'expiresAt' | 'status'>): ChoiceBinding | undefined {
 	const { answer } = question.spec;
-	if (answer.type !== 'choice' || answer.in !== 'view') return undefined;
+	if (answer.type !== 'choice' || question.spec.view === undefined) return undefined;
 	const options = answer.options.flatMap((option, index) => (option.tab !== undefined ? [{ index, label: option.label, tab: option.tab }] : []));
+	if (options.length === 0 || new Set(options.map(({ tab }) => tab)).size < options.length) return undefined;
 	return {
 		options,
 		once: answer.once === true,
@@ -66,6 +67,8 @@ function viewRow(place: Place, view: { id: string; origin: string }, labels: Lab
 	const opens = isGroup(place.chat) ? { url: groupViewUrl(place.botUsername, view.id, ref, tab) } : { web_app: { url: viewUrl(view, ref, tab) } };
 	return [{ text, ...opens, ...(picked ? { style: 'success' as const } : {}) }];
 }
+
+const linkRow = (link: Link | undefined): InlineKeyboardButton[][] => (link ? [[{ text: link.text, url: link.url }]] : []);
 
 const markup = (rows: InlineKeyboardButton[][]) => (rows.length > 0 ? { reply_markup: { inline_keyboard: rows } } : {});
 
@@ -113,6 +116,7 @@ export function render(spec: Spec, at: { chat: number; topic?: number; replyTo?:
 	const rows = [
 		...(spec.answer && at.ref !== undefined ? answerRows(at.ref, spec.answer, undefined, false) : []),
 		...(spec.view !== undefined && at.viewOrigin !== undefined ? [viewRow(at, { id: spec.view, origin: at.viewOrigin }, labels, at.ref)] : []),
+		...linkRow(spec.link),
 	];
 	const steps: Step[] = [{ role: 'body', call: { method: 'sendRichMessage', payload: { ...base, ...(at.replyTo !== undefined ? { reply_parameters: { message_id: at.replyTo } } : {}), rich_message: spec.body, ...markup(rows) } } }];
 	const files = (spec.attach ?? []).map((file) => ({ file, kind: kindOf(file) }));
@@ -153,6 +157,11 @@ function settledOption(question: Question, choices: Vote[]): number | undefined 
 	const decider = deciderOf(question.spec);
 	const [first] = decider === undefined ? choices : choices.filter(({ by }) => by.id === decider);
 	return first && (decider !== undefined || choices.every(({ answer }) => answer.index === first.answer.index)) ? first.answer.index : undefined;
+}
+
+export function pickedIn(question: Question): number | undefined {
+	if (question.status === 'closed' && isShared(question)) return settledOption(question, choicesOf(question));
+	return 'answer' in question && question.answer?.kind === 'choice' ? question.answer.index : undefined;
 }
 
 function tableRows(question: Question, labels: Labels): Row[] {
@@ -229,24 +238,22 @@ export function renderEdit(target: { sent: Sent; body: Body } | Question, labels
 	if (labels !== defaultLabels) checkLabels(labels);
 	if (!('v' in target)) {
 		const { sent, body } = target;
-		const issue = messageBodyIssue(body);
+		const issue = messageBodyIssue(body) ?? (sent.link && linkIssue(sent.link));
 		if (issue) throw new ShapeError(issue);
-		const rows = sent.view ? [viewRow({ chat: sent.chat, botUsername }, sent.view, labels, sent.ref)] : [];
+		const rows = [...(sent.view ? [viewRow({ chat: sent.chat, botUsername }, sent.view, labels, sent.ref)] : []), ...linkRow(sent.link)];
 		return { method: 'editMessageText', payload: { chat_id: sent.chat, message_id: sent.message, rich_message: body, ...markup(rows) } };
 	}
 	const question = target;
 	const sent = 'sent' in question ? question.sent : undefined;
 	if (!sent) throw new Error(`question ${question.ref} has no known message yet`);
 	const { spec } = question;
-	const answer = 'answer' in question ? question.answer : undefined;
-	const picked = question.status === 'closed' && isShared(question) ? settledOption(question, choicesOf(question)) : answer?.kind === 'choice' ? answer.index : undefined;
+	const picked = pickedIn(question);
 	const option = picked !== undefined && spec.answer.type === 'choice' ? spec.answer.options[picked] : undefined;
 	const closed = question.status === 'closed';
-	const resolved = question.status === 'closed' ? question.resolved : undefined;
 	const shown = questionBody(question, labels, table);
 	const pickedInView = option !== undefined && inView(spec.answer) && !shown.table;
 	const rows = [
-		...(resolved || (closed && picked === undefined) ? [] : answerRows(question.ref, spec.answer, picked, closed, question.recommended)),
+		...(closed && picked === undefined ? [] : answerRows(question.ref, spec.answer, picked, closed && !question.correctable, question.recommended)),
 		...(sent.view ? [viewRow({ chat: sent.chat, botUsername }, sent.view, labels, question.ref, option?.tab, pickedInView ? `✓ ${option.label}` : labels.view, pickedInView)] : []),
 	];
 	const issue = messageBodyIssue(shown.body);

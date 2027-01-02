@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 import { CHAT, input, MESSAGE, NOW, ORIGIN, REF, reply, sentFor, states, step, tap, USER, VIEW } from '../fixtures.ts';
 import { choice, text } from './builders.ts';
 import { parseQuestion } from './parse.ts';
@@ -178,7 +178,7 @@ describe('every state reduce produces passes parseQuestion', () => {
 		},
 		{ arbitrary: user.map((user): Make => () => ok({ type: 'clear', user })), weight: 2 },
 		{ arbitrary: fc.constantFrom(...bodies).map((body): Make => () => ok({ type: 'edit', body })), weight: 1 },
-		{ arbitrary: fc.boolean().map((withBody): Make => (question) => ok(withBody ? { type: 'close', body: bodyLike(question.spec.body, 'Done.') } : { type: 'close' })), weight: 1 },
+		{ arbitrary: fc.record({ withBody: fc.boolean(), received: fc.boolean() }).map(({ withBody, received }): Make => (question) => ok({ type: 'close', ...(withBody ? { body: bodyLike(question.spec.body, 'Done.') } : {}), ...(received ? { correctable: true } : {}) })), weight: 1 },
 		{ arbitrary: fc.record({ ahead: fc.nat(2), outcome: fc.constantFrom(...outcomes) }).map(({ ahead, outcome }): Make => (question) => ok({ type: 'shown', want: Math.max(0, question.shown.want - ahead), outcome })), weight: 2 },
 		{
 			arbitrary: fc.record({ back: fc.nat(1), error: fc.option(fc.constant('exit 1'), { nil: undefined }) }).map(({ back, error }): Make => (question) => ok({ type: 'delivered', seq: Math.max(0, question.seq - back), ...(error ? { error } : {}) })),
@@ -210,8 +210,8 @@ describe('every state reduce produces passes parseQuestion', () => {
 		mergeLabels({ expired: 'x'.repeat(200), question: '`' }),
 	];
 
-	test('over random sequences of events, labels and clock steps', () => {
-		fc.assert(
+	test('over random sequences of events, labels and clock steps', async () => {
+		await fc.assert(
 			fc.property(
 				fc.constantFrom(...specs),
 				fc.constantFrom(undefined, NOW, NOW + 300_000),
@@ -245,7 +245,7 @@ describe('every state reduce produces passes parseQuestion', () => {
 		);
 	}, 120_000);
 
-	test('over random choices, entered choices, their removals and deliveries of three people, with the last choice as the answer and one delivery for each', () => {
+	test('over random choices, entered choices, their removals and deliveries of three people, with the last choice as the answer and one delivery for each', async () => {
 		const people = [USER, 112, 113];
 		const spec = choice({ markdown: 'Which?' }, [{ label: 'A' }, { label: 'B' }, { label: 'C' }]);
 		const move = fc.oneof(
@@ -253,7 +253,7 @@ describe('every state reduce produces passes parseQuestion', () => {
 			{ arbitrary: fc.record({ kind: fc.constant('clear' as const), user: fc.constantFrom(...people) }), weight: 3 },
 			{ arbitrary: fc.constant({ kind: 'delivered' as const }), weight: 2 },
 		);
-		fc.assert(
+		await fc.assert(
 			fc.property(fc.array(move, { maxLength: 30 }), (moves) => {
 				let question = step(step(undefined, { type: 'ask', spec, ref: REF, chat: GROUP, allow: people }), { type: 'sent', sent: { chat: GROUP, message: MESSAGE, files: [], ref: REF } });
 				let expected: { user: number; index: number; entered: boolean; told: boolean }[] = [];

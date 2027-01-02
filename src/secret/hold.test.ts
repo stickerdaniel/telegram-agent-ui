@@ -24,7 +24,7 @@ async function held() {
 	cleanups.push(hold.close);
 	const until = Date.now() + LIFE;
 	const standing = async (act: 'run' | 'wait' | 'forget', id = hold.id) => {
-		const asked = await askHold(root, id, act, 2_000);
+		const asked = await askHold(root, id, act, act === 'wait' ? { patience: 2_000, signal: new AbortController().signal } : undefined);
 		await asked?.release();
 		return asked?.standing;
 	};
