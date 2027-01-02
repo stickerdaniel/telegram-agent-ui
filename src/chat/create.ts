@@ -520,7 +520,7 @@ export function createChat(io: ChatIO): Chat {
 			const result = await requestRetrying(body.call);
 			const message = result.kind === 'ok' ? messageIds(result.result)?.[0] : undefined;
 			if (message === undefined) return result.kind === 'ok' || result.kind === 'uncertain' ? { kind: 'uncertain', reason: 'the body got no answer, it may have arrived' } : unsent(result);
-			const sent: Sent = { chat, ...(topic !== undefined ? { topic } : {}), message, ...(result.kind === 'ok' ? dateOf(result.result) : {}), files: [], ...viewOf(spec) };
+			const sent: Sent = { chat, ...(topic !== undefined ? { topic } : {}), message, ...(result.kind === 'ok' ? dateOf(result.result) : {}), files: [], ...viewOf(spec), ...(spec.link ? { link: spec.link } : {}) };
 			const done = await sendFiles(opened.steps, opened.files, sent, async () => {});
 			return done.failed ? { kind: 'partial', sent: done.sent, failed: done.failed, warnings } : { kind: 'ok', sent: done.sent, warnings };
 		} finally {

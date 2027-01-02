@@ -81,7 +81,7 @@ export async function secretAsk(input: Omit<HoldJob, 'spec'> & { spec: string },
 
 async function standingOf(id: string, act: 'wait' | 'forget', context: Context, patience?: number): Promise<Standing> {
 	const root = rootOf(context);
-	const asked = await askHold(root, id, act, patience).catch((error: unknown) => {
+	const asked = await askHold(root, id, act, patience === undefined ? undefined : { patience, signal: context.signal }).catch((error: unknown) => {
 		throw new Failed({ error: 'refused', code: 'busy', message: error instanceof Error ? error.message : 'the process that holds this secret cannot be asked' });
 	});
 	if (!asked) throw new Failed({ error: 'refused', code: 'unknown-secret', message: NO_SECRET });

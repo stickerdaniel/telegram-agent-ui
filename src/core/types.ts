@@ -9,14 +9,17 @@ export type Spec = {
 	answer?: AnswerSpec;
 	attach?: Attachment[];
 	view?: string;
+	link?: Link;
 	silent?: boolean;
 };
+
+export type Link = { text: string; url: string };
 
 export type AnswerSpec = { type: 'choice'; options: Option[]; layout?: 'rows' | 'row'; once?: boolean; in?: 'chat' | 'view'; decider?: number } | { type: 'text'; once?: boolean };
 export type Option = { label: string; value?: string; style?: 'primary' | 'danger'; tab?: string; recommended?: true };
 export type Attachment = { path: string; as?: 'photo' | 'video' | 'document'; caption?: string };
 
-export type Sent = { chat: number; topic?: number; message: number; date?: number; files: number[]; ref?: string; view?: { id: string; origin: string } };
+export type Sent = { chat: number; topic?: number; message: number; date?: number; files: number[]; ref?: string; view?: { id: string; origin: string }; link?: Link };
 
 export type Answer = { kind: 'choice'; index: number; label: string; value?: string; comment?: string; entered?: true } | { kind: 'text'; text: string };
 export type User = { id: number; name?: string };
@@ -118,7 +121,10 @@ export type ViewClient = {
 	version(): Promise<{ kind: 'ok'; formats: string[] } | HostRefusal>;
 	choices(): Promise<{ kind: 'ok'; choices: StoredChoice[] } | HostRefusal>;
 	removeChoice(key: string): Promise<{ kind: 'ok' } | HostRefusal>;
+	watch?(onChoice: () => void): ChoiceWatch;
 };
+
+export type ChoiceWatch = { open(): boolean; close(): void };
 
 export class ShapeError extends Error {
 	override name = 'ShapeError';
