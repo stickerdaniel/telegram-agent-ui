@@ -44,7 +44,7 @@ export type Session = {
 };
 
 export type ChooseChat = (found: { config: Config; store: Store }) => number | Promise<number>;
-export type SessionOptions = { onAnswer?: (answer: Delivered) => Promise<void>; chat?: ChooseChat; labels?: readonly Label[] };
+export type SessionOptions = { onAnswer?: (answer: Delivered) => Promise<void>; chat?: ChooseChat; replies?: boolean; labels?: readonly Label[] };
 
 export const FAKE_SCENARIOS = ['no-listener', 'no-view-host', 'uncertain', 'refused', 'token'] as const;
 type Scenario = (typeof FAKE_SCENARIOS)[number];
@@ -257,6 +257,7 @@ export async function openSession(context: Context, options: SessionOptions = {}
 		files: fileReader(roots, context, options.labels),
 		fileLimit: apiUrl !== undefined ? FILE_LIMITS.local : FILE_LIMITS.cloud,
 		...(options.onAnswer ? { onAnswer: options.onAnswer } : {}),
+		replies: options.replies === true,
 	});
 	return { config, where, store, call, origin: originOf(env, config), download, scrub: scrubber(token), chat, chatId, ...(views ? { views } : {}), roots };
 }

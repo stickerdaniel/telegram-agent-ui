@@ -2,9 +2,9 @@ import type { CallbackQuery, InlineKeyboardMarkup, Message, Update } from '@gram
 import { arrayOf, isInt, isNat, isRecord, isString, optional, storable } from './check.ts';
 import { isBody, isCallClass, isSent, isSpec, isUser } from './guards.ts';
 import { checkLabels } from './labels.ts';
-import { choicesOf, deciderOf, identity, isShared, placed, votesOf } from './people.ts';
-import { bodyLike, inView, pickedIn } from './render.ts';
-import { CHOICE_ID, checkQuestionBody, checkSpec, isHookRef, metaIssue, sameForm } from './shape.ts';
+import { choicesOf, deciderOf, identity, isMark, isShared, placed, votesOf } from './people.ts';
+import { bodyLike, inView, isAnsweredInChat, optionsOf, pickedIn } from './render.ts';
+import { CHOICE_ID, checkQuestionBody, checkSpec, isHookRef, LIMITS, metaIssue, sameForm } from './shape.ts';
 import { type Answer, type Body, type Call, type CallClass, defaultLabels, type Handled, type Labels, type Question, type QuestionEvent, type Sent, ShapeError, type StoredVote, type User, type Vote } from './types.ts';
 
 export const APPLIED_WINDOW = 32;
@@ -61,11 +61,14 @@ function reveal(question: Question, message: number): Question {
 	return question;
 }
 
-function close(question: Question, resolved: Body | undefined, received = false): Question {
-	const { correctable: _correctable, ...rest } = question;
-	const closed: Question = { ...rest, status: 'closed', ...(resolved ? { resolved } : {}), shown: raise(question.shown) };
+function close(question: Question, resolved: Body | undefined, received = false, mark = question.mark): Question {
+	const { correctable: _correctable, mark: _mark, ...rest } = question;
+	const tapped: Question = { ...rest, status: 'closed', ...(resolved ? { resolved } : {}), shown: raise(question.shown) };
+	const picked = pickedIn(tapped);
+	const own = mark === undefined || (picked !== undefined && optionsOf(question.spec.answer)[picked]?.label === mark);
+	const closed: Question = own ? tapped : { ...tapped, mark };
 	if (inView(question.spec.answer)) return { ...closed, bindingOwed: true };
-	return received && !question.spec.answer.once && !isHookRef(question.ref) && pickedIn(closed) !== undefined ? { ...closed, correctable: true } : closed;
+	return received && own && !question.spec.answer.once && !isHookRef(question.ref) && picked !== undefined ? { ...closed, correctable: true } : closed;
 }
 
 function reopened(question: Question, user: number): Question {
@@ -152,19 +155,21 @@ const stale = (question: Question | undefined, reason: Extract<Handled, { kind: 
 const ignored = (question: Question | undefined): Result => ({ ...(question ? { question } : {}), calls: [], handled: { kind: 'ignored' } });
 const toast = (callback: CallbackQuery, text: string): Call[] => [{ method: 'answerCallbackQuery', payload: { callback_query_id: callback.id, text } }];
 
-function tap(question: Question, callback: CallbackQuery, now: number, labels: Labels): Result {
+function tap(question: Question, callback: CallbackQuery, now: number, labels: Labels, replies: boolean): Result {
 	const at = parseData(callback.data);
 	const message = callback.message;
 	const sent = sentOf(question);
-	const options = question.spec.answer.type === 'choice' ? question.spec.answer.options : [];
+	const options = optionsOf(question.spec.answer);
 	const option = at ? options[at.button] : undefined;
-	if (!at || !message || !option || at.ref !== question.ref || message.chat.id !== question.chat || (sent && sent.message !== message.message_id)) {
+	const inChat = isAnsweredInChat(question);
+	if (!at || !message || !(option || (inChat && at.button === options.length)) || at.ref !== question.ref || message.chat.id !== question.chat || (sent && sent.message !== message.message_id)) {
 		return stale(question, 'unknown', toast(callback, labels.unknown));
 	}
 	if (!question.allow.includes(callback.from.id)) return stale(question, 'forbidden', toast(callback, labels.forbidden));
 	const held = reveal(question, message.message_id);
 	const current = reopened(held, callback.from.id);
-	if (current.status === 'closed' || current.status === 'sending') return stale(held, 'closed', toast(callback, labels.closed));
+	if (current.status === 'closed' || current.status === 'sending') return stale(held, 'closed', toast(callback, inChat ? (replies ? labels.answeredInChat : labels.repeat) : labels.closed));
+	if (!option) return stale(held, 'unknown', toast(callback, labels.unknown));
 	const key = `cq:${callback.id}`;
 	if (current.applied.includes(key)) return stale(held, 'repeat', []);
 	const user = userOf(callback.from);
@@ -323,6 +328,7 @@ function checkEvent(event: QuestionEvent): void {
 		case 'close':
 			if (!optional(isBody)(event.body)) refuse('the body of the close breaks its type');
 			if (event.correctable !== undefined && event.correctable !== true) refuse('correctable of the close is not true');
+			if (event.mark !== undefined && !(isString(event.mark) && isMark(event.mark))) refuse(`the answer of a close needs 1 to ${LIMITS.label} characters on one line`);
 			return;
 		case 'shown':
 			if (!isNat(event.want) || !isCallClass(event.outcome)) refuse('the shown event breaks its type');
@@ -340,7 +346,7 @@ function checkEvent(event: QuestionEvent): void {
 	}
 }
 
-export function reduce(question: Question | undefined, event: QuestionEvent, ctx: { now: number; labels?: Labels }): Result {
+export function reduce(question: Question | undefined, event: QuestionEvent, ctx: { now: number; labels?: Labels; replies?: boolean }): Result {
 	if (!isNat(ctx.now)) refuse('now is not a non-negative integer');
 	const labels = ctx.labels ? checkLabels(ctx.labels) : defaultLabels;
 	checkEvent(event);
@@ -379,7 +385,7 @@ export function reduce(question: Question | undefined, event: QuestionEvent, ctx
 			return { question: applySent(current, event.sent), calls: [] };
 		case 'input': {
 			const { callback_query, message } = event.update;
-			if (callback_query) return tap(current, callback_query, ctx.now, labels);
+			if (callback_query) return tap(current, callback_query, ctx.now, labels, ctx.replies === true);
 			return message ? reply(current, message, ctx.now, labels) : ignored(current);
 		}
 		case 'edit':
@@ -393,8 +399,8 @@ export function reduce(question: Question | undefined, event: QuestionEvent, ctx
 				if (!sameForm(body, current.spec.body)) throw new ShapeError('a resolved body needs the form of the question body');
 			}
 			const received = event.correctable === true && (current.status !== 'closed' || current.correctable === true);
-			const same = current.status === 'closed' && !body && received === (current.correctable === true);
-			return { question: same ? current : close(current, body, received), calls: [] };
+			const same = current.status === 'closed' && !body && event.mark === undefined && received === (current.correctable === true);
+			return { question: same ? current : close(current, body, received, event.mark), calls: [] };
 		}
 		case 'shown':
 			return { question: shown(current, event, ctx.now), calls: [] };
