@@ -2126,7 +2126,7 @@ function draw(answer) {
 	view.replaceChildren.apply(view, parts);
 	markChosen(selection);
 	if (typeof ResizeObserver === 'function') new ResizeObserver(arrange).observe(stage);
-	else window.addEventListener('resize', arrange);
+	window.addEventListener('resize', arrange);
 	showQuestion();
 	if (answer.context) {
 		unfold(row, stage, contextNodes(answer.context));
