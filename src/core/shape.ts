@@ -1,5 +1,5 @@
 import { isRecord, isString, storable } from './check.ts';
-import { type Body, type Labels, type Spec, ShapeError, type Warning } from './types.ts';
+import { type Body, type Labels, type Link, type Spec, ShapeError, type Warning } from './types.ts';
 
 export const HOOK_REF_PREFIX = 'hook-';
 export const isHookRef = (ref: string) => ref.toLowerCase().startsWith(HOOK_REF_PREFIX);
@@ -109,6 +109,11 @@ export function questionBodyIssue(body: Body, limit: number = LIMITS.questionBod
 	return undefined;
 }
 
+export function linkIssue({ text, url }: Link): string | undefined {
+	if (text.trim() === '' || text.length > LIMITS.label) return `the text of a link button needs 1 to ${LIMITS.label} characters: "${text}"`;
+	return URL.canParse(url) && new URL(url).protocol === 'https:' ? undefined : `the link "${url}" is not an https address`;
+}
+
 export function specIssue(spec: Spec): string | undefined {
 	const issue = spec.answer ? questionBodyIssue(spec.body) : messageBodyIssue(spec.body);
 	if (issue) return issue;
@@ -134,6 +139,9 @@ export function specIssue(spec: Spec): string | undefined {
 		if (spec.attach.length < 1 || spec.attach.length > LIMITS.files) return `attach needs 1 to ${LIMITS.files} files, it has ${spec.attach.length}`;
 		if (spec.attach.some((file) => (file.caption?.length ?? 0) > LIMITS.caption)) return `a caption has more than ${LIMITS.caption} characters`;
 	}
+	if (spec.link && spec.answer) return 'a question takes no link button';
+	const wrong = spec.link && linkIssue(spec.link);
+	if (wrong) return wrong;
 	if (spec.view !== undefined && !VIEW_ID.test(spec.view)) return `the view id "${spec.view}" is not 22 base64url characters`;
 	return undefined;
 }
