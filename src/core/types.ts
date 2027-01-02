@@ -187,6 +187,8 @@ export type Labels = {
 	viewMediaError: string;
 	viewMediaOld: string;
 	viewMediaGone: string;
+	viewEnlarge: string;
+	viewShrink: string;
 	secretButton: string;
 	secretAsker: string;
 	secretOnce: string;
@@ -282,6 +284,8 @@ export const defaultLabels: Readonly<Labels> = Object.freeze({
 	viewMediaError: 'This image or video could not load.',
 	viewMediaOld: 'Open the view again from the chat to see this image or video.',
 	viewMediaGone: 'This image or video is not available. Ask for it in the chat.',
+	viewEnlarge: 'Enlarge picture',
+	viewShrink: 'Close picture',
 	secretButton: 'Open form',
 	secretAsker: 'Asked by {asker}',
 	secretOnce: 'Works once, within 24 h.',

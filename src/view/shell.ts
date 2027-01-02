@@ -1,5 +1,5 @@
 import type { Labels } from '../core/types.ts';
-import { NAVIGATION_KEY, PAGE_BRIDGE, PAGE_BRIDGE_HASH, PAGE_LINKS, PAGE_LINKS_HASH, PAGE_STORAGE, TAB_VIDEOS } from './bridge.ts';
+import { ENLARGE_PICTURES, NAVIGATION_KEY, PAGE_BRIDGE, PAGE_BRIDGE_HASH, PAGE_LINKS, PAGE_LINKS_HASH, PAGE_STORAGE, TAB_VIDEOS } from './bridge.ts';
 import { PAGE_SANDBOX } from './frame.ts';
 import { MEDIA_URL_LIFE, PLACEHOLDER_SVG } from './media.ts';
 import { CHOICE_LIMITS } from './stored.ts';
@@ -58,7 +58,7 @@ const STYLE = `
 :root.dark { ${declarations('dark')} color-scheme: dark; --choice-open: color-mix(in srgb, var(--choice-primary) 54%, var(--background)); }
 html, body { margin: 0; height: 100%; }
 body { background: var(--background); color: var(--foreground); font: 16px/1.5 system-ui, -apple-system, sans-serif; }
-#view { display: flex; flex-direction: column; box-sizing: border-box; height: 100%; padding: calc(var(--tg-safe-area-inset-top, 0px) + var(--tg-content-safe-area-inset-top, 0px)) calc(var(--tg-safe-area-inset-right, 0px) + var(--tg-content-safe-area-inset-right, 0px)) calc(var(--tg-safe-area-inset-bottom, 0px) + var(--tg-content-safe-area-inset-bottom, 0px)) calc(var(--tg-safe-area-inset-left, 0px) + var(--tg-content-safe-area-inset-left, 0px)); }
+#view, #view-large[open] { display: flex; flex-direction: column; box-sizing: border-box; height: 100%; padding: calc(var(--tg-safe-area-inset-top, 0px) + var(--tg-content-safe-area-inset-top, 0px)) calc(var(--tg-safe-area-inset-right, 0px) + var(--tg-content-safe-area-inset-right, 0px)) calc(var(--tg-safe-area-inset-bottom, 0px) + var(--tg-content-safe-area-inset-bottom, 0px)) calc(var(--tg-safe-area-inset-left, 0px) + var(--tg-content-safe-area-inset-left, 0px)); }
 .title { flex: none; margin: 12px 16px 0; font-size: 18px; line-height: 1.3; }
 .context { overflow-wrap: anywhere; }
 .context :is(p, ul, ol, blockquote, pre, table, details, h1, h2, h3, h4, h5, h6) { margin: 8px 0; }
@@ -91,7 +91,7 @@ sub, sup { line-height: 0; }
 #tabs button[data-recommended] b { background: var(--choice-primary); color: var(--choice-on-primary); }
 #tabs button.lead { padding-inline-start: 8px; }
 #tabs [role="tablist"] { flex: none; display: flex; gap: 6px; }
-#actions :focus-visible, #tabs button:focus-visible, #ask:focus-visible, .link:focus-visible, :is(.notice, .hint, .state) button:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+#actions :focus-visible, #view-large button:focus-visible, #tabs button:focus-visible, #ask:focus-visible, .link:focus-visible, :is(.notice, .hint, .state) button:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 #question { flex: none; margin: 12px 12px 0; padding: 11px 10px 11px 16px; border-radius: 20px; background: var(--secondary); color: var(--secondary-foreground); font-size: 15px; line-height: 22px; }
 #question + #stage { margin-top: 12px; }
 #question:focus { outline: none; }
@@ -116,7 +116,7 @@ sub, sup { line-height: 0; }
 .panel { flex: 0 0 100%; min-width: 0; box-sizing: border-box; overflow-y: auto; scroll-snap-align: start; scroll-snap-stop: always; padding: 0 16px 16px; }
 .panel.page { display: flex; padding: 0; overflow: hidden; }
 .panel.page iframe { flex: 1; width: 100%; height: 100%; border: 0; background: var(--background); }
-.markdown { overflow-wrap: anywhere; }
+.markdown { position: relative; overflow-wrap: anywhere; }
 .markdown img { max-width: 100%; height: auto; border-radius: calc(var(--radius) - 2px); }
 pre, code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 14px; }
 .markdown pre { padding: 12px; overflow-x: auto; border-radius: var(--radius); background: var(--muted); }
@@ -138,7 +138,7 @@ summary { cursor: pointer; }
 .del { background: color-mix(in srgb, var(--destructive) 18%, transparent); }
 .hunk { color: var(--muted-foreground); background: var(--muted); }
 .meta { font-weight: 600; }
-.gallery { display: grid; gap: 20px; padding-top: 4px; }
+.gallery { position: relative; display: grid; gap: 20px; padding-top: 4px; }
 .gallery figure { margin: 0; }
 .gallery img, .gallery video { display: block; width: 100%; height: auto; max-height: 70vh; object-fit: contain; border-radius: var(--radius); background: var(--muted); }
 .gallery figcaption { margin-top: 6px; color: var(--muted-foreground); font-size: 14px; overflow-wrap: anywhere; }
@@ -161,6 +161,16 @@ summary { cursor: pointer; }
 	.typing form .action-row { flex: 0 1 50%; }
 	.typing #actions textarea { flex: 1; min-height: 44px; margin: 0; resize: none; }
 }
+#view-large { position: fixed; inset: 0; width: 100%; max-width: none; max-height: none; margin: 0; border: 0; background: var(--background); color: var(--foreground); touch-action: pan-x pan-y; user-select: none; -webkit-user-select: none; }
+#view-large > div { flex: 1; min-height: 0; display: flex; overflow: auto; overscroll-behavior: contain; scrollbar-width: none; cursor: grab; }
+#view-large > div::-webkit-scrollbar { display: none; }
+#view-large > div:focus { outline: none; }
+#view-large > div > img { flex: none; margin: auto; }
+#view-large footer { flex: none; position: relative; display: grid; place-items: center; height: 64px; padding: 14px 16px 10px; }
+#view-large figure { position: relative; margin: 0; overflow: hidden; border-radius: 8px; }
+#view-large figure img { display: block; max-width: 120px; max-height: 64px; }
+#view-large i { position: absolute; box-sizing: border-box; border: 2px solid var(--choice-primary); border-radius: 5px; box-shadow: 0 0 0 200px rgb(0 0 0 / 50%); }
+#view-large button { position: absolute; right: 16px; display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 50%; background: var(--choice-neutral); color: var(--foreground); cursor: pointer; }
 .state { margin: auto; padding: 24px; color: var(--muted-foreground); text-align: center; }
 `;
 
@@ -176,6 +186,7 @@ var STORAGE = ${JSON.stringify(PAGE_STORAGE)};
 
 ${NAVIGATION_KEY}
 ${TAB_VIDEOS}
+${ENLARGE_PICTURES}
 
 // Fetches url and asks again every RETRY.pause ms while the answer is 404, until RETRY.window ms
 // have passed since the first ask. A storage may show a new key late; the last answer counts.
@@ -909,6 +920,8 @@ var themed = [];
 var frames = [];
 // The pixels the page scrolled last is scrolled by; every other page follows it.
 var scrolled = 0;
+// Until then no picture of a page opens: the click of a tap that changed the tab may reach the new page.
+var quiet = 0;
 var media = [];
 var mediaUntil = 0;
 var probes = {};
@@ -1193,6 +1206,7 @@ function resolved() {
 }
 function sendPage(entry) {
 	entry.frame.contentWindow.postMessage({ type: 'view-page', html: pagePrefix(resolved(), dark(), entry.raw, tabs.length > 1, entry.script) + resolveMedia(entry.page, entry.urls) }, '*');
+	entry.frame.contentWindow.postMessage({ type: 'view-enlarge', label: labels.viewEnlarge }, '*');
 	sendShown(entry);
 }
 function sendShown(entry) {
@@ -1303,6 +1317,14 @@ function pageMessage(event) {
 	if (event.data.type === 'view-form') note(entry.index, [labels.viewFormBlocked]);
 	if (event.data.type === 'view-unsaved') noteBlocked(entry.index, String(event.data.name));
 	if (event.data.type === 'view-link') followLink(entry, String(event.data.href));
+	if (event.data.type === 'view-picture') {
+		if (entry.index !== current || performance.now() < quiet || !/^(data:image\/|https:)/.test(event.data.src)) return;
+		if (!entry.script || (tapped() && document.activeElement === entry.frame)) enlarge(event.data, function () {
+			if (!entry.frame.contentWindow) return;
+			entry.frame.focus({ preventScroll: true });
+			entry.frame.contentWindow.postMessage({ type: 'view-focus' }, '*');
+		});
+	}
 	if (event.data.type === 'view-media') {
 		var index = entry.urls.findIndex(function (url, i) { return url !== undefined && pageSource(url, i) === event.data.src; });
 		if (index < 0) return;
@@ -1310,10 +1332,13 @@ function pageMessage(event) {
 		showLost(entry);
 	}
 }
+function tapped() {
+	return !!navigator.userActivation && navigator.userActivation.isActive;
+}
 function followLink(entry, href) {
 	var link = pageLink(href);
 	if (!link) return noteBlocked(entry.index, href);
-	if (entry.index !== current || (entry.script && !(navigator.userActivation && navigator.userActivation.isActive))) return note(entry.index, [build(linkNode(link, [addressText(link.href)]))]);
+	if (entry.index !== current || (entry.script && !tapped())) return note(entry.index, [build(linkNode(link, [addressText(link.href)]))]);
 	openLink(link);
 }
 function blockedNavigation(event) {
@@ -1445,6 +1470,135 @@ function picture(kind, src, alt, again, gone) {
 	return parts;
 }
 
+// A picture over the whole view, above Telegram's Back. It fills the height and shows the place
+// shot.x, shot.y first, both from 0 to 1. Where that is hardly larger than shot.width, its width
+// in the tab, it opens at twice that width. One finger scrolls it, two zoom it, and a tap closes it.
+function enlarge(shot, closed) {
+	if (document.getElementById('view-large')) return;
+	var layer = element('dialog');
+	var box = element('div');
+	var image = element('img');
+	var bar = element('footer');
+	var map = element('figure');
+	var small = element('img');
+	var part = element('i');
+	var button = element('button');
+	var back = app.BackButton;
+	var spot = { x: Math.min(1, Math.max(0, Number(shot.x) || 0)), y: Math.min(1, Math.max(0, Number(shot.y) || 0)) };
+	var share = (Number(shot.width) || 0) / window.innerWidth;
+	var opened = performance.now();
+	var fitted = '';
+	var scale = 1;
+	var pinch = null;
+	var from = null;
+	var moved = false;
+	function shut() { layer.close(); }
+	// Shows the visible part on the map. A turn of the phone scrolls the box before fit() runs, so
+	// the place to keep counts only at the size it was fitted for.
+	function mark() {
+		var seen = box.getBoundingClientRect();
+		var whole = image.getBoundingClientRect();
+		var left = Math.max(0, (seen.left - whole.left) / whole.width);
+		var right = Math.min(1, (seen.right - whole.left) / whole.width);
+		var top = Math.max(0, (seen.top - whole.top) / whole.height);
+		var bottom = Math.min(1, (seen.bottom - whole.top) / whole.height);
+		if (fitted === box.clientWidth + ' ' + box.clientHeight) spot = { x: (left + right) / 2, y: (top + bottom) / 2 };
+		part.style.inset = [top, 1 - right, 1 - bottom, left].map(function (side) { return side * 100 + '%'; }).join(' ');
+	}
+	// Draws the picture at a scale with its place x, y at the point left, top of the screen.
+	function zoom(wanted, x, y, left, top) {
+		scale = Math.min(2, Math.max(wanted, Math.min(box.clientWidth / image.naturalWidth, box.clientHeight / image.naturalHeight)));
+		image.style.width = image.naturalWidth * scale + 'px';
+		image.style.height = image.naturalHeight * scale + 'px';
+		var now = image.getBoundingClientRect();
+		box.scrollLeft += now.left + x * now.width - left;
+		box.scrollTop += now.top + y * now.height - top;
+		mark();
+	}
+	function fit() {
+		if (!image.naturalWidth) return;
+		fitted = box.clientWidth + ' ' + box.clientHeight;
+		var fill = box.clientHeight / image.naturalHeight;
+		var before = share * window.innerWidth / image.naturalWidth;
+		var seen = box.getBoundingClientRect();
+		zoom(fill > before * 1.25 ? fill : Math.min(1, before * 2), spot.x, spot.y, seen.left + seen.width / 2, seen.top + seen.height / 2);
+	}
+	// A scroll that one finger began ends with the second one, because the box stops scrolling.
+	function touch(event) {
+		var two = event.touches.length === 2 && image.naturalWidth > 0;
+		box.style.overflow = two ? 'hidden' : '';
+		if (!two) { pinch = null; return; }
+		if (event.cancelable) event.preventDefault();
+		var a = event.touches[0];
+		var b = event.touches[1];
+		var x = (a.clientX + b.clientX) / 2;
+		var y = (a.clientY + b.clientY) / 2;
+		var span = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+		if (pinch) return zoom(pinch.scale * span / pinch.span, pinch.x, pinch.y, x, y);
+		var now = image.getBoundingClientRect();
+		pinch = { scale: scale, span: span, x: (x - now.left) / now.width, y: (y - now.top) / now.height };
+	}
+	layer.id = 'view-large';
+	layer.setAttribute('aria-label', shot.alt || labels.viewEnlarge);
+	box.tabIndex = 0;
+	image.alt = shot.alt || '';
+	image.draggable = false;
+	map.setAttribute('aria-hidden', 'true');
+	button.type = 'button';
+	button.setAttribute('aria-label', labels.viewShrink);
+	button.append(icon('M4 10h6V4M10 10 3 3M20 14h-6v6M14 14l7 7'));
+	map.append(small, part);
+	bar.append(map, button);
+	box.append(image);
+	layer.append(box, bar);
+	document.body.append(layer);
+	layer.showModal();
+	var loaded = loading(box);
+	image.addEventListener('load', function () {
+		loaded();
+		fit();
+	});
+	image.addEventListener('error', function () {
+		loaded();
+		map.remove();
+		image.replaceWith(element('p', 'state', labels.viewMediaError));
+	});
+	image.src = small.src = shot.src;
+	new ResizeObserver(fit).observe(box);
+	['touchstart', 'touchmove', 'touchend', 'touchcancel'].forEach(function (name) { box.addEventListener(name, touch, { passive: false }); });
+	box.addEventListener('scroll', mark, { passive: true });
+	box.addEventListener('wheel', function (event) {
+		if (event.deltaX || box.scrollHeight > box.clientHeight) return;
+		event.preventDefault();
+		box.scrollLeft += event.deltaY;
+	}, { passive: false });
+	box.addEventListener('pointerdown', function (event) {
+		moved = !event.isPrimary;
+		from = { x: event.clientX, y: event.clientY, left: box.scrollLeft, top: box.scrollTop };
+		if (event.pointerType === 'mouse') box.setPointerCapture(event.pointerId);
+	});
+	box.addEventListener('pointermove', function (event) {
+		if (!from || !event.buttons) return;
+		if (Math.hypot(event.clientX - from.x, event.clientY - from.y) > 10) moved = true;
+		if (event.pointerType === 'mouse') box.scrollTo(from.left + from.x - event.clientX, from.top + from.y - event.clientY);
+	});
+	box.addEventListener('pointercancel', function () { moved = true; });
+	// The second tap of a double tap that opened the picture keeps it open.
+	box.addEventListener('click', function () { if (!moved && performance.now() - opened > 350) shut(); });
+	button.addEventListener('click', shut);
+	layer.addEventListener('keydown', function (event) { event.stopPropagation(); });
+	layer.addEventListener('close', function () {
+		layer.remove();
+		if (closed) closed();
+		if (!back) return;
+		back.offClick(shut);
+		back.hide();
+	});
+	if (!back) return;
+	back.onClick(shut);
+	back.show();
+}
+
 // A gallery as one figure per item, its caption as a text node.
 function drawGallery(items) {
 	var list = element('div', 'gallery');
@@ -1454,6 +1608,7 @@ function drawGallery(items) {
 		if (item.caption) figure.append(element('figcaption', '', item.caption));
 		list.append(figure);
 	});
+	enlargePictures(list, labels.viewEnlarge, enlarge);
 	return list;
 }
 
@@ -1502,17 +1657,18 @@ function fill(panel, content, index) {
 			panel.classList.add('page');
 			panel.append(frame);
 		} else {
-			panel.append(build({ t: 'div', k: 'markdown', c: markdownBlocks(content.markdown) }, { urls: urls, map: map }));
+			var notes = build({ t: 'div', k: 'markdown', c: markdownBlocks(content.markdown) }, { urls: urls, map: map });
+			panel.append(notes);
+			enlargePictures(notes, labels.viewEnlarge, enlarge);
 		}
 	});
 }
 
-// The chevron of the question's button: down while folded, turned up while open.
-function chevron() {
+function icon(shape) {
 	var svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
 	var path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
 	[['width', '18'], ['height', '18'], ['viewBox', '0 0 24 24'], ['fill', 'none'], ['stroke', 'currentColor'], ['stroke-width', '2.25'], ['stroke-linecap', 'round'], ['stroke-linejoin', 'round'], ['aria-hidden', 'true']].forEach(function (pair) { svg.setAttribute(pair[0], pair[1]); });
-	path.setAttribute('d', 'm6 9 6 6 6-6');
+	path.setAttribute('d', shape);
 	svg.append(path);
 	return svg;
 }
@@ -1527,7 +1683,7 @@ function unfold(row, stage, nodes) {
 	button.setAttribute('aria-label', labels.question);
 	button.setAttribute('aria-controls', 'question');
 	button.setAttribute('aria-expanded', 'false');
-	button.append(chevron());
+	button.append(icon('m6 9 6 6 6-6'));
 	var text = build({ t: 'div', k: 'context', c: nodes });
 	var fold = element('div', 'fold');
 	fold.append(button, text);
@@ -1610,7 +1766,7 @@ function unfold(row, stage, nodes) {
 		if (!open() && !box.classList.contains('closing')) fold.scrollTop = 0;
 	});
 	document.addEventListener('keydown', function (event) {
-		if (event.key !== 'Escape' || !open()) return;
+		if (event.key !== 'Escape' || !open() || document.getElementById('view-large')) return;
 		event.preventDefault();
 		show(false);
 	}, true);
@@ -1785,7 +1941,10 @@ function draw(answer) {
 			align();
 		}
 		if (entry.index !== current) return;
-		if (data.type === 'view-tap' && side) step(data.key);
+		if (data.type === 'view-tap' && side) {
+			quiet = performance.now() + 500;
+			step(data.key);
+		}
 		if (data.type === 'view-free') stay = 0;
 		if (data.type === 'view-stay') {
 			stay = performance.now() + 500;
@@ -1873,6 +2032,8 @@ export function shellPage(options: { labels: Labels; theme?: CssVars | undefined
 		viewMediaError: labels.viewMediaError,
 		viewMediaOld: labels.viewMediaOld,
 		viewMediaGone: labels.viewMediaGone,
+		viewEnlarge: labels.viewEnlarge,
+		viewShrink: labels.viewShrink,
 		choose: labels.choose,
 		chooseChanged: labels.chooseChanged,
 		confirmChanged: labels.confirmChanged,

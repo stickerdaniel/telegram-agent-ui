@@ -54,6 +54,7 @@ window.Telegram = { WebApp: {
 	isVersionAtLeast() { return true; }, setHeaderColor(color) { if (/^#[0-9a-f]{6}$|^rgb\\(\\d+, \\d+, \\d+\\)$/i.test(color)) headerColors.push(Object.assign(new Option().style, { color }).color); },
 	openLink(url) { opened.push(url); }, openTelegramLink(url) { opened.push(url); },
 	onEvent(name, handler) { tgHandlers[name] = handler; },
+	BackButton: { shown: false, taps: new Set(), show() { this.shown = true; }, hide() { this.shown = false; }, onClick(tap) { this.taps.add(tap); }, offClick(tap) { this.taps.delete(tap); } },
 } };`;
 
 beforeAll(async () => {
@@ -1691,6 +1692,305 @@ document.getElementById('late').addEventListener('click', function (event) { eve
 			await frame.locator('#button').click();
 			await tab.keyboard.press('Escape');
 			await tab.waitForFunction(() => document.getElementById('ask')?.getAttribute('aria-expanded') === 'false');
+		});
+
+		const drawing = (width: number, height: number) => `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"><rect width="100%" height="100%" fill="#dde"/><circle cx="50%" cy="50%" r="200" fill="#336"/></svg>`)}`;
+		const DESKTOP = drawing(2400, 1600);
+		const shown = (label: string, more = ''): Tab => ({ label, content: page(`<style>body { margin: 0; } img { display: block; width: 100%; }</style><h1>${label}</h1><img id="shot" alt="Files" src="${DESKTOP}"><div style="height: 2000px"></div>${more}`) });
+		const round = (scope: Frame | Page) => scope.getByRole('button', { name: 'Enlarge picture' });
+		const layer = (tab: Page) => tab.locator('#view-large');
+		const seen = (tab: Page) =>
+			layer(tab).evaluate((layer) => {
+				const edges = (outer: Element | null, inner: Element | null) => {
+					if (!outer || !inner) throw new Error('layer incomplete');
+					const [a, b] = [outer.getBoundingClientRect(), inner.getBoundingClientRect()];
+					const part = (from: number, to: number, start: number, size: number) => [Math.max(0, (from - start) / size), Math.min(1, (to - start) / size)].map((edge) => Math.round(edge * 50) / 50);
+					return { x: part(b.left, b.right, a.left, a.width), y: part(b.top, b.bottom, a.top, a.height) };
+				};
+				const [picture, box] = [layer.querySelector('div > img'), layer.querySelector('div')];
+				return { part: edges(picture, box), map: edges(layer.querySelector('figure img'), layer.querySelector('i')), fills: Math.round((100 * (picture?.clientHeight ?? 0)) / (box?.clientHeight ?? 1)) / 100 };
+			});
+		async function enlarged(tab: Page) {
+			await tab.waitForFunction(() => (document.querySelector('#view-large div > img')?.clientWidth ?? 0) > 500);
+			await new Promise((resolve) => setTimeout(resolve, 400));
+			return seen(tab);
+		}
+		async function spot(tab: Page, picture: { boundingBox: () => Promise<{ x: number; y: number; width: number; height: number } | null> }, x: number, y = 0.5) {
+			const box = await picture.boundingBox();
+			if (!box) throw new Error('picture missing');
+			return [box.x + box.width * x, box.y + box.height * y] as const;
+		}
+		const middle = (tab: Page) => spot(tab, layer(tab).locator('> div'), 0.5);
+		const closed = (tab: Page) => layer(tab).waitFor({ state: 'detached' });
+		const back = (tab: Page) => tab.evaluate(() => Reflect.get(window, 'Telegram').WebApp.BackButton.shown as boolean);
+
+		test('a tap on a desktop picture of a page opens it at the tapped place over the whole view, a map shows the visible part, and a second tap closes it and leaves the page where it was', async () => {
+			const { page: tab } = await open([shown('A'), shown('B')], { device: 'phone' });
+			const frame = await preview(tab, 0);
+			await round(frame).waitFor();
+			await scrollIn(tab, 0, 40);
+			await tab.touchscreen.tap(...(await spot(tab, frame.locator('#shot'), 0.7)));
+			const { part, map, fills } = await enlarged(tab);
+			expect(fills).toBe(1);
+			expect(((part.x[0] ?? 0) + (part.x[1] ?? 0)) / 2).toBeCloseTo(0.7, 1);
+			expect((part.x[1] ?? 1) - (part.x[0] ?? 0)).toBeLessThan(0.5);
+			expect(map).toEqual(part);
+			expect(await layer(tab).boundingBox()).toEqual({ x: 0, y: 0, width: 390, height: 844 });
+			expect(await back(tab)).toBe(true);
+			await tab.touchscreen.tap(...(await middle(tab)));
+			await closed(tab);
+			expect(await back(tab)).toBe(false);
+			await settled(tab, 'A');
+			expect(await place(tab, 0)).toBe(40);
+		});
+
+		test('the Back button of Telegram, Escape and the round button close the large picture and leave an open question open', async () => {
+			const { page: tab } = await open([shown('A'), shown('B')], { device: 'phone', question: LONG });
+			const frame = await preview(tab, 0);
+			await tab.locator('#ask').click();
+			await settle(tab);
+			for (const close of [() => tab.evaluate(() => Reflect.get(window, 'Telegram').WebApp.BackButton.taps.forEach((tap: () => void) => tap())), () => tab.keyboard.press('Escape'), () => tab.getByRole('button', { name: 'Close picture' }).click()]) {
+				await round(frame).click();
+				await enlarged(tab);
+				await close();
+				await closed(tab);
+				expect(await tab.locator('#ask').getAttribute('aria-expanded')).toBe('true');
+			}
+		});
+
+		test('the round button of a picture opens it from the keyboard, arrows move the picture and keep the tab, and Escape puts the focus back', async () => {
+			const { page: tab } = await open([shown('A'), shown('B')], { device: 'phone' });
+			const frame = await preview(tab, 0);
+			await frame.getByRole('button', { name: 'Enlarge picture: Files' }).focus();
+			await tab.keyboard.press('Enter');
+			const before = await enlarged(tab);
+			for (let press = 0; press < 30; press++) await tab.keyboard.press('ArrowRight');
+			await retry(async () => expect((await seen(tab)).part.x[1]).toBe(1));
+			expect(before.part.x[1]).toBeLessThan(0.9);
+			for (let press = 0; press < 3; press++) await tab.keyboard.press('ArrowRight');
+			await tab.keyboard.press('Escape');
+			await closed(tab);
+			await settled(tab, 'A');
+			await tab.keyboard.press('Enter');
+			await enlarged(tab);
+		});
+
+		test('a mouse drag moves the large picture and keeps it open, also back to its start, a wheel moves it sideways, and a click closes it', async () => {
+			const { page: tab } = await open([shown('A'), shown('B')]);
+			await tab.setViewportSize({ width: 420, height: 720 });
+			const frame = await preview(tab, 0);
+			await round(frame).waitFor();
+			await tab.mouse.click(...(await spot(tab, frame.locator('#shot'), 0.5)));
+			const before = await enlarged(tab);
+			const [x, y] = await middle(tab);
+			await tab.mouse.move(x, y);
+			await tab.mouse.down();
+			await tab.mouse.move(x - 120, y, { steps: 4 });
+			await retry(async () => {
+				const moved = await seen(tab);
+				expect(moved.part.x[0]).toBeGreaterThan((before.part.x[0] ?? 0) + 0.05);
+				expect(moved.map).toEqual(moved.part);
+			});
+			await tab.mouse.move(x, y, { steps: 4 });
+			await tab.mouse.up();
+			await retry(async () => expect(await seen(tab)).toEqual(before));
+			await tab.mouse.wheel(0, 2000);
+			await retry(async () => expect((await seen(tab)).part.x[1]).toBe(1));
+			await tab.mouse.click(x, y);
+			await closed(tab);
+		});
+
+		test.if(engine === chromium)('one finger moves the large picture and two zoom it around their middle, both keep it open, and the second tap of a double tap keeps it open', async () => {
+			const { page: tab } = await open([shown('A'), shown('B')], { device: 'phone' });
+			const frame = await preview(tab, 0);
+			await round(frame).waitFor();
+			const input = await tab.context().newCDPSession(tab);
+			const touch = (type: 'touchStart' | 'touchMove' | 'touchEnd', ...points: [number, number][]) => input.send('Input.dispatchTouchEvent', { type, touchPoints: points.map(([x, y], id) => ({ x, y, id })) });
+			const at = await spot(tab, frame.locator('#shot'), 0.5);
+			await tab.touchscreen.tap(...at);
+			await layer(tab).waitFor();
+			await tab.evaluate(() => document.querySelector<HTMLElement>('#view-large > div')?.click());
+			const before = await enlarged(tab);
+			const [x, y] = await middle(tab);
+			await touch('touchStart', [x, y]);
+			for (let step = 1; step <= 6; step++) await touch('touchMove', [x - 20 * step, y]);
+			await touch('touchEnd');
+			await retry(async () => expect((await seen(tab)).part.x[0]).toBeGreaterThan((before.part.x[0] ?? 0) + 0.05));
+			await touch('touchStart', [x, y]);
+			for (const step of [30, 60, 30, 0]) await touch('touchMove', [x, y + step]);
+			await touch('touchEnd');
+			await drain(tab);
+			await new Promise((resolve) => setTimeout(resolve, 400));
+			const start = await seen(tab);
+			await touch('touchStart', [x - 40, y], [x + 40, y]);
+			for (let step = 1; step <= 4; step++) await touch('touchMove', [x - 40 - 10 * step, y], [x + 40 + 10 * step, y]);
+			await touch('touchEnd');
+			const closer = await seen(tab);
+			expect(closer.fills).toBeCloseTo(2, 1);
+			const centre = ({ part }: typeof closer) => ((part.x[0] ?? 0) + (part.x[1] ?? 0)) / 2;
+			expect(Math.abs(centre(closer) - centre(start))).toBeLessThan(0.03);
+			expect(closer.part.y).toEqual([0.24, 0.76].map((edge) => expect.closeTo(edge, 1)));
+			expect(closer.map).toEqual(closer.part);
+			await tab.touchscreen.tap(x, y);
+			await closed(tab);
+		});
+
+		test('a click that the browser sends after a finger moved and came back, or after two fingers, keeps the large picture open', async () => {
+			const { page: tab } = await open([shown('A')], { device: 'phone' });
+			const frame = await preview(tab, 0);
+			await round(frame).waitFor();
+			await tab.touchscreen.tap(...(await spot(tab, frame.locator('#shot'), 0.5)));
+			await enlarged(tab);
+			const sent = (...events: [type: string, y: number, isPrimary: boolean][]) =>
+				tab.evaluate((events) => {
+					const box = document.querySelector('#view-large > div');
+					for (const [type, clientY, isPrimary] of events) box?.dispatchEvent(new PointerEvent(type, { clientX: 200, clientY, isPrimary, pointerType: 'touch', buttons: 1, bubbles: true }));
+					(box as HTMLElement).click();
+				}, events);
+			await sent(['pointerdown', 300, true], ['pointermove', 340, true], ['pointermove', 301, true]);
+			await sent(['pointerdown', 300, true], ['pointercancel', 300, true]);
+			await sent(['pointerdown', 300, true], ['pointerdown', 400, false]);
+			await drain(tab);
+			expect(await layer(tab).count()).toBe(1);
+			await sent(['pointerdown', 300, true], ['pointermove', 304, true]);
+			await closed(tab);
+		});
+
+		test('a tap in the outer quarter of a picture changes the tab and opens nothing, and in a view of one tab it opens the picture there', async () => {
+			const { page: tab } = await open([shown('A'), shown('B')], { device: 'phone' });
+			const frame = await preview(tab, 0);
+			await round(frame).waitFor();
+			const edge = await spot(tab, frame.locator('#shot'), 0.9);
+			for (const label of ['B', 'A', 'B', 'A', 'B']) {
+				await tab.touchscreen.tap(...edge);
+				await settled(tab, label);
+				expect(await layer(tab).count()).toBe(0);
+			}
+			await new Promise((resolve) => setTimeout(resolve, 600));
+			const ask = (index: number) => preview(tab, index).then((frame) => frame.evaluate((src) => parent.postMessage({ type: 'view-picture', src, alt: '', x: 0.5, y: 0.5, width: 300 }, '*'), DESKTOP));
+			await ask(0);
+			await drain(tab);
+			expect(await layer(tab).count()).toBe(0);
+			await ask(1);
+			await enlarged(tab);
+			await context?.close();
+			const { page: single } = await open([shown('A')], { device: 'phone' });
+			const only = await preview(single, 0);
+			await round(only).waitFor();
+			await single.touchscreen.tap(...(await spot(single, only.locator('#shot'), 0.9)));
+			expect((await enlarged(single)).part.x[1]).toBe(1);
+		});
+
+		test('a desktop picture of a gallery and of a Markdown tab opens on a tap and on its button, each at the tapped place', async () => {
+			const { page: tab } = await open(
+				[
+					{ label: 'Shots', content: { gallery: [{ media: 0, type: 'image/png', caption: 'Files' }] } },
+					{ label: 'Notes', content: { markdown: '![Files](b.png)\n\n| A |\n| --- |\n| text |', media: { 'b.png': 0 } } },
+				],
+				{ device: 'phone', media: [PNG] },
+			);
+			await tab.waitForFunction(() => [...document.querySelectorAll<HTMLImageElement>('.panel img')].length === 2);
+			await tab.locator('.panel img').evaluateAll((images, source) => images.forEach((image) => ((image as HTMLImageElement).src = source)), DESKTOP);
+			for (const [index, name] of ['Shots', 'Notes'].entries()) {
+				await tab.getByRole('tab', { name }).click();
+				await settled(tab, name);
+				const panel = tab.locator(`#panels > section:nth-child(${index + 1})`);
+				await panel.getByRole('button', { name: 'Enlarge picture: Files' }).click();
+				await enlarged(tab);
+				await tab.keyboard.press('Escape');
+				await closed(tab);
+				await tab.touchscreen.tap(...(await spot(tab, panel.locator('img'), 0.9)));
+				expect((await enlarged(tab)).part.x[1]).toBe(1);
+				await tab.touchscreen.tap(...(await middle(tab)));
+				await closed(tab);
+				await settled(tab, name);
+			}
+		});
+
+		test('the round button of a picture that leaves room in its gallery frame stands on the picture', async () => {
+			const { page: tab } = await open([{ label: 'Shots', content: { gallery: [{ media: 0, type: 'image/png' }] } }], { media: [PNG] });
+			await tab.locator('.gallery img').evaluate((image: HTMLImageElement, source) => void (image.src = source), DESKTOP);
+			await round(tab).waitFor();
+			const [button, frame] = [await round(tab).boundingBox(), await tab.locator('.gallery img').boundingBox()];
+			expect(Math.round((button?.x ?? 0) + 48)).toBe(Math.round((frame?.x ?? 0) + (frame?.width ?? 0) / 2 + ((frame?.height ?? 0) * 1.5) / 2));
+		});
+
+		test('a picture in a link or a control, one at its full size, a phone screenshot and a small picture get no button, and a tap on them opens nothing', async () => {
+			const held = [`<a href="#top"><img src="${DESKTOP}"></a>`, `<button style="width: 100%"><img src="${DESKTOP}"></button>`, `<div role="button"><img src="${DESKTOP}"></div>`, `<div style="cursor: pointer"><img src="${DESKTOP}"></div>`, `<img style="width: 1000px" src="${drawing(1000, 400)}">`, `<img src="${drawing(1170, 2532)}">`, `<img src="${drawing(800, 400)}">`, `<img style="width: 48px" src="${DESKTOP}">`];
+			const { page: tab } = await open([{ label: 'A', content: page(`<style>img { display: block; width: 300px; }</style><h1>A</h1>${held.join('')}<img id="last" alt="Last" src="${DESKTOP}">`) }]);
+			const frame = await preview(tab, 0);
+			await round(frame).waitFor();
+			expect(await round(frame).count()).toBe(1);
+			for (let index = 0; index < held.length; index++) {
+				await frame.locator('img').nth(index).click({ position: { x: 20, y: 10 } });
+				await drain(tab);
+				expect(await layer(tab).count(), held[index]?.slice(0, 40)).toBe(0);
+			}
+			await frame.locator('#last').click({ position: { x: 20, y: 10 } });
+			await enlarged(tab);
+		});
+
+		test('the round button stays on its picture while a scroll area of the page moves it, and hides with the picture behind the edge or a panel of the page', async () => {
+			const { page: tab } = await open([{ label: 'A', content: page(FULL_HEIGHT(`<style>img { display: block; width: 100%; }</style><h1>A</h1><img id="shot" src="${DESKTOP}"><div style="height: 2000px"></div><div id="cover" hidden style="position: fixed; inset: 0; background: #fff"></div>`)) }], { device: 'phone' });
+			const frame = await preview(tab, 0);
+			await round(frame).waitFor();
+			const gap = async () => {
+				const [button, picture] = [await round(frame).boundingBox(), await frame.locator('#shot').boundingBox()];
+				return button && picture ? [picture.x + picture.width - button.x - button.width, picture.y + picture.height - button.y - button.height].map(Math.round) : null;
+			};
+			expect(await gap()).toEqual([8, 8]);
+			await scrollIn(tab, 0, 100, 'main');
+			await retry(async () => expect(await gap()).toEqual([8, 8]));
+			await frame.locator('#cover').evaluate((cover) => cover.removeAttribute('hidden'));
+			await retry(async () => expect(await round(frame).count()).toBe(0));
+			await frame.locator('#cover').evaluate((cover) => cover.setAttribute('hidden', ''));
+			await round(frame).waitFor();
+			await scrollIn(tab, 0, 900, 'main');
+			await retry(async () => expect(await round(frame).count()).toBe(0));
+			expect(await frame.evaluate(() => document.documentElement.scrollHeight === innerHeight)).toBe(true);
+		});
+
+		test('a script page opens its picture on a tap, and by itself neither at the start, after a tap on its pill, from a hidden tab nor with another kind of address', async () => {
+			const asks = (src: string) => `parent.postMessage({ type: 'view-picture', src: '${src}', alt: '', x: 0.5, y: 0.5, width: 300 }, '*')`;
+			const board = (name: string) => `<style>body { margin: 0; } img { display: block; width: 100%; }</style><h1>${name}</h1><img id="shot" src="${DESKTOP}"><img id="own" src="${DESKTOP}" onclick="event.preventDefault()"><button id="http" onclick="${asks('http://elsewhere.example/dot.png')}">http</button><button id="html" onclick="${asks('data:text/html,x')}">html</button><script>addEventListener('message', function (event) { if (event.data.type === 'view-shown') setTimeout(function () { ${asks(DESKTOP)}; document.body.dataset.asked = event.data.shown; }, 50); }); setInterval(function () { if (document.body.dataset.asked === 'false') ${asks(DESKTOP)}; }, 50);</script>`;
+			const { page: tab } = await open(['A', 'B'].map((label) => ({ label, content: { page: board(label), script: true } })), { device: 'phone' });
+			const [first, second] = [await preview(tab, 0), await preview(tab, 1)];
+			await first.locator('body[data-asked="true"]').waitFor();
+			await drain(tab);
+			expect(await layer(tab).count()).toBe(0);
+			await tab.getByRole('tab', { name: 'B', exact: true }).click();
+			await second.locator('body[data-asked="true"]').waitFor();
+			await new Promise((resolve) => setTimeout(resolve, 200));
+			expect(await layer(tab).count()).toBe(0);
+			for (const id of ['http', 'html', 'own']) {
+				await second.locator(`#${id}`).click();
+				await new Promise((resolve) => setTimeout(resolve, 200));
+				expect(await layer(tab).count(), id).toBe(0);
+			}
+			await tab.touchscreen.tap(...(await spot(tab, second.locator('#shot'), 0.5)));
+			await enlarged(tab);
+		});
+
+		test('a turned phone keeps the place of the large picture, and a picture that does not load says so', async () => {
+			let down = false;
+			const { page: tab } = await open([shown('A')], { device: 'phone', media: [PNG], serve: async (url, route) => down && url.pathname.startsWith('/m/') && route.abort().then(() => true) });
+			const frame = await preview(tab, 0);
+			await round(frame).waitFor();
+			await tab.touchscreen.tap(...(await spot(tab, frame.locator('#shot'), 0.7)));
+			await enlarged(tab);
+			await tab.setViewportSize({ width: 844, height: 390 });
+			await retry(async () => {
+				const { part, map } = await seen(tab);
+				expect(((part.x[0] ?? 0) + (part.x[1] ?? 0)) / 2).toBeCloseTo(0.7, 1);
+				expect(map).toEqual(part);
+			});
+			await tab.keyboard.press('Escape');
+			await closed(tab);
+			down = true;
+			await frame.evaluate((src) => parent.postMessage({ type: 'view-picture', src, alt: '', x: 0.5, y: 0.5, width: 300 }, '*'), `${ORIGIN}/m/gone`);
+			await layer(tab).getByText('This image or video could not load.').waitFor();
+			await tab.getByRole('button', { name: 'Close picture' }).click();
+			await closed(tab);
 		});
 
 		test('a page runs the bridge alone: inline scripts, handlers, script links, nested content and an allowed host stay blocked, and the page reaches no launch data', async () => {
