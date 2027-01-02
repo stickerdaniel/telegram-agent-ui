@@ -184,7 +184,7 @@ export async function openHold(root: string): Promise<Hold> {
 
 export type Asked = { standing: Standing; release(): Promise<void> };
 
-export function askHold(root: string, id: string, act: Act, patience = ANSWER_WINDOW): Promise<Asked | undefined> {
+export function askHold(root: string, id: string, act: Act, wait?: { patience: number; signal: AbortSignal }): Promise<Asked | undefined> {
 	return new Promise((resolve, reject) => {
 		let text = '';
 		const path = socketPath(root, id);
@@ -211,9 +211,12 @@ export function askHold(root: string, id: string, act: Act, patience = ANSWER_WI
 		socket.setEncoding('utf8');
 		socket.on('connect', () => {
 			socket.write(`${JSON.stringify({ id, act })}\n`);
-			if (act !== 'wait') return;
+			if (!wait) return;
+			const stop = () => settle({ status: 'waiting' });
 			clearTimeout(timer);
-			timer = setTimeout(() => settle({ status: 'waiting' }), Math.max(patience, SHORTEST_WAIT));
+			timer = setTimeout(stop, Math.max(wait.patience, SHORTEST_WAIT));
+			if (wait.signal.aborted) return stop();
+			wait.signal.addEventListener('abort', stop, { once: true });
 		});
 		socket.on('data', (chunk) => {
 			text += String(chunk);
