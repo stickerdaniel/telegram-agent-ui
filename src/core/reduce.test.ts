@@ -178,7 +178,7 @@ describe('choices made in a view', () => {
 		});
 	}
 
-	test('a choice for a question answered in the chat, or for a ref the store lacks, is stale: unknown', () => {
+	test('a choice of an option without a tab, or for a ref the store lacks, is stale: unknown', () => {
 		expect(STATUSES.map((status) => outcome(reduce(states(choiceSpec)[status], pick(0), { now: NOW }).handled))).toEqual(every('unknown'));
 		expect(reduce(undefined, pick(0), { now: NOW })).toEqual({ calls: [], handled: { kind: 'stale', reason: 'unknown' } });
 	});

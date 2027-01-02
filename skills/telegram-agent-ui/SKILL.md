@@ -40,7 +40,6 @@ Done when: a config exists, for a question the listener is alive, and for a view
 | Screenshots and recordings to look through beside a diff or mocks, or more than 10 of them | `view put` with a gallery tab, `--tab <label> <image or mp4>...`, then `send --view <id>` |
 | A pick between 2 to 8 mocks or variants | `view put` with one tab per variant, then `ask --view <id> -o <tab label>...` |
 | Several independent changes | one `view put` and one `ask --view <id>` per change, never as tabs of one view |
-| A pick between 2 to 8 variants that the user asked to make inside the view | `view put` with one tab per variant, then `ask --view <id> --answer-in view -o <tab label>...` |
 | Messages you sent deleted, only when they ask for it | `delete <message id>...`, with the `files` ids that `send` printed for its files |
 | Nothing new: the user reads the terminal, or asked for no message | nothing |
 
@@ -107,7 +106,6 @@ EOF
 ```
 
 - Before you send a view, open each picture `view put` prints in `shots`: at both 1280 px and 390 px, the change must be visible, no text cut off mid-word, and contrast clear. Otherwise fix it and rerun with `--replace <id>`. On `warning unseen`, check both widths yourself.
-- A pick inside the view adds `--answer-in view`. Each `-o` is the label of a tab, and the view's bottom button picks the option of the open tab. An exit with `"error": "no-view-host"` means that the view host takes no answers yet: ask the same question without `--answer-in view`, and tell the user in the terminal that `telegram-agent-ui view deploy` updates the host.
 
 Done when: the command exits 0 and prints a `ref` for a question, a Sent for a message, or an `id` for a view.
 

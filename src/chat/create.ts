@@ -357,7 +357,9 @@ export function createChat(io: ChatIO): Chat {
 			return { kind: 'refused', code: 'server', reason: `the view button opens ${question.viewOrigin ?? 'no origin'}, and the view client writes to ${io.viewOrigin ?? 'no origin'}: the context there stays as it was` };
 		}
 		const binding = bindingOf(question);
-		const answer = await hosted(() => views.context(view, question.ref, question.spec.body, binding, picksOf(question, labels)));
+		const write = (choice: typeof binding) => hosted(() => views.context(view, question.ref, question.spec.body, choice, picksOf(question, labels)));
+		const bound = await write(binding);
+		const answer = bound?.kind === 'refused' && binding && !inView(question.spec.answer) ? await write(undefined) : bound;
 		if (!answer) return { kind: 'uncertain' };
 		if (answer.kind === 'ok') return OK;
 		return { kind: 'refused', code: 'server', reason: answer.kind === 'missing' ? `the view ${view} is missing on the view host` : answer.reason };
@@ -401,7 +403,7 @@ export function createChat(io: ChatIO): Chat {
 	}
 
 	function owing(question: Question): Question {
-		return question.status === 'closed' && bindingOf(question) !== undefined ? { ...question, bindingOwed: true } : question;
+		return question.status === 'closed' && inView(question.spec.answer) ? { ...question, bindingOwed: true } : question;
 	}
 
 	function settled(question: Question): Question {

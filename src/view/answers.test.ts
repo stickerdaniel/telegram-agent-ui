@@ -4,7 +4,7 @@ import { setup } from '../chat/harness.ts';
 import { choice } from '../core/builders.ts';
 import { isRecord } from '../core/check.ts';
 import { bindingOf, viewUrl } from '../core/render.ts';
-import type { Answer, Outcome, Sent, ViewClient } from '../core/types.ts';
+import type { Answer, Outcome, Sent, Update, ViewClient } from '../core/types.ts';
 import { NOW } from '../fixtures.ts';
 import { memoryStore } from '../store/memory.ts';
 import { fakeBotApi, TOKEN } from '../telegram/fake-server.ts';
@@ -206,7 +206,7 @@ test('a pass that dies after the store and before the delete applies nothing twi
 	expect(w.delivered.map((answer) => answer.delivery).sort()).toEqual(['layout:1', 'second:1']);
 });
 
-test('choices visible across two passes apply as corrections, and one pass applies by time, then by choice id', async () => {
+test('an older choice that shows up a pass late leaves the newer one, and one pass applies by time, then by choice id', async () => {
 	const hidden = new Set<string>();
 	const w = await world({ unlisted: (key) => [...hidden].some((id) => key.endsWith(id)) });
 	await w.chat.send(w.spec(), { ref: 'layout' });
@@ -218,12 +218,12 @@ test('choices visible across two passes apply as corrections, and one pass appli
 	expect(await w.pass()).toEqual({ answered: 1, removed: 1, left: 0 });
 	expect(await w.chat.get('layout')).toMatchObject({ seq: 1, answer: { index: 1 } });
 	hidden.clear();
-	expect(await w.pass()).toEqual({ answered: 1, removed: 1, left: 0 });
-	expect(await w.chat.get('layout')).toMatchObject({ seq: 2, answer: { index: 0 }, previous: { index: 1 } });
+	expect(await w.pass()).toEqual({ answered: 0, removed: 1, left: 0 });
+	expect(await w.chat.get('layout')).toMatchObject({ seq: 1, answer: { index: 1 } });
 
 	for (const [ms, n, id] of [
 		[6_000, 2, 4],
-		[4_000, 1, 9],
+		[4_000, 0, 9],
 		[6_000, 2, 3],
 		[7_000, 0, 5],
 	] as const) {
@@ -233,7 +233,7 @@ test('choices visible across two passes apply as corrections, and one pass appli
 	expect(await w.pass()).toEqual({ answered: 3, removed: 4, left: 0 });
 	const question = await w.chat.get('layout');
 	expect(question?.applied.slice(-3)).toEqual([`view:${cid(9)}`, `view:${cid(3)}`, `view:${cid(5)}`]);
-	expect(question).toMatchObject({ seq: 5, answer: { index: 0 }, previous: { index: 2 } });
+	expect(question).toMatchObject({ seq: 4, answer: { index: 0 }, previous: { index: 2 } });
 });
 
 test('a duplicate POST race stores one choice in effect', async () => {
@@ -435,6 +435,34 @@ test('a close whose host writes failed reaches the host after a replacement drop
 	expect(await w.views.put({ view: { v: 1, tabs: tabs.map((label) => ({ label, content: { markdown: label } })) }, media: [] }, { id: w.view.id })).toMatchObject({ kind: 'ok' });
 	await w.chat.flush();
 	await expectClosedOnHost(w, 'replaced');
+});
+
+test('a pick in the view that arrives after a later tap on the message leaves that tap as the answer', async () => {
+	const w = await world();
+	const spec = w.spec();
+	const sent = sentOf(await w.chat.send({ ...spec, answer: { ...spec.answer, in: 'chat' } } as typeof spec, { ref: 'both' }));
+	expect((await w.post('both', 0, cid(1))).status).toBe(200);
+	w.at(NOW + 20_000);
+	const tap: unknown = { update_id: 1, callback_query: { id: 'tap', from: { id: USER, is_bot: false, first_name: 'Dana' }, chat_instance: 'c', data: 'q:both:1', message: { message_id: sent.message, date: 0, chat: { id: sent.chat, type: 'private', first_name: 'Dana' } } } };
+	expect(await w.chat.handle(tap as Update)).toMatchObject({ kind: 'answered', answer: { index: 1 } });
+	expect(await w.pass()).toEqual({ answered: 0, removed: 1, left: 0 });
+	expect(await w.chat.get('both')).toMatchObject({ answer: { index: 1 }, seq: 1 });
+	w.at(NOW + 40_000);
+	expect((await w.post('both', 2, cid(2))).status).toBe(200);
+	expect(await w.pass()).toMatchObject({ answered: 1 });
+	expect(await w.chat.get('both')).toMatchObject({ answer: { index: 2 }, seq: 2 });
+});
+
+test('a closed question with buttons on its message closes in its view too once the host is back', async () => {
+	const w = await world();
+	const spec = w.spec();
+	sentOf(await w.chat.send({ ...spec, answer: { ...spec.answer, in: 'chat' } } as typeof spec, { ref: 'both' }));
+	w.fail((request) => request.url.endsWith('/context/both'));
+	expect(await w.chat.close('both')).toMatchObject({ kind: 'ok', status: 'closed' });
+	expect((await w.opened('both')).choice).not.toHaveProperty('closed');
+	w.at(NOW + 60_000);
+	await w.chat.flush();
+	expect((await w.opened('both')).choice).toMatchObject({ closed: true });
 });
 
 test('a closed binding the host did not store stays owed, and the next flush stores it', async () => {

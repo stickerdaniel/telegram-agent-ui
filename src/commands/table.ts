@@ -8,7 +8,7 @@ import { isBool, isRecord, isString, optional } from '../core/check.ts';
 import { isSent } from '../core/guards.ts';
 import { mergeLabels } from '../core/labels.ts';
 import { parseQuestion } from '../core/parse.ts';
-import { bindingOf } from '../core/render.ts';
+import { bindingOf, inView } from '../core/render.ts';
 import { HOOK_REF_PREFIX, isHookRef, LIMITS, REF, VIEW_ID } from '../core/shape.ts';
 import type { Attachment, Option, Outcome, PreparedView, Question, TabRole, ViewClient, Warning } from '../core/types.ts';
 import { openPublishable, typeOf } from '../files/roots.ts';
@@ -80,12 +80,12 @@ const BODY = { name: 'body', type: 'string', required: true, description: 'The m
 const VIEW = {
 	name: 'view',
 	type: 'string',
-	description: 'The id that view put printed: the message gets a button that opens the view. An option whose label equals a tab label opens that tab once it is picked.',
+	description: 'The id that view put printed: the message gets a button that opens the view. An option whose label equals a tab label can also be picked in the view, on that tab, and opens it once it is picked.',
 } as const;
 const ANSWER_IN = {
 	name: 'answerIn',
 	type: ['chat', 'view'],
-	description: 'Where the user picks: chat, by buttons on the message (the default), or view, by the button at the bottom of the view, on the tab whose label equals the option. view needs --view and a tab for each option.',
+	description: 'Where the user picks: chat (the default), by buttons on the message and, for options whose labels are tabs of --view, also by the button at the bottom of the view, or view, by that button alone. view needs --view and a tab for each option.',
 	cli: { label: 'chat|view' },
 } as const;
 const TABS = {
@@ -194,7 +194,7 @@ async function openBindings(store: Session['store'], id: string): Promise<{ ref:
 	const found: { ref: string; tabs: string[]; expiresAt?: number }[] = [];
 	for (const key of await store.list('q:')) {
 		const question = parseQuestion(await store.get(key));
-		const binding = question && question.status !== 'closed' && question.spec.view === id ? bindingOf(question) : undefined;
+		const binding = question && question.status !== 'closed' && question.spec.view === id && inView(question.spec.answer) ? bindingOf(question) : undefined;
 		if (!question || !binding) continue;
 		found.push({ ref: question.ref, tabs: binding.options.map((option) => option.tab), ...(question.expiresAt !== undefined ? { expiresAt: question.expiresAt } : {}) });
 	}
