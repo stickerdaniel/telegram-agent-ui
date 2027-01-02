@@ -1912,7 +1912,7 @@ document.getElementById('late').addEventListener('click', function (event) { eve
 			await tab.locator('.gallery img').evaluate((image: HTMLImageElement, source) => void (image.src = source), DESKTOP);
 			await round(tab).waitFor();
 			const [button, frame] = [await round(tab).boundingBox(), await tab.locator('.gallery img').boundingBox()];
-			expect(Math.round((button?.x ?? 0) + 48)).toBe(Math.round((frame?.x ?? 0) + (frame?.width ?? 0) / 2 + ((frame?.height ?? 0) * 1.5) / 2));
+			expect(Math.round((button?.x ?? 0) + (button?.width ?? 0) + 8)).toBe(Math.round((frame?.x ?? 0) + (frame?.width ?? 0) / 2 + ((frame?.height ?? 0) * 1.5) / 2));
 		});
 
 		test('a picture in a link or a control, one at its full size, a phone screenshot and a small picture get no button, and a tap on them opens nothing', async () => {
