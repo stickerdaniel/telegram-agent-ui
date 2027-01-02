@@ -1718,6 +1718,19 @@ document.getElementById('late').addEventListener('click', function (event) { eve
 			await retry(async () => expect(await answerPlace(tab)).toBe('beside the tabs'));
 		});
 
+		test('a phone that reports its new width after the page has it shows the answer buttons beside the tabs', async () => {
+			const { page: tab } = await open(CARDS, { ...asking, device: 'phone' });
+			await tab.evaluate(() => Object.defineProperty(window, 'innerWidth', { configurable: true, get: () => 390 }));
+			await tab.setViewportSize({ width: 844, height: 390 });
+			await tab.waitForFunction(() => document.getElementById('stage')?.clientWidth === 844);
+			await tab.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+			await tab.evaluate(() => {
+				Object.defineProperty(window, 'innerWidth', { configurable: true, get: () => 844 });
+				window.dispatchEvent(new Event('resize'));
+			});
+			await retry(async () => expect(await answerPlace(tab)).toBe('beside the tabs'));
+		});
+
 		test.each([[1194, 834], [1366, 1024], [844, 390]])('at %dx%d the answer buttons end the row of the tabs, and the page reaches the bottom of the window', async (width, height) => {
 			const { page: tab } = await open(CARDS, { ...asking, viewport: { width, height } });
 			await preview(tab, 0);
@@ -1796,6 +1809,8 @@ document.getElementById('late').addEventListener('click', function (event) { eve
 
 		test('a keyboard over a tablet in portrait leaves the comment below the page, and one in landscape leaves room for the page', async () => {
 			const { page: tab } = await open(CARDS, { ...asking, viewport: UPRIGHT });
+			// Playwright makes the screen as small as the window; a keyboard leaves the screen as it is.
+			await tab.evaluate((value) => Object.defineProperty(window, 'screen', { value }), UPRIGHT);
 			await tab.getByRole('button', { name: 'A with changes', exact: true }).click();
 			const places: boolean[] = [];
 			for (const height of [760, 1194]) {

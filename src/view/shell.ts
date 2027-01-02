@@ -1963,7 +1963,7 @@ function draw(answer) {
 	say(binding && binding.closed ? labels.closed : '');
 	view.replaceChildren.apply(view, parts);
 	if (typeof ResizeObserver === 'function') new ResizeObserver(arrange).observe(stage);
-	else window.addEventListener('resize', arrange);
+	window.addEventListener('resize', arrange);
 	showPicks(answer.picks);
 	if (answer.context) {
 		unfold(row, stage, contextNodes(answer.context));
