@@ -87,6 +87,29 @@ withBrowser.each([
 	expect(published).toBe(false);
 });
 
+const FOLDING = '<style>body { margin: 0; } img { display: block; max-width: 100%; } aside { width: 260px; height: 600px; } small { display: block; width: 90px; height: 40px; } @media (width < 768px) { aside, small { display: none; } }</style>';
+const DRAWING = '<aside>Inbox and accounts</aside><main>Files</main>';
+
+withBrowser.each([
+	['stands alone', DRAWING],
+	['stands above its desktop picture', `${DRAWING}<img src="large.png">`],
+	['stands below a picture too narrow for a desktop', `<img src="drawn.png">${DRAWING}`],
+])('view put refuses a drawing that folds on a phone and %s, and publishes nothing', async (_, html) => {
+	writeFileSync(join(dir, 'folds.html'), FOLDING + html);
+	const { out, published } = await put([{ label: 'After', file: 'fits.html' }, { label: 'Before', file: 'folds.html' }]);
+	expect(out).toMatchObject({ error: 'refused', code: 'shape', message: expect.stringContaining('tab "Before": a phone hides a part of 260 x 600 px that a desktop shows, "Inbox and accounts"') });
+	expect(published).toBe(false);
+});
+
+withBrowser.each([
+	['a drawing that folds on a phone below its desktop picture', `<img src="large.png">${DRAWING}`],
+	['a page that hides only a small part on a phone', '<small>Menu</small><main>Files</main>'],
+])('view put publishes %s', async (_, html) => {
+	writeFileSync(join(dir, 'folds.html'), FOLDING + html);
+	const { published } = await put([{ label: 'After', file: 'folds.html' }]);
+	expect(published).toBe(true);
+});
+
 test('an empty CHROME_PATH publishes without pictures and without a warning', async () => {
 	const { out, log, published } = await put([{ label: 'Page', file: 'empty.html' }], { chrome: '' });
 	expect(out).not.toHaveProperty('shots');
