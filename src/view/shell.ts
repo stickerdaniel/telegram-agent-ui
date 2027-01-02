@@ -1914,14 +1914,18 @@ function draw(answer) {
 	['wheel', 'touchstart', 'pointerdown'].forEach(function (name) {
 		strip.addEventListener(name, function () { stay = 0; }, { capture: true, passive: true });
 	});
-	strip.addEventListener('scroll', function () {
+	// The scroll of a gesture can come before the message that ends the stay, so the page answers
+	// whether it still holds the key, after every message it sent before.
+	function follow() {
 		if (performance.now() < stay) {
-			strip.scrollLeft = current * strip.clientWidth;
+			var entry = shownEntry();
+			if (entry && entry.frame.contentWindow) entry.frame.contentWindow.postMessage({ type: 'view-held' }, '*');
 			return;
 		}
 		var index = Math.round(strip.scrollLeft / Math.max(1, strip.clientWidth));
 		if (index !== current && index >= 0 && index < tabs.length) mark(index);
-	}, { passive: true });
+	}
+	strip.addEventListener('scroll', follow, { passive: true });
 	window.addEventListener('resize', function () { strip.scrollLeft = current * strip.clientWidth; });
 	if (tabs.length < 2) return;
 	document.addEventListener('keydown', function (event) {
@@ -1947,7 +1951,10 @@ function draw(answer) {
 			quiet = performance.now() + 500;
 			step(data.key);
 		}
-		if (data.type === 'view-free') stay = 0;
+		if (data.type === 'view-free') {
+			stay = 0;
+			follow();
+		}
 		if (data.type === 'view-stay') {
 			stay = performance.now() + 500;
 			strip.scrollLeft = current * strip.clientWidth;
