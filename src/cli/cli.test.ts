@@ -1,4 +1,4 @@
-import { afterEach, expect, setDefaultTimeout, spyOn, test } from 'bun:test';
+import { expect, setDefaultTimeout, spyOn, test } from 'bun:test';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -21,24 +21,48 @@ const FAST = join(import.meta.dir, 'fast-clock.ts');
 const RACE = join(import.meta.dir, 'roots-race.ts');
 const CONFIG: Config = { v: 1, bot: { id: 222, username: 'probe_bot' }, chat: 111, users: [111], labels: {}, publishRoots: [], views: {} };
 
-const cleanups: (() => unknown)[] = [];
-afterEach(async () => {
-	for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
-});
+const AT_ONCE = 6;
+let running = 0;
+const waiting: (() => void)[] = [];
+async function turn(): Promise<() => void> {
+	if (running === AT_ONCE) await new Promise<void>((resolve) => waiting.push(resolve));
+	else running++;
+	return () => {
+		const next = waiting.shift();
+		if (next) next();
+		else running--;
+	};
+}
 
-type Machine = { root: string; work: string; env: Record<string, string>; server: FakeBotApi; store: Store; question: (ref: string) => Promise<ReturnType<typeof parseQuestion>> };
+function scratch(prefix: string) {
+	const dir = realpathSync(mkdtempSync(join(tmpdir(), prefix)));
+	return { dir, [Symbol.dispose]: () => rmSync(dir, { recursive: true, force: true }) };
+}
+
+type Machine = AsyncDisposable & { cleanups: (() => unknown)[]; root: string; work: string; env: Record<string, string>; server: FakeBotApi; store: Store; question: (ref: string) => Promise<ReturnType<typeof parseQuestion>> };
 
 async function machine(options: { fresh?: boolean } = {}): Promise<Machine> {
+	const done = await turn();
 	const server = fakeBotApi();
 	const root = mkdtempSync(join(tmpdir(), 'tau-cli-'));
-	cleanups.push(() => rmSync(root, { recursive: true, force: true }));
-	cleanups.push(() => server.stop());
-	const env = { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: root, XDG_CONFIG_HOME: join(root, 'config'), XDG_DATA_HOME: join(root, 'data'), TELEGRAM_AGENT_UI_API_URL: server.url };
+	const cleanups: Machine['cleanups'] = [done, () => rmSync(root, { recursive: true, force: true }), () => server.stop()];
+	const env = { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: root, XDG_CONFIG_HOME: join(root, 'config'), XDG_DATA_HOME: join(root, 'data'), TELEGRAM_AGENT_UI_API_URL: server.url, CHROME_PATH: '' };
 	if (!options.fresh) await writeConfig(env, { ...CONFIG, apiUrl: server.url }, TOKEN);
 	const store = fileStore(paths(env).store(222));
 	const work = join(root, 'work');
 	mkdirSync(work);
-	return { root, work, env, server, store, question: async (ref) => parseQuestion(await store.get(`q:${ref}`)) };
+	return {
+		root,
+		work,
+		env,
+		server,
+		store,
+		question: async (ref) => parseQuestion(await store.get(`q:${ref}`)),
+		cleanups,
+		async [Symbol.asyncDispose]() {
+			for (const cleanup of cleanups.reverse()) await cleanup();
+		},
+	};
 }
 
 function spawn(at: Machine, args: string[], options: { stdin?: string; env?: Record<string, string>; cwd?: string; preload?: string } = {}) {
@@ -53,7 +77,7 @@ function spawn(at: Machine, args: string[], options: { stdin?: string; env?: Rec
 	const reading = (async () => {
 		for await (const chunk of child.stderr.pipeThrough(new TextDecoderStream())) err += chunk;
 	})();
-	cleanups.push(() => child.kill('SIGKILL'));
+	at.cleanups.push(() => child.kill('SIGKILL'));
 	return {
 		child,
 		err: () => err,
@@ -102,8 +126,8 @@ async function lines(at: Machine, name: string, count: number): Promise<Record<s
 	return read().map((line) => JSON.parse(line));
 }
 
-test('init, listen, ask, a tap and wait return the answer, and a text reply answers a text question', async () => {
-	const at = await machine({ fresh: true });
+test.concurrent('init, listen, ask, a tap and wait return the answer, and a text reply answers a text question', async () => {
+	await using at = await machine({ fresh: true });
 	const pairing = spawn(at, ['init'], { stdin: `${TOKEN}\n` });
 	await until(() => /start=([a-z2-7]{12})/.test(pairing.err()), 'the pairing link');
 	const code = /https:\/\/t\.me\/probe_bot\?start=([a-z2-7]{12})/.exec(pairing.err())?.[1];
@@ -132,8 +156,8 @@ test('init, listen, ask, a tap and wait return the answer, and a text reply answ
 	expect(await listening.result()).toMatchObject({ code: 0, out: { stopped: 'signal' } });
 });
 
-test('ask --version-of closes the old question and waits on the new one', async () => {
-	const at = await machine();
+test.concurrent('ask --version-of closes the old question and waits on the new one', async () => {
+	await using at = await machine();
 	await listener(at);
 	const old = String((await run(at, ['ask', '-o', 'Merge', '-o', 'Wait', file(at, 'q.md', 'Merge now?')])).out.ref);
 	const message = lastMessage(at);
@@ -147,8 +171,8 @@ test('ask --version-of closes the old question and waits on the new one', async 
 	expect(await run(at, ['ask', '--version-of', 'hook-0000000001', '--yes-no', file(at, 'q3.md', 'Merge?')])).toMatchObject({ code: EXIT.refused, out: { code: 'shape' } });
 });
 
-test('ask --version-of names an unconfirmed change of the old message also when a file is refused', async () => {
-	const at = await machine();
+test.concurrent('ask --version-of names an unconfirmed change of the old message also when a file is refused', async () => {
+	await using at = await machine();
 	await listener(at);
 	const old = String((await run(at, ['ask', '--yes-no', file(at, 'q.md', 'Merge now?')])).out.ref);
 	writeFileSync(join(at.work, 'a.png'), picture(300, 200));
@@ -159,8 +183,8 @@ test('ask --version-of names an unconfirmed change of the old message also when 
 	expect(next.err).toContain(`warning not-shown: Telegram did not confirm that the message of question ${old} says it was replaced`);
 });
 
-test('a listener killed after an answer was stored shows the mark and delivers after its restart', async () => {
-	const at = await machine();
+test.concurrent('a listener killed after an answer was stored shows the mark and delivers after its restart', async () => {
+	await using at = await machine();
 	const first = await listener(at, ['--on-answer', 'cat >> answers.jsonl']);
 	const asked = await run(at, ['ask', '-o', 'Merge', '-o', 'Wait', file(at, 'q.md', 'Merge now?')]);
 	const ref = String(asked.out.ref);
@@ -185,8 +209,8 @@ test('a listener killed after an answer was stored shows the mark and delivers a
 	await second.result();
 });
 
-test('a tap after close corrects the answer when the listener pushes it, and the message shows the new pick until the next close', async () => {
-	const at = await machine();
+test.concurrent('a tap after close corrects the answer when the listener pushes it, and the message shows the new pick until the next close', async () => {
+	await using at = await machine();
 	const listening = await listener(at, ['--on-answer', 'cat >> answers.jsonl']);
 	const asked = await run(at, ['ask', '-o', 'Merge', '-o', 'Wait', file(at, 'q.md', 'Merge now?')]);
 	const ref = String(asked.out.ref);
@@ -209,7 +233,7 @@ test('a tap after close corrects the answer when the listener pushes it, and the
 });
 
 test.each([['--on-message', 'Answered in the chat. Reply to change it.'], ['--on-answer', 'Already answered']])('close --answer marks a text answer green, and with %s a tap says what a reply does', async (hook, toast) => {
-	const at = await machine();
+	await using at = await machine();
 	const listening = await listener(at, [hook, 'cat >> got.jsonl']);
 	const asked = await run(at, ['ask', '--text', '-'], { stdin: 'How often should it run?' });
 	const ref = String(asked.out.ref);
@@ -229,8 +253,8 @@ test.each([['--on-message', 'Answered in the chat. Reply to change it.'], ['--on
 	await listening.result();
 });
 
-test('close leaves the picked option alone when no running listener pushes the answer or takes a correction', async () => {
-	const at = await machine();
+test.concurrent('close leaves the picked option alone when no running listener pushes the answer or takes a correction', async () => {
+	await using at = await machine();
 	const body = file(at, 'q.md', 'Merge now?');
 	const push = { metaKeys: ['session'] };
 	const record = { v: 1, heartbeat: Date.now(), corrections: true, push };
@@ -252,8 +276,8 @@ test('close leaves the picked option alone when no running listener pushes the a
 	expect(await closed({ ...record, stopped: 'signal' }, own)).toBe(1);
 });
 
-test('two listen starts leave one lease holder, and the second exits 5', async () => {
-	const at = await machine();
+test.concurrent('two listen starts leave one lease holder, and the second exits 5', async () => {
+	await using at = await machine();
 	const first = await listener(at);
 	const second = await spawn(at, ['listen']).result();
 	expect(second).toMatchObject({ code: EXIT.stopped, out: { error: 'stopped', code: 'lease' } });
@@ -263,8 +287,8 @@ test('two listen starts leave one lease holder, and the second exits 5', async (
 	expect(await first.result()).toMatchObject({ code: 0 });
 });
 
-test('an answer command that fails 5 times shows as undelivered in info, and a restart renews it', async () => {
-	const at = await machine();
+test.concurrent('an answer command that fails 5 times shows as undelivered in info, and a restart renews it', async () => {
+	await using at = await machine();
 	const failing = await listener(at, ['--on-answer', 'cat >> attempts.jsonl; exit 1']);
 	const asked = await run(at, ['ask', '--yes-no', file(at, 'q.md', 'Deploy now?')]);
 	const ref = String(asked.out.ref);
@@ -294,8 +318,8 @@ test('an answer command that fails 5 times shows as undelivered in info, and a r
 	await working.result();
 });
 
-test('a reply to a choice question reaches --on-message with the ref read from the index', async () => {
-	const at = await machine();
+test.concurrent('a reply to a choice question reaches --on-message with the ref read from the index', async () => {
+	await using at = await machine();
 	const listening = await listener(at, ['--on-message', 'cat >> messages.jsonl']);
 	const asked = await run(at, ['ask', '-o', 'Merge', '-o', 'Wait', file(at, 'q.md', 'Merge now?')]);
 	const message = lastMessage(at);
@@ -306,8 +330,8 @@ test('a reply to a choice question reaches --on-message with the ref read from t
 	await listening.result();
 });
 
-test('a rejected token stops the listener with exit 5, and any other command with exit 6', async () => {
-	const at = await machine();
+test.concurrent('a rejected token stops the listener with exit 5, and any other command with exit 6', async () => {
+	await using at = await machine();
 	const listening = await listener(at);
 	await run(at, ['ask', '--yes-no', file(at, 'q.md', 'Deploy now?')]);
 	at.server.revoke();
@@ -316,8 +340,8 @@ test('a rejected token stops the listener with exit 5, and any other command wit
 	expect(await run(at, ['send', file(at, 'm.md', 'Build passed.')])).toMatchObject({ code: EXIT['no-config'], out: { error: 'no-config' } });
 });
 
-test('every exit code of section 5', async () => {
-	const at = await machine();
+test.concurrent('every exit code of section 5', async () => {
+	await using at = await machine();
 	const message = file(at, 'm.md', 'Build passed.');
 	const seen = new Map<number, unknown>();
 	const expectExit = async (code: number, args: string[], out: Record<string, unknown>, at2 = at) => {
@@ -332,15 +356,16 @@ test('every exit code of section 5', async () => {
 	at.server.fail('sendRichMessage', { status: 502, description: 'Bad Gateway' });
 	await expectExit(EXIT.uncertain, ['send', message], { error: 'uncertain' });
 	await expectExit(EXIT['no-view-host'], ['send', '--view', 'AAAAAAAAAAAAAAAAAAAAAA', message], { error: 'no-view-host' });
-	await expectExit(EXIT['no-config'], ['info'], { error: 'no-config' }, await machine({ fresh: true }));
-	const revoked = await machine();
+	await using fresh = await machine({ fresh: true });
+	await expectExit(EXIT['no-config'], ['info'], { error: 'no-config' }, fresh);
+	await using revoked = await machine();
 	revoked.server.revoke();
 	await expectExit(EXIT.stopped, ['listen'], { error: 'stopped', code: 'token' }, revoked);
 	expect([...seen.keys()].sort()).toEqual([0, ...Object.values(EXIT)].sort());
 });
 
-test('send prints the Sent that edit takes, and edit --ref and close change a question', async () => {
-	const at = await machine();
+test.concurrent('send prints the Sent that edit takes, and edit --ref and close change a question', async () => {
+	await using at = await machine();
 	const sent = await run(at, ['send', file(at, 'm.md', 'Build running.')]);
 	expect(sent).toMatchObject({ code: 0, out: { chat: 111, message: 1001, files: [] } });
 	expect(await run(at, ['edit', JSON.stringify(sent.out), '-'], { stdin: 'Build passed.' })).toMatchObject({ code: 0, out: { sent: sent.out } });
@@ -358,8 +383,8 @@ test('send prints the Sent that edit takes, and edit --ref and close change a qu
 	expect(await run(at, ['edit', 'q.md'])).toMatchObject({ code: EXIT.usage });
 });
 
-test('react puts one emoji on a message, takes it off again and names an emoji Telegram refuses', async () => {
-	const at = await machine();
+test.concurrent('react puts one emoji on a message, takes it off again and names an emoji Telegram refuses', async () => {
+	await using at = await machine();
 	expect(await run(at, ['react', '632', '👀'])).toMatchObject({ code: 0, out: { message: 632 } });
 	expect(await run(at, ['react', '632'])).toMatchObject({ code: 0, out: { message: 632, emoji: null } });
 	expect(at.server.calls('setMessageReaction').map((call) => call.payload)).toEqual([
@@ -371,8 +396,29 @@ test('react puts one emoji on a message, takes it off again and names an emoji T
 	expect(await run(at, ['react', '0', '👍'])).toMatchObject({ code: EXIT.refused, out: { code: 'shape' } });
 });
 
-test('delete takes the named files of a message away, can run again, and names what stayed', async () => {
-	const at = await machine();
+test.concurrent('send --link puts a button that opens the address under the message, an edit keeps it, and pin puts the message on top of the chat', async () => {
+	await using at = await machine();
+	const buttons = (message: number) => at.server.messages.get(message)?.reply_markup;
+	const { code, out: sent } = await run(at, ['send', '--link', 'https://example.com/live', '-'], { stdin: 'The live site' });
+	expect(code).toBe(0);
+	const message = Number(sent.message);
+	expect(buttons(message)).toEqual({ inline_keyboard: [[{ text: 'Open', url: 'https://example.com/live' }]] });
+	expect(await run(at, ['edit', JSON.stringify(sent), '-'], { stdin: 'The new site' })).toMatchObject({ code: 0 });
+	expect(at.server.messages.get(message)?.rich_message).toMatchObject({ markdown: 'The new site' });
+	expect(buttons(message)).toEqual({ inline_keyboard: [[{ text: 'Open', url: 'https://example.com/live' }]] });
+	const named = await run(at, ['send', '--link', 'https://example.com', '--link-text', 'Live site', '-'], { stdin: 'Again' });
+	expect(buttons(Number(named.out.message))).toEqual({ inline_keyboard: [[{ text: 'Live site', url: 'https://example.com' }]] });
+	expect(await run(at, ['send', '--link', 'http://example.com', '-'], { stdin: 'x' })).toMatchObject({ code: EXIT.refused, out: { code: 'shape' } });
+	expect(await run(at, ['send', '--link-text', 'Open', '-'], { stdin: 'x' })).toMatchObject({ code: EXIT.usage });
+	expect(await run(at, ['pin', String(message)])).toMatchObject({ code: 0, out: { message, pinned: true } });
+	expect(await run(at, ['pin', String(message), '--off'])).toMatchObject({ code: 0, out: { message, pinned: false } });
+	expect(at.server.calls('pinChatMessage').map((call) => call.payload)).toEqual([{ chat_id: 111, message_id: message, disable_notification: true }]);
+	expect(at.server.calls('unpinChatMessage').map((call) => call.payload)).toEqual([{ chat_id: 111, message_id: message }]);
+	expect(await run(at, ['pin', '9999'])).toMatchObject({ code: EXIT.refused, out: { code: 'server', message: expect.stringContaining('not found') } });
+});
+
+test.concurrent('delete takes the named files of a message away, can run again, and names what stayed', async () => {
+	await using at = await machine();
 	for (const name of ['a.mp4', 'b.mp4']) copyFileSync(CLIP, join(at.work, name));
 	const { out: sent } = await run(at, ['send', '--file', 'a.mp4', '--file', 'b.mp4', '-'], { stdin: 'Both clips.' });
 	const files = Array.isArray(sent.files) ? sent.files.map(String) : [];
@@ -393,8 +439,8 @@ test('delete takes the named files of a message away, can run again, and names w
 	expect(await run(at, ['delete', 'latest'])).toMatchObject({ code: EXIT.usage });
 });
 
-test('fake mode records every call, has a live listener and answers on the first wait', async () => {
-	const at = await machine({ fresh: true });
+test.concurrent('fake mode records every call, has a live listener and answers on the first wait', async () => {
+	await using at = await machine({ fresh: true });
 	const fake = join(at.work, 'fake');
 	const env = { TELEGRAM_AGENT_UI_FAKE: fake };
 	const asked = await run(at, ['ask', '-o', 'Merge', '-o', 'Wait', file(at, 'q.md', 'Merge now?')], { env });
@@ -411,8 +457,8 @@ test('fake mode records every call, has a live listener and answers on the first
 	expect(await run(at, ['send', 'q.md'], { env: { ...env, TELEGRAM_AGENT_UI_FAKE_SCENARIO: 'flaky' } })).toMatchObject({ code: EXIT.usage });
 });
 
-test('fake mode gives every message its own id, across parallel processes and between two text questions', async () => {
-	const at = await machine({ fresh: true });
+test.concurrent('fake mode gives every message its own id, across parallel processes and between two text questions', async () => {
+	await using at = await machine({ fresh: true });
 	const fake = join(at.work, 'fake');
 	const env = { TELEGRAM_AGENT_UI_FAKE: fake };
 	const body = file(at, 'm.md', 'Build passed.');
@@ -427,8 +473,8 @@ test('fake mode gives every message its own id, across parallel processes and be
 	for (const asked of [first, second]) expect(await run(at, ['wait', String(asked.out.ref)], { env })).toMatchObject({ out: { status: 'answered', answer: { kind: 'text', text: 'fake answer' } } });
 });
 
-test('a body file outside the roots, through a link that leaves them or with a secret name is refused, and nothing reaches the server', async () => {
-	const at = await machine();
+test.concurrent('a body file outside the roots, through a link that leaves them or with a secret name is refused, and nothing reaches the server', async () => {
+	await using at = await machine();
 	writeFileSync(join(at.root, 'outside.md'), 'a sentinel outside the roots');
 	writeFileSync(join(at.work, '.env'), 'SECRET=sentinel');
 	symlinkSync(join(at.root, 'outside.md'), join(at.work, 'link.md'));
@@ -451,8 +497,8 @@ test('a body file outside the roots, through a link that leaves them or with a s
 	expect(at.server.calls('sendRichMessage')[0]?.payload.rich_message).toEqual({ markdown: 'a shared note' });
 });
 
-test('send and ask with --file send each file as a reply to the body, after the roots and limits passed', async () => {
-	const at = await machine();
+test.concurrent('send and ask with --file send each file as a reply to the body, after the roots and limits passed', async () => {
+	await using at = await machine();
 	const bytes = (name: string, length: number) => {
 		writeFileSync(join(at.work, name), new Uint8Array(length).fill(length));
 		return name;
@@ -480,8 +526,8 @@ test('send and ask with --file send each file as a reply to the body, after the 
 	expect(at.server.received).toHaveLength(calls);
 });
 
-test('send and ask with --label put a band below each picture, in the order of the files', async () => {
-	const at = await machine();
+test.concurrent('send and ask with --label put a band below each picture, in the order of the files', async () => {
+	await using at = await machine();
 	for (const [name, shade] of [['before.png', 10], ['after.png', 20], ['wide.png', 30]] as const) writeFileSync(join(at.work, name), picture(300, 200, () => [shade, shade, shade]));
 	const shown = () =>
 		at.server.received
@@ -511,8 +557,27 @@ test('send and ask with --label put a band below each picture, in the order of t
 	expect(shown().slice(3)).toEqual([['image/png', 300, true, '#1E1E1E', '#1E1E1E', '#1A73E8']]);
 });
 
-test('labels that do not fit the files are refused before anything is sent, also with --dry-run', async () => {
-	const at = await machine();
+test.concurrent('an album with a phone picture before a desktop picture is refused before anything is sent, and the other order goes out', async () => {
+	await using at = await machine();
+	writeFileSync(join(at.work, 'phone.png'), picture(390, 844));
+	writeFileSync(join(at.work, 'desktop.png'), picture(1440, 900));
+	copyFileSync(CLIP, join(at.work, 'run.mp4'));
+	await at.store.set('listener', { v: 1, heartbeat: Date.now() });
+	const album = (...names: string[]) => names.flatMap((name) => ['--file', name]);
+	const labels = ['--file', 'phone.png', '--label', 'A', '--file', 'desktop.png', '--label', 'B'];
+	const body = file(at, 'm.md', 'Which one?');
+	for (const args of [['send', ...album('run.mp4', 'phone.png', 'desktop.png')], ['send', '--dry-run', ...album('phone.png', 'desktop.png')], ['send', ...labels], ['ask', '--yes-no', ...album('phone.png', 'desktop.png')]]) {
+		const { code, out } = await run(at, [...args, body]);
+		expect(code).toBe(EXIT.refused);
+		expect(JSON.stringify(out)).toContain('a phone picture (390 x 844) stands before the first desktop picture (1440 x 900). Put the desktop pictures first');
+	}
+	expect(at.server.received).toEqual([]);
+	expect(await run(at, ['send', ...album('desktop.png', 'phone.png', 'desktop.png'), body])).toMatchObject({ code: 0 });
+	expect(at.server.received.map((call) => call.method)).toEqual(['sendRichMessage', 'sendMediaGroup']);
+});
+
+test.concurrent('labels that do not fit the files are refused before anything is sent, also with --dry-run', async () => {
+	await using at = await machine();
 	for (const name of ['a.png', 'b.png']) writeFileSync(join(at.work, name), picture(300, 200));
 	writeFileSync(join(at.work, 'c.webp'), photo('webp'));
 	copyFileSync(CLIP, join(at.work, 'run.mp4'));
@@ -538,8 +603,8 @@ test('labels that do not fit the files are refused before anything is sent, also
 	expect(at.server.received).toEqual([]);
 });
 
-test('a file outside the roots or with a secret name is refused before the body, and a files step the server refuses exits 4', async () => {
-	const at = await machine();
+test.concurrent('a file outside the roots or with a secret name is refused before the body, and a files step the server refuses exits 4', async () => {
+	await using at = await machine();
 	writeFileSync(join(at.root, 'outside.png'), 'OUTSIDE_SENTINEL');
 	writeFileSync(join(at.work, '.env'), 'SECRET_SENTINEL');
 	writeFileSync(join(at.work, 'a.png'), 'png');
@@ -564,8 +629,8 @@ test('a file outside the roots or with a secret name is refused before the body,
 	expect(at.server.received.map((call) => call.method)).toEqual(['sendRichMessage', 'sendPhoto', 'sendDocument']);
 });
 
-test('a link retargeted between the checks of a body file, or during its read, refuses the file', async () => {
-	const at = await machine();
+test.concurrent('a link retargeted between the checks of a body file, or during its read, refuses the file', async () => {
+	await using at = await machine();
 	const work = realpathSync(at.work);
 	writeFileSync(join(at.root, 'outside.md'), 'OUTSIDE_SENTINEL');
 	writeFileSync(join(work, '.env'), 'SECRET_SENTINEL');
@@ -587,8 +652,8 @@ test('a link retargeted between the checks of a body file, or during its read, r
 	expect(at.server.received).toEqual([]);
 });
 
-test('view put --replace keeps the id and warns for each tab label of the earlier view that is missing', async () => {
-	const at = await machine();
+test.concurrent('view put --replace keeps the id and warns for each tab label of the earlier view that is missing', async () => {
+	await using at = await machine();
 	const env = { TELEGRAM_AGENT_UI_FAKE: join(at.root, 'fake') };
 	for (const name of ['a.html', 'b.html', 'c.html']) file(at, name, `<h1>${name}</h1>`);
 	const first = await run(at, ['view', 'put', '--tab', 'A: Compact', 'a.html', '--tab', 'B: Wide', 'b.html'], { env });
@@ -603,8 +668,8 @@ test('view put --replace keeps the id and warns for each tab label of the earlie
 	expect(await run(at, ['view', 'put', '--tab', 'A'], { env })).toMatchObject({ code: EXIT.usage, out: { error: 'usage', message: expect.stringContaining('--tab needs <label> <file>') } });
 });
 
-test('view put takes tabs with roles as JSON beside --tab, view status names the options, and --replace keeps their order for an open question', async () => {
-	const at = await machine({ fresh: true });
+test.concurrent('view put takes tabs with roles as JSON beside --tab, view status names the options, and --replace keeps their order for an open question', async () => {
+	await using at = await machine({ fresh: true });
 	const env = { TELEGRAM_AGENT_UI_FAKE: join(at.work, 'fake') };
 	for (const name of ['a.html', 'b.html', 'c.html']) file(at, name, `<h1>${name}</h1>`);
 	const entry = (label: string, name: string, more: Record<string, unknown>) => ['--tab-json', JSON.stringify({ label, file: name, ...more })];
@@ -626,8 +691,8 @@ test('view put takes tabs with roles as JSON beside --tab, view status names the
 	expect((await put('--replace', id, '--ttl', '30', ...slim, ...now, ...wide)).code).toBe(0);
 });
 
-test('ask --answer-in view binds each option to its tab, fake mode answers it, and view put --replace keeps the tabs an open question binds', async () => {
-	const at = await machine({ fresh: true });
+test.concurrent('ask --answer-in view binds each option to its tab, fake mode answers it, and view put --replace keeps the tabs an open question binds', async () => {
+	await using at = await machine({ fresh: true });
 	const env = { TELEGRAM_AGENT_UI_FAKE: join(at.work, 'fake') };
 	for (const name of ['a.html', 'b.html', 'c.html']) file(at, name, `<h1>${name}</h1>`);
 	const names: Record<string, string> = { Compact: 'a.html', Wide: 'b.html', Notes: 'c.html' };
@@ -680,11 +745,11 @@ test('ask --answer-in view binds each option to its tab, fake mode answers it, a
 	expect(await replace(['Compact', 'Notes'], 1)).toMatchObject({ code: 0, out: { id } });
 });
 
-test('view put --replace without --ttl refuses a view whose open question lives longer, and a stored question without expiresAt blocks every replacement', async () => {
-	const dir = realpathSync(mkdtempSync(join(tmpdir(), 'tau-replace-')));
-	cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+test.concurrent('view put --replace without --ttl refuses a view whose open question lives longer, and a stored question without expiresAt blocks every replacement', async () => {
+	using folder = scratch('tau-replace-');
+	const { dir } = folder;
 	for (const name of ['a', 'b']) writeFileSync(join(dir, `${name}.html`), `<h1>${name}</h1>`);
-	const context = { env: { TELEGRAM_AGENT_UI_FAKE: join(dir, 'fake'), HOME: dir }, roots: [dir], cwd: dir, log: () => {}, signal: new AbortController().signal };
+	const context = { env: { TELEGRAM_AGENT_UI_FAKE: join(dir, 'fake'), HOME: dir, CHROME_PATH: '' }, roots: [dir], cwd: dir, log: () => {}, signal: new AbortController().signal };
 	const invoke = (name: string, raw: Record<string, unknown>) => {
 		const command = commands.find((candidate) => candidate.name === name);
 		if (!command) throw new Error(`no command ${name}`);
@@ -711,8 +776,8 @@ test('view put --replace without --ttl refuses a view whose open question lives 
 	expect(await invoke('view put', { replace: id, tabs, ttl: 365 })).toMatchObject({ ok: false, failure: { code: 'shape', message: expect.stringContaining(ref) } });
 });
 
-test('view put makes one gallery tab of the images and mp4 videos given under one label', async () => {
-	const at = await machine();
+test.concurrent('view put makes one gallery tab of the images and mp4 videos given under one label', async () => {
+	await using at = await machine();
 	const env = { TELEGRAM_AGENT_UI_FAKE: join(at.work, 'fake') };
 	file(at, 'notes.md', '# Notes');
 	writeFileSync(join(at.work, 'a.png'), MEDIA.png);
@@ -734,14 +799,13 @@ test('view put makes one gallery tab of the images and mp4 videos given under on
 });
 
 test('view put --dry-run lists a copied address with its bytes like a file, and an address that does not load exits like a missing file', async () => {
-	const dir = realpathSync(mkdtempSync(join(tmpdir(), 'tau-copy-')));
-	cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
-	const site = spyOn(globalThis, 'fetch').mockImplementation(Object.assign(async (request: unknown) => (request instanceof Request && request.url.endsWith('/shot.png') ? new Response(MEDIA.png) : new Response('gone', { status: 404 })), { preconnect() {} }));
-	cleanups.push(() => site.mockRestore());
+	using folder = scratch('tau-copy-');
+	const { dir } = folder;
+	using _site = spyOn(globalThis, 'fetch').mockImplementation(Object.assign(async (request: unknown) => (request instanceof Request && request.url.endsWith('/shot.png') ? new Response(MEDIA.png) : new Response('gone', { status: 404 })), { preconnect() {} }));
 	const view = commands.find((candidate) => candidate.name === 'view put');
 	const put = async (markdown: string) => {
 		writeFileSync(join(dir, 'notes.md'), markdown);
-		const result = await view?.invoke({ dryRun: true, tabs: [{ label: 'Notes', file: 'notes.md' }] }, { env: { TELEGRAM_AGENT_UI_FAKE: join(dir, 'fake'), HOME: dir }, roots: [dir], cwd: dir, log: () => {}, signal: new AbortController().signal });
+		const result = await view?.invoke({ dryRun: true, tabs: [{ label: 'Notes', file: 'notes.md' }] }, { env: { TELEGRAM_AGENT_UI_FAKE: join(dir, 'fake'), HOME: dir, CHROME_PATH: '' }, roots: [dir], cwd: dir, log: () => {}, signal: new AbortController().signal });
 		return result && { code: exitCode(result), out: printed(result) };
 	};
 	const source = '![shot](https://img.example/shot.png)';
@@ -752,8 +816,8 @@ test('view put --dry-run lists a copied address with its bytes like a file, and 
 	expect(dead).toEqual({ code: EXIT.refused, out: { ...missing?.out, message: expect.stringContaining('https://img.example/gone.png') } });
 });
 
-test('view put --raw stores each page tab as raw, which the view host takes, and without it a page stays themed', async () => {
-	const at = await machine();
+test.concurrent('view put --raw stores each page tab as raw, which the view host takes, and without it a page stays themed', async () => {
+	await using at = await machine();
 	const env = { TELEGRAM_AGENT_UI_FAKE: join(at.work, 'fake') };
 	file(at, 'mock.html', '<h1>Mock</h1>');
 	file(at, 'notes.md', '# Notes');
@@ -767,8 +831,8 @@ test('view put --raw stores each page tab as raw, which the view host takes, and
 	expect(JSON.stringify(second?.body)).not.toContain('raw');
 });
 
-test('view context writes a Markdown question for a ref and view status reads the tabs and expiry, each apart from a missing view, a refusal and no answer', async () => {
-	const at = await machine();
+test.concurrent('view context writes a Markdown question for a ref and view status reads the tabs and expiry, each apart from a missing view, a refusal and no answer', async () => {
+	await using at = await machine();
 	const env = { TELEGRAM_AGENT_UI_FAKE: join(at.work, 'fake') };
 	file(at, 'mock.html', '<h1>Mock</h1>');
 	file(at, 'q.md', 'Which **one**?');
@@ -790,8 +854,8 @@ test('view context writes a Markdown question for a ref and view status reads th
 	expect(await run(at, ['view', 'context', id, '--ref', 'no space', 'q.md'], { env })).toMatchObject({ code: EXIT.usage });
 });
 
-test('an identical ask with its ref returns the stored question after its view lost the tab labels, and a changed body still conflicts', async () => {
-	const at = await machine();
+test.concurrent('an identical ask with its ref returns the stored question after its view lost the tab labels, and a changed body still conflicts', async () => {
+	await using at = await machine();
 	const fake = join(at.root, 'fake');
 	const env = { TELEGRAM_AGENT_UI_FAKE: fake };
 	const id = 'RetryViewAAAAAAAAAAAAA';
@@ -812,8 +876,8 @@ test('an identical ask with its ref returns the stored question after its view l
 	expect(sends()).toBe(1);
 });
 
-test('ask refuses options that match no tab of a view with several, unless its tabs only show something, and marks the recommended option', async () => {
-	const at = await machine();
+test.concurrent('ask refuses options that match no tab of a view with several, unless its tabs only show something, and marks the recommended option', async () => {
+	await using at = await machine();
 	const fake = join(at.root, 'fake');
 	const env = { TELEGRAM_AGENT_UI_FAKE: fake };
 	for (const name of ['a.html', 'b.html']) file(at, name, `<h1>${name}</h1>`);
@@ -830,8 +894,8 @@ test('ask refuses options that match no tab of a view with several, unless its t
 	expect(await ask(shown, ...both, '--recommend', 'None')).toMatchObject({ code: EXIT.usage, out: { error: 'usage' } });
 });
 
-test('ask names a pick between tabs without roles, refuses it with --strict in the chat and in the view, and sends it once the tabs have roles', async () => {
-	const at = await machine({ fresh: true });
+test.concurrent('ask names a pick between tabs without roles, refuses it with --strict in the chat and in the view, and sends it once the tabs have roles', async () => {
+	await using at = await machine({ fresh: true });
 	const fake = join(at.work, 'fake');
 	const env = { TELEGRAM_AGENT_UI_FAKE: fake };
 	for (const name of ['a.html', 'b.html']) file(at, name, `<h1>${name}</h1>`);
@@ -848,8 +912,8 @@ test('ask names a pick between tabs without roles, refuses it with --strict in t
 	for (const place of ['chat', 'view']) expect(await ask(roled, '-o', 'Dots', '-o', 'Tint', '--answer-in', place, '--strict')).toMatchObject({ code: 0, out: { status: 'pending' } });
 });
 
-test('a message command that passes its deadline keeps the message, and a restart delivers it', async () => {
-	const at = await machine();
+test.concurrent('a message command that passes its deadline keeps the message, and a restart delivers it', async () => {
+	await using at = await machine();
 	const env = { TAU_TEST_COMMAND_DEADLINE: '1000' };
 	const hanging = spawn(at, ['listen', '--on-message', 'sleep 10'], { env });
 	await until(() => at.server.calls('getUpdates').length > 0, 'the first poll');
@@ -873,8 +937,8 @@ test('a message command that passes its deadline keeps the message, and a restar
 	await working.result();
 });
 
-test('a listener killed while its answer command runs leaves no command running', async () => {
-	const at = await machine();
+test.concurrent('a listener killed while its answer command runs leaves no command running', async () => {
+	await using at = await machine();
 	const pidFile = join(at.work, 'cmd.pid');
 	const listening = await listener(at, ['--on-answer', `sleep 60 & echo $! > ${pidFile}; wait`]);
 	await run(at, ['ask', '--yes-no', file(at, 'q.md', 'Deploy now?')]);
@@ -895,11 +959,11 @@ test('a listener killed while its answer command runs leaves no command running'
 	await until(() => !alive(), 'the end of the orphaned command', 15_000);
 });
 
-test('init refuses while a listener of the bot runs, and holds the lease while it pairs', async () => {
-	const at = await machine();
+test.concurrent('init refuses while a listener of the bot runs, and holds the lease while it pairs', async () => {
+	await using at = await machine();
 	const listening = await listener(at);
 	const onlyInit = fakeBotApi();
-	cleanups.push(() => onlyInit.stop());
+	at.cleanups.push(() => onlyInit.stop());
 	expect(await run(at, ['init'], { env: { TELEGRAM_AGENT_UI_API_URL: onlyInit.url } })).toMatchObject({ code: EXIT.refused, out: { error: 'refused', code: 'conflict' } });
 	expect(onlyInit.calls('getMe')).toHaveLength(1);
 	expect(onlyInit.calls('getUpdates')).toHaveLength(0);
@@ -914,8 +978,8 @@ test('init refuses while a listener of the bot runs, and holds the lease while i
 	expect(await pairing.result()).toMatchObject({ code: 0, out: { chat: 111 } });
 });
 
-test('init pairs again through the configured apiUrl and keeps it with the labels, the roots and a chat added while it waits', async () => {
-	const at = await machine();
+test.concurrent('init pairs again through the configured apiUrl and keeps it with the labels, the roots and a chat added while it waits', async () => {
+	await using at = await machine();
 	const kept = { ...CONFIG, apiUrl: at.server.url, chats: { web: -4000 }, projects: { '/work/web': 'web' }, labels: { yes: 'Ja' }, publishRoots: [join(at.root, 'shared')] };
 	await writeConfig(at.env, kept, TOKEN);
 	const pairing = spawn(at, ['init'], { env: { TELEGRAM_AGENT_UI_API_URL: '' } });
@@ -928,8 +992,8 @@ test('init pairs again through the configured apiUrl and keeps it with the label
 	expect(JSON.parse(readFileSync(paths(at.env).configFile, 'utf8'))).toEqual({ ...kept, chats: { web: -4000, docs: -4001 } });
 });
 
-test('a chat added while view deploy runs stays in the config beside the new view host', async () => {
-	const at = await machine();
+test.concurrent('a chat added while view deploy runs stays in the config beside the new view host', async () => {
+	await using at = await machine();
 	at.server.setAdmin(-4000);
 	const slow = join(at.root, 'slow-wrangler');
 	const [reached, go] = [join(at.root, 'reached'), join(at.root, 'go')];
@@ -943,8 +1007,8 @@ test('a chat added while view deploy runs stays in the config beside the new vie
 	expect(JSON.parse(readFileSync(paths(at.env).configFile, 'utf8'))).toMatchObject({ chats: { web: -4000 }, views: { origin: deployed.out.origin } });
 });
 
-test('a description that quotes the token is printed without it', async () => {
-	const at = await machine();
+test.concurrent('a description that quotes the token is printed without it', async () => {
+	await using at = await machine();
 	at.server.fail('sendRichMessage', { status: 400, description: `Proxy route /bot${TOKEN}/sendRichMessage is unavailable` });
 	const sent = spawn(at, ['send', file(at, 'm.md', 'Build passed.')]);
 	const result = await sent.result();
@@ -952,8 +1016,8 @@ test('a description that quotes the token is printed without it', async () => {
 	expect(JSON.stringify(result)).not.toContain(TOKEN.slice(TOKEN.indexOf(':') + 1));
 });
 
-test('next is push only when the stored question carries every meta key as its own', async () => {
-	const at = await machine();
+test.concurrent('next is push only when the stored question carries every meta key as its own', async () => {
+	await using at = await machine();
 	const pushing = (metaKeys: string[]) => at.store.set('listener', { v: 1, heartbeat: Date.now(), push: { metaKeys } });
 	const body = file(at, 'q.md', 'Deploy now?');
 	await pushing(['session']);
@@ -968,8 +1032,8 @@ test('next is push only when the stored question carries every meta key as its o
 const DANA = { id: 111, is_bot: false, first_name: 'Dana' };
 const PRIVATE = { id: 111, type: 'private', first_name: 'Dana' };
 
-test('listen --on-update hands each admitted update to the command once under its key, info counts the refused ones, and fetch reads only an allowed file', async () => {
-	const at = await machine();
+test.concurrent('listen --on-update hands each admitted update to the command once under its key, info counts the refused ones, and fetch reads only an allowed file', async () => {
+	await using at = await machine();
 	const listening = await listener(at, ['--on-update', 'cat >> updates.jsonl']);
 	expect(at.server.calls('getUpdates')[0]?.payload.allowed_updates).toEqual(['message', 'edited_message', 'callback_query', 'message_reaction']);
 	const bytes = new TextEncoder().encode('the notes of the release');
@@ -1003,8 +1067,8 @@ test('listen --on-update hands each admitted update to the command once under it
 	await listening.result();
 });
 
-test('chat add names a group that listen and fetch then take, and refuses a chat without the bot as admin, a taken name or id and a bad name', async () => {
-	const at = await machine();
+test.concurrent('chat add names a group that listen and fetch then take, and refuses a chat without the bot as admin, a taken name or id and a bad name', async () => {
+	await using at = await machine();
 	const stored = () => JSON.parse(readFileSync(paths(at.env).configFile, 'utf8'));
 	for (const chat of [-4000, -4001]) at.server.setAdmin(chat);
 	expect(await run(at, ['chat', 'add', 'web', '-4000'])).toMatchObject({ code: 0, out: { chats: { web: -4000 }, next: expect.stringContaining('Restart telegram-agent-ui listen') } });
@@ -1042,8 +1106,8 @@ test('chat add names a group that listen and fetch then take, and refuses a chat
 	await listening.result();
 });
 
-test('chat photo uploads the image to the named group, and refuses an unknown name, a file outside the roots and a group without the bot as admin', async () => {
-	const at = await machine();
+test.concurrent('chat photo uploads the image to the named group, and refuses an unknown name, a file outside the roots and a group without the bot as admin', async () => {
+	await using at = await machine();
 	for (const chat of [-4000, -4001]) at.server.setAdmin(chat);
 	for (const [name, id] of [['web', '-4000'], ['docs', '-4001']] as const) await run(at, ['chat', 'add', name, id]);
 	const logo = file(at, 'logo.png', 'the logo');
@@ -1062,8 +1126,26 @@ test('chat photo uploads the image to the named group, and refuses an unknown na
 	expect(await run(at, ['chat', 'photo', 'web', logo])).toMatchObject({ code: EXIT.refused, out: { code: 'server', message: expect.stringContaining('not enough rights') } });
 });
 
-test('a listener killed after its update command ran and before the receipt was cleared hands the update over again under the same key', async () => {
-	const at = await machine();
+test.concurrent('chat description sets and removes the text of the named group, and refuses an unknown name, a long text and a group without the right', async () => {
+	await using at = await machine();
+	at.server.setAdmin(-4000);
+	at.server.setAdmin(-4001);
+	for (const [name, id] of [['web', '-4000'], ['docs', '-4001']] as const) await run(at, ['chat', 'add', name, id]);
+	const sent = () => at.server.calls('setChatDescription').map((call) => call.payload);
+	expect(await run(at, ['chat', 'description', 'docs', 'https://example.com'])).toMatchObject({ code: 0, out: { chat: 'docs', description: 'https://example.com' } });
+	expect(await run(at, ['chat', 'description', 'web', ''])).toMatchObject({ code: 0, out: { chat: 'web', description: '' } });
+	const both = [{ chat_id: -4001, description: 'https://example.com' }, { chat_id: -4000, description: '' }];
+	expect(sent()).toEqual(both);
+	expect(await run(at, ['chat', 'description', 'toString', 'x'])).toMatchObject({ code: EXIT.refused, out: { code: 'chat' } });
+	expect(await run(at, ['chat', 'description', 'web', 'x'.repeat(256)])).toMatchObject({ code: EXIT.refused, out: { code: 'shape' } });
+	expect(sent()).toEqual(both);
+	expect(await run(at, ['chat', 'description', 'web', 'x'.repeat(255)])).toMatchObject({ code: 0 });
+	at.server.fail('setChatDescription', { status: 400, description: 'Bad Request: not enough rights to set chat description' });
+	expect(await run(at, ['chat', 'description', 'web', 'x'])).toMatchObject({ code: EXIT.refused, out: { code: 'server', message: expect.stringContaining('not enough rights') } });
+});
+
+test.concurrent('a listener killed after its update command ran and before the receipt was cleared hands the update over again under the same key', async () => {
+	await using at = await machine();
 	const first = await listener(at, ['--on-update', 'cat >> updates.jsonl; sleep 60']);
 	at.server.push({ message: { message_id: 600, from: DANA, chat: PRIVATE, date: 1, text: 'deploy notes' } });
 	const [once] = await lines(at, 'updates.jsonl', 1);
@@ -1082,7 +1164,7 @@ const DIE = join(import.meta.dir, 'die-at.ts');
 
 for (const point of ['record', 'cursor'] as const) {
 	test(`a listener killed before its ${point === 'record' ? 'receipt' : 'cursor'} write hands the update to --on-update once in effect after its restart`, async () => {
-		const at = await machine();
+		await using at = await machine();
 		const doomed = spawn(at, ['listen', '--on-update', 'exit 1'], { preload: DIE, env: { TAU_DIE_AT: point } });
 		await until(() => at.server.calls('getUpdates').length > 0, `the first poll; stderr: ${doomed.err()}`);
 		at.server.push({ message: { message_id: 600, from: DANA, chat: PRIVATE, date: 1, text: 'deploy notes' } });
@@ -1101,8 +1183,8 @@ for (const point of ['record', 'cursor'] as const) {
 	});
 }
 
-test('an update command that keeps failing is listed in info after 5 failures with its next retry, and is still retried', async () => {
-	const at = await machine();
+test.concurrent('an update command that keeps failing is listed in info after 5 failures with its next retry, and is still retried', async () => {
+	await using at = await machine();
 	const failing = await listener(at, ['--on-update', 'cat >> attempts.jsonl; exit 1']);
 	at.server.push({ message: { message_id: 600, from: DANA, chat: PRIVATE, date: 1, text: 'deploy notes' } });
 	await lines(at, 'attempts.jsonl', 6);
@@ -1113,11 +1195,11 @@ test('an update command that keeps failing is listed in info after 5 failures wi
 	await failing.result();
 });
 
-test('the topic commands refuse without topic mode, make a topic and set its icon, and send and ask take --topic', async () => {
-	const at = await machine();
+test.concurrent('the topic commands refuse without topic mode, make a topic and set its icon, and send and ask take --topic', async () => {
+	await using at = await machine();
 	expect(await run(at, ['topic', 'create', 'growth-desk'])).toMatchObject({ code: EXIT.refused, out: { code: 'no-topics' } });
 	expect(at.server.calls('createForumTopic')).toEqual([]);
-	const revoked = await machine();
+	await using revoked = await machine();
 	revoked.server.setTopics(true);
 	revoked.server.revoke();
 	for (const args of [['topic', 'create', 'growth-desk'], ['topic', 'icons'], ['topic', 'icon', '41', '5312536423851630001']]) {
@@ -1140,8 +1222,8 @@ test('the topic commands refuse without topic mode, make a topic and set its ico
 	expect(at.server.calls('sendRichMessage').map((call) => call.payload.message_thread_id)).toEqual([41, 41]);
 });
 
-test('in a group info says whether the bot has its Mini App and what a person sets in @BotFather', async () => {
-	const at = await machine();
+test.concurrent('in a group info says whether the bot has its Mini App and what a person sets in @BotFather', async () => {
+	await using at = await machine();
 	const origin = 'https://views.example.com';
 	await writeConfig(at.env, { ...CONFIG, chat: GROUP, users: [111, 112], apiUrl: at.server.url, views: { origin } }, TOKEN);
 	const missing = await run(at, ['info']);
@@ -1153,8 +1235,8 @@ test('in a group info says whether the bot has its Mini App and what a person se
 	expect((await run(at, ['info'])).out.viewHost).toMatchObject({ origin, miniApp: null });
 });
 
-test('in a group two people choose, reply and decide: every command gets the user id, and the name stays on the message', async () => {
-	const at = await machine();
+test.concurrent('in a group two people choose, reply and decide: every command gets the user id, and the name stays on the message', async () => {
+	await using at = await machine();
 	await writeConfig(at.env, { ...CONFIG, chat: GROUP, users: [111, 112], apiUrl: at.server.url }, TOKEN);
 	const listening = await listener(at, ['--on-answer', 'cat >> answers.jsonl', '--on-message', 'cat >> messages.jsonl', '--on-update', 'printf "%s\\n" "$(cat)" >> updates.jsonl']);
 	expect(await run(at, ['ask', '--text', '--decider', '111', '-'], { stdin: 'Which name?' })).toMatchObject({ code: EXIT.usage });
@@ -1185,8 +1267,8 @@ test('in a group two people choose, reply and decide: every command gets the use
 	await listening.result();
 });
 
-test('in a group a thumbs-up on the words of another person reaches the agent, which enters the choice with pick and takes it out with --clear', async () => {
-	const at = await machine();
+test.concurrent('in a group a thumbs-up on the words of another person reaches the agent, which enters the choice with pick and takes it out with --clear', async () => {
+	await using at = await machine();
 	await writeConfig(at.env, { ...CONFIG, chat: GROUP, users: [111, 112], apiUrl: at.server.url }, TOKEN);
 	const listening = await listener(at, ['--on-answer', 'cat >> answers.jsonl', '--on-message', 'cat >> messages.jsonl']);
 	const asked = await run(at, ['ask', '-o', 'Top tabs', '-o', 'Side tabs', '--decider', '111', file(at, 'q.md', 'Which tabs ship?')]);

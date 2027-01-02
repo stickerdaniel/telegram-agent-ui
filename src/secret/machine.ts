@@ -35,6 +35,7 @@ export function fakeRelay(options: { formats?: unknown[] } = {}) {
 				registered.push({ authorization: request.headers.get('Authorization'), body: await request.json() });
 				return Response.json({ open: true });
 			}
+			if (pathname !== '/secret/hold') return new Response('no such route', { status: 404 });
 			protocols.push(request.headers.get('Sec-WebSocket-Protocol') ?? '');
 			return self.upgrade(request, { headers: { 'Sec-WebSocket-Protocol': 'telegram-agent-ui.secret' } }) ? undefined : new Response('no socket', { status: 400 });
 		},

@@ -1,7 +1,7 @@
 {
 	"name": "telegram-agent-ui",
 	"license": "Apache-2.0",
-	"version": "0.3.0",
+	"version": "0.4.0",
 	"description": "Answer Claude Code, Codex or any MCP client on Telegram: buttons, replies, permission prompts and views for plans, diffs, screenshots and custom HTML.",
 	"keywords": [
 		"telegram",
@@ -123,13 +123,13 @@
 	"scripts": {
 		"build": "tsc -p tsconfig.build.json",
 		"test": "bun test",
-		"test:browser": "bun test ./src/view/shell.browser.ts ./src/secret/form.browser.ts",
+		"test:browser": "bun scripts/test-browser.ts",
 		"test:node": "rm -rf dist && tsc -p tsconfig.build.json && ${NODE:-node} scripts/node-entries.mjs && SECRET_NODE=${NODE:-node} bun test src/secret/command.test.ts",
 		"check": "tsc --noEmit && tsc --noEmit -p tsconfig.browser.json"
 	},
 	"dependencies": {
 		"@grammyjs/types": "5.2.0",
-		"@modelcontextprotocol/server": "2.5.0",
+		"@modelcontextprotocol/server": "2.6.0",
 		"@resvg/resvg-wasm": "2.6.2",
 		"smol-toml": "1.9.1"
 	},
@@ -142,13 +142,13 @@
 		}
 	},
 	"devDependencies": {
-		"@modelcontextprotocol/client": "2.5.0",
-		"@types/bun": "1.4.5",
+		"@modelcontextprotocol/client": "2.6.0",
+		"@types/bun": "1.5.0",
 		"@types/node": "26.6.12",
-		"fast-check": "4.11.0",
-		"grammy": "1.48.0",
+		"fast-check": "5.0.1",
+		"grammy": "1.48.1",
 		"happy-dom": "21.0.4",
-		"playwright-core": "1.66.0",
-		"typescript": "7.0.2"
+		"playwright-core": "1.66.1",
+		"typescript": "7.1.2"
 	}
 }

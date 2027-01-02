@@ -1,6 +1,6 @@
 import { arrayOf, type Check, isBool, isInt, isNat, isRecord, isString, oneOf, optional, storable } from './check.ts';
 import { isBlocks } from './rich.ts';
-import type { Answer, AnswerSpec, Attachment, Body, CallClass, Option, Question, Sent, Spec, User, Vote } from './types.ts';
+import type { Answer, AnswerSpec, Attachment, Body, CallClass, Link, Option, Question, Sent, Spec, User, Vote } from './types.ts';
 
 export function isBody(value: unknown): value is Body {
 	if (!isRecord(value) || Object.keys(value).length !== 1) return false;
@@ -21,12 +21,15 @@ function isAnswerSpec(value: unknown): value is AnswerSpec {
 const isAttachment = (value: unknown): value is Attachment =>
 	isRecord(value) && isString(value.path) && optional(oneOf('photo', 'video', 'document'))(value.as) && optional(isString)(value.caption);
 
+const isLink = (value: unknown): value is Link => isRecord(value) && isString(value.text) && isString(value.url);
+
 export const isSpec = (value: unknown): value is Spec =>
 	isRecord(value) &&
 	isBody(value.body) &&
 	optional(isAnswerSpec)(value.answer) &&
 	optional(arrayOf(isAttachment))(value.attach) &&
 	optional(isString)(value.view) &&
+	optional(isLink)(value.link) &&
 	optional(isBool)(value.silent);
 
 const isView = (value: unknown): value is { id: string; origin: string } => isRecord(value) && isString(value.id) && isString(value.origin);
@@ -40,7 +43,8 @@ export const isSent = (value: unknown): value is Sent =>
 	optional(isNat)(value.date) &&
 	arrayOf(isInt)(value.files) &&
 	optional(isString)(value.ref) &&
-	optional(isView)(value.view);
+	optional(isView)(value.view) &&
+	optional(isLink)(value.link);
 
 const isTrue: Check<true> = (value) => value === true;
 

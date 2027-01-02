@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test';
+import { afterAll, afterEach, beforeAll, describe, expect, setDefaultTimeout } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { type Browser, type BrowserContext, type BrowserContextOptions, chromium, type Frame, type Page, type Route, webkit } from 'playwright-core';
 import { groupViewUrl } from '../core/render.ts';
@@ -7,6 +7,7 @@ import { BOT, ID, launchKey, MEDIA, MEDIA_KEY, memoryStorage, ORIGIN, UPLOAD_KEY
 import { PAGE_BRIDGE, PAGE_BRIDGE_HASH, PAGE_LINKS, PAGE_LINKS_HASH } from './bridge.ts';
 import { viewClient } from './client.ts';
 import { createViewHandler } from './handler.ts';
+import { test } from './shard.browser.ts';
 
 setDefaultTimeout(30_000);
 
@@ -18,7 +19,7 @@ const DEVICES = {
 } satisfies Record<string, BrowserContextOptions>;
 type Device = keyof typeof DEVICES;
 type Tab = StoredView['tabs'][number];
-type Options = { device?: Device; colorScheme?: 'light' | 'dark'; reducedMotion?: 'reduce'; wanted?: string; answer?: unknown; delayMedia?: number; holdImages?: Promise<void>; media?: { type: string; bytes: Uint8Array<ArrayBuffer> }[]; question?: string; choice?: ChoiceBinding; picks?: ShownPick[]; late?: boolean; query?: [string, string][]; permissions?: string[]; clock?: 'runs' | 'stands'; start?: string; group?: { tab?: string; user?: number }; serve?: (url: URL, route: Route) => Promise<boolean> };
+type Options = { device?: Device; colorScheme?: 'light' | 'dark'; reducedMotion?: 'reduce'; wanted?: string; answer?: unknown; holdImages?: Promise<void>; media?: { type: string; bytes: Uint8Array<ArrayBuffer> }[]; question?: string; choice?: ChoiceBinding; picks?: ShownPick[]; late?: boolean; query?: [string, string][]; permissions?: string[]; clock?: 'runs' | 'stands'; delayMessages?: number; start?: string; group?: { tab?: string; user?: number }; serve?: (url: URL, route: Route) => Promise<boolean> };
 
 const page = (html: string): StoredContent => ({ page: html });
 const scripted = (html: string): Tab[] => [{ label: 'A', content: { page: html, script: true } }];
@@ -97,6 +98,15 @@ for (const engine of [chromium, webkit])
 			context.setDefaultTimeout(5000);
 			if (opts.clock) await context.clock.install();
 			if (opts.clock === 'stands') await context.clock.pauseAt(Date.now() + 1_000);
+			if (opts.delayMessages)
+				await context.addInitScript((delay) => {
+					if (window.parent !== window) return;
+					window.addEventListener('message', (event) => {
+						if (!event.isTrusted || event.source === window) return;
+						event.stopImmediatePropagation();
+						setTimeout(() => window.dispatchEvent(new MessageEvent('message', { data: event.data, source: event.source })), delay);
+					});
+				}, opts.delayMessages);
 			const startParam = opts.group && (new URL(groupViewUrl('probe_bot', ID, opts.question !== undefined ? 'ask1' : undefined, opts.group.tab)).searchParams.get('startapp') ?? '');
 			const initData = await launch({ ...(startParam !== undefined ? { start: startParam } : {}), ...(opts.group?.user !== undefined ? { userId: opts.group.user } : {}) });
 			const requests: string[] = [];
@@ -112,7 +122,6 @@ for (const engine of [chromium, webkit])
 				if (url.origin !== ORIGIN) return route.abort();
 				if (await opts.serve?.(url, route)) return;
 				if (opts.answer !== undefined && url.pathname === '/api/view') return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(opts.answer) });
-				if (opts.delayMedia && url.pathname.startsWith('/m/')) await new Promise((resolve) => setTimeout(resolve, opts.delayMedia));
 				if (opts.holdImages && url.pathname.startsWith('/m/') && !(await request.headerValue('range'))) await opts.holdImages;
 				const sent = request.method() === 'GET' || request.method() === 'HEAD' ? null : request.postDataBuffer();
 				const body = sent ? new Uint8Array(sent) : undefined;
@@ -1012,20 +1021,30 @@ for (const engine of [chromium, webkit])
 			expect(await place(tab, 2)).toBe(500);
 		});
 
-		test('a page frame that loads late takes the place on its load, before it is shown', async () => {
+		test('a page frame that loads late takes the place before its images load, and a page too short for it takes it after', async () => {
 			const tabs: Tab[] = [
 				{ label: 'A', content: page('<h1>A</h1><div style="height: 3000px"></div>') },
 				{ label: 'B', content: page('<h1>B</h1><img src="media:0" width="1" height="1"><div style="height: 3000px"></div>') },
+				{ label: 'C', content: page('<h1>C</h1><img src="media:0" style="width: 3000px">') },
 			];
-			const { page: tab } = await open(tabs, { device: 'phone', delayMedia: 1500, media: [{ type: 'image/png', bytes: MEDIA.png }] });
+			const [probe, images] = [Promise.withResolvers<false>(), Promise.withResolvers<void>()];
+			const { page: tab } = await open(tabs, {
+				device: 'phone',
+				delayMessages: 60,
+				holdImages: images.promise,
+				media: [{ type: 'image/png', bytes: Uint8Array.from(DOT) }],
+				serve: async (url, route) => url.pathname.startsWith('/m/') && (await route.request().headerValue('range')) !== null && probe.promise,
+			});
 			await preview(tab, 0);
 			expect(await tab.locator(frameSelector(1)).count()).toBe(0);
 			await scrollIn(tab, 0, 500);
+			probe.resolve(false);
 			await tab.locator(frameSelector(1)).waitFor({ state: 'attached', timeout: 10_000 });
-			await (await preview(tab, 1)).waitForFunction(() => document.readyState === 'complete', undefined, { polling: 100, timeout: 10_000 });
-			await drain(tab);
-			await new Promise((resolve) => setTimeout(resolve, 200));
-			expect(await place(tab, 1)).toBe(500);
+			await retry(async () => expect(await place(tab, 1)).toBe(500));
+			expect(await (await preview(tab, 1)).evaluate(() => document.images[0]?.complete)).toBe(false);
+			expect(await place(tab, 2)).toBe(0);
+			images.resolve();
+			await retry(async () => expect(await place(tab, 2)).toBe(500));
 		});
 
 		test('a scroll of the shown page while its images still load leads the others and stays when the page loads', async () => {
@@ -1095,6 +1114,61 @@ for (const engine of [chromium, webkit])
 				return video.currentTime;
 			});
 			expect(played).toBeGreaterThan(0);
+		});
+
+		const clips = (scope: Frame | Page, selector: string) =>
+			scope.evaluate((selector) => [...document.querySelectorAll<HTMLVideoElement>(selector)].map((video) => (!video.paused ? 'runs' : (video.dataset.target ?? String(video.currentTime)) === '0' ? 'stands at the start' : 'stands midway')), selector);
+		const halfway = (scope: Frame | Page, selector: string) =>
+			scope.locator(selector).evaluate(async (video: HTMLVideoElement) => {
+				await new Promise((resolve) => {
+					video.addEventListener('seeked', resolve, { once: true });
+					video.currentTime = 1;
+				});
+				video.dataset.target = '1';
+				video.addEventListener('seeking', () => (video.dataset.target = String(video.currentTime)));
+			});
+
+		test('the videos of a page go back to the beginning when its tab hides, and the running ones start again when it shows', async () => {
+			const films = page(`<h1>Films</h1><video autoplay muted loop playsinline src="${CLIP}"></video><video id="byhand" muted loop playsinline src="${CLIP}"></video><video id="sought" muted playsinline src="${CLIP}"></video>`);
+			const { page: tab } = await open([{ label: 'Before', content: films }, { label: 'After', content: films }]);
+			const [before, after] = [await preview(tab, 0), await preview(tab, 1)];
+			await halfway(before, '#sought');
+			await before.locator('#byhand').evaluate((video: HTMLVideoElement) => video.play());
+			await retry(async () => expect(await clips(before, 'video')).toEqual(['runs', 'runs', 'stands midway']));
+			await retry(async () => expect(await clips(after, 'video')).toEqual(['stands at the start', 'stands at the start', 'stands at the start']));
+			await tab.getByRole('tab', { name: 'After' }).click();
+			await retry(async () => expect(await clips(after, 'video')).toEqual(['runs', 'stands at the start', 'stands at the start']));
+			await retry(async () => expect(await clips(before, 'video')).toEqual(['stands at the start', 'stands at the start', 'stands at the start']));
+			await tab.getByRole('tab', { name: 'Before' }).click();
+			await retry(async () => expect((await clips(before, 'video')).slice(0, 2)).toEqual(['runs', 'runs']));
+			await retry(async () => expect(await clips(after, 'video')).toEqual(['stands at the start', 'stands at the start', 'stands at the start']));
+		});
+
+		test('a video that a hidden page starts by itself waits for its tab', async () => {
+			const { page: tab } = await open([
+				{ label: 'Still', content: page('<h1>Still</h1>') },
+				{ label: 'Film', content: { page: `<h1>Film</h1><video muted loop playsinline src="${CLIP}"></video><script>const film = document.querySelector('video'); film.addEventListener('pause', () => { document.body.dataset.stopped = ''; }); setTimeout(() => film.play().catch(() => {}), 200);</script>`, script: true } },
+			]);
+			const film = await preview(tab, 1);
+			await film.locator('body[data-stopped]').waitFor({ state: 'attached' });
+			expect(await clips(film, 'video')).not.toEqual(['runs']);
+			await tab.getByRole('tab', { name: 'Film' }).click();
+			await retry(async () => expect(await clips(film, 'video')).toEqual(['runs']));
+		});
+
+		test('a running gallery video goes back to the beginning when its tab hides and starts again when it shows', async () => {
+			const clip = { type: 'video/mp4', bytes: new Uint8Array(readFileSync(new URL('./testdata/clip.mp4', import.meta.url))) };
+			const { page: tab } = await open([{ label: 'Film', content: { gallery: [{ media: 0, type: 'video/mp4' }] } }, { label: 'Notes', content: { markdown: 'Text' } }], { media: [clip] });
+			await halfway(tab, '.gallery video');
+			await tab.locator('.gallery video').evaluate(async (video: HTMLVideoElement) => {
+				video.muted = true;
+				video.playbackRate = 0.1;
+				await video.play();
+			});
+			await tab.getByRole('tab', { name: 'Notes' }).click();
+			await retry(async () => expect(await clips(tab, '.gallery video')).toEqual(['stands at the start']));
+			await tab.getByRole('tab', { name: 'Film' }).click();
+			await retry(async () => expect(await clips(tab, '.gallery video')).toEqual(['runs']));
 		});
 
 		test('images and styles of another host load in a page without scripts and in a Markdown tab', async () => {
