@@ -764,11 +764,11 @@ async function warnReplaced(views: ViewClient, id: string, labels: readonly stri
 	}
 }
 
-async function photographed(prepared: PreparedView, context: Context): Promise<{ kind: 'blank'; reason: string } | { kind: 'ok'; shown: { shots?: string[] } }> {
+async function photographed(prepared: PreparedView, context: Context): Promise<{ kind: 'unfit'; reason: string } | { kind: 'ok'; shown: { shots?: string[] } }> {
 	if (context.env.CHROME_PATH === '') return { kind: 'ok', shown: {} };
 	const browser = findBrowser(context.env);
 	const taken = browser === undefined ? { kind: 'failed' as const, reason: 'no Chrome, Chromium or Edge was found, and CHROME_PATH names none' } : await shotsOf(prepared, browser);
-	if (taken.kind === 'blank') return taken;
+	if (taken.kind === 'unfit') return taken;
 	if (taken.kind === 'failed') context.log(`warning unseen: ${taken.reason}. Open each page at 1280 px and 390 px before you send the view`);
 	for (const { label, content } of prepared.view.tabs) {
 		if ('page' in content && content.script) context.log(`warning unseen: tab "${label}" runs scripts, which view put does not run on this machine. Open it in the view before you send it`);
@@ -822,7 +822,7 @@ const viewPut = command({
 		const ready = await prepareView({ ...(input.title !== undefined ? { title: input.title } : {}), tabs: read.tabs }, { roots: session.roots, ...(input.raw ? { raw: true } : {}), ...(input.script ? { script: true } : {}) });
 		if (ready.kind === 'refused') return failed({ error: 'refused', code: ready.code, message: ready.reason });
 		const seen = await photographed(ready.prepared, context);
-		if (seen.kind === 'blank') return failed({ error: 'refused', code: 'shape', message: seen.reason });
+		if (seen.kind === 'unfit') return failed({ error: 'refused', code: 'shape', message: seen.reason });
 		const labels = read.tabs.map((tab) => tab.label);
 		if (!views) return done({ dryRun: true, roots: session.roots, tabs: labels, files: ready.files, media: ready.prepared.media.length, ...seen.shown });
 		if (input.replace !== undefined) await warnReplaced(views, input.replace, labels, context);
