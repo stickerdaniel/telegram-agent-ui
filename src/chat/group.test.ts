@@ -322,6 +322,17 @@ test('with a decider the choice of anybody else is a vote that can change, and o
 	expect(await g.pick('last', 0, 7, { userId: ELI })).toBe(410);
 });
 
+test('the answer named at the close settles a group whose picks differ', async () => {
+	const g = await group();
+	const asked = sentOf(await g.chat.send(choice(QUESTION, PLAIN), { ref: 'split' }));
+	await g.tap(asked, 1, { name: 'Dana' });
+	await g.tap(asked, 0, { user: ELI, name: 'Eli' });
+	expect(await g.chat.close('split', { markdown: 'Wide ships.' }, { answer: 'Wide' })).toMatchObject({ kind: 'ok' });
+	expect(g.body(asked)).toEqual(settled('Wide ships.', row(b('✓ Wide'), b('Dana')), row(b('Compact'), b('Eli'))));
+	expect(g.buttons(asked)).toMatchObject([{ text: '✓ Wide', style: 'success' }]);
+	expect(await g.chat.close('split', undefined, { answer: '' })).toMatchObject({ kind: 'refused', code: 'shape' });
+});
+
 test('after a close a tap of somebody without a pick changes nothing', async () => {
 	const g = await group();
 	const asked = sentOf(await g.chat.send(choice(QUESTION, PLAIN), { ref: 'mine' }));
