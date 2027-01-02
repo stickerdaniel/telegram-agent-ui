@@ -1,5 +1,5 @@
 import { isInt, isRecord, isString } from '../core/check.ts';
-import { readCapped } from '../view/http.ts';
+import { offered, readCapped, upgraded } from '../view/http.ts';
 import type { PageFile } from './page.ts';
 import type { RelayAnswer } from './relay.ts';
 import { decode, sha256 } from './seal.ts';
@@ -49,12 +49,11 @@ export function secretHost(options: { relay: SecretRelays; files: ReadonlyMap<st
 	}
 
 	async function hold(request: Request): Promise<Response> {
-		const [protocol, token, ...rest] = (request.headers.get('Sec-WebSocket-Protocol') ?? '').split(',').map((part) => part.trim());
-		if (request.headers.get('Upgrade')?.toLowerCase() !== 'websocket' || protocol !== HOLD_PROTOCOL || !matches(token, HASH) || rest.length > 0) return refuse(401, `a holder offers the protocols ${HOLD_PROTOCOL} and its token`);
+		const token = offered(request, HOLD_PROTOCOL);
+		if (!matches(token, HASH)) return refuse(401, `a holder offers the protocols ${HOLD_PROTOCOL} and its token`);
 		const response = await relay(await sha256(decode(token)), new Request('https://relay/hold', { headers: { Upgrade: 'websocket' } }));
 		if (response.status !== 101) return refuse(response.status, 'no form is registered for this token');
-		const upgrade: ResponseInit & { webSocket: unknown } = { status: 101, webSocket: 'webSocket' in response ? response.webSocket : undefined, headers: { 'Sec-WebSocket-Protocol': HOLD_PROTOCOL } };
-		return new Response(null, upgrade);
+		return upgraded(response, HOLD_PROTOCOL);
 	}
 
 	async function fromPage(request: Request, path: '/state' | '/submit'): Promise<Response> {

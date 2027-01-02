@@ -1,4 +1,4 @@
-const PARTS = { './src/view/shell.browser.ts': 3, './src/secret/form.browser.ts': 2 };
+const PARTS = { './src/view/shell.browser.ts': 3, './src/secret/form.browser.ts': 2, './src/worker/inbox.browser.ts': 1 };
 const args = process.argv.slice(2);
 const jobs = Object.entries(PARTS).flatMap(([file, parts]) => Array.from({ length: parts }, (_, index) => ({ file, shard: `${index + 1}/${parts}` })));
 const codes = await Promise.all(
