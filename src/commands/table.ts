@@ -820,16 +820,16 @@ async function photographed(prepared: PreparedView, context: Context): Promise<{
 	if (taken.kind === 'unfit') return taken;
 	if (taken.kind === 'failed') context.log(`warning unseen: ${taken.reason}. Open each page at 1280 px and 390 px before you send the view`);
 	for (const { label, content } of prepared.view.tabs) {
-		if ('page' in content && content.script) context.log(`warning unseen: tab "${label}" runs scripts, which view put does not run on this machine. Open it in the view before you send it`);
+		if ('page' in content && content.script) context.log(`warning unseen: tab "${label}" runs scripts, which view put does not run on this machine. Open it in the view, in the light and in the dark theme, before you send it`);
 	}
-	if (taken.kind === 'ok' && taken.shots.length > 0) context.log('look: open each picture of shots before you send the view. It shows a page tab at 1280 px and at 390 px');
+	if (taken.kind === 'ok' && taken.shots.length > 0) context.log('look: open each picture of shots before you send the view. It shows a page tab at 1280 px, at 390 px and at 390 px in the dark theme');
 	return { kind: 'ok', shown: taken.kind === 'ok' && taken.shots.length > 0 ? { shots: taken.shots } : {} };
 }
 
 const viewPut = command({
 	name: 'view put',
 	description:
-		'Publishes a view: uploads each file below the roots as a tab, with the images it names, and images and mp4 videos as a gallery tab, to the view host in your Cloudflare account. Prints its id, its url, its files, its expiry and shots, a picture of each page tab at 1280 px and 390 px: open them before you send the view. send and ask open it with --view <id>.',
+		'Publishes a view: uploads each file below the roots as a tab, with the images it names, and images and mp4 videos as a gallery tab, to the view host in your Cloudflare account. Prints its id, its url, its files, its expiry and shots, a picture of each page tab at 1280 px, 390 px and 390 px in the dark theme: open them before you send the view. send and ask open it with --view <id>.',
 	tool: 'publish_view',
 	params: [
 		{ name: 'title', type: 'string', description: 'The title above the tabs.', cli: { label: 'text' } },
