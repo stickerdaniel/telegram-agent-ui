@@ -246,6 +246,9 @@ export function fakeBotApi() {
 				if (isRecord(payload.reply_markup) && !Array.isArray(payload.reply_markup.inline_keyboard)) return refusal(400, 'Bad Request: inline keyboard expected');
 				return edited(message, {}, payload.reply_markup);
 			}
+			case 'pinChatMessage':
+			case 'unpinChatMessage':
+				return named(payload) ? ok(true) : refusal(400, `Bad Request: message to ${method === 'pinChatMessage' ? 'pin' : 'unpin'} not found`);
 			case 'deleteMessage': {
 				const message = named(payload);
 				if (!message) return refusal(400, 'Bad Request: message to delete not found');

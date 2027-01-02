@@ -16,6 +16,7 @@ import { CHAT_DESCRIPTION, isAdmin, isChatName, setChatDescription, setChatPhoto
 import { fetchFile, type FileSource } from '../telegram/fetch-file.ts';
 import { CURSOR_KEY, listen, parseCursor } from '../telegram/listen.ts';
 import { MESSAGE_PREFIX, parseStoredMessage, type StoredMessage, storedKey } from '../telegram/messages.ts';
+import { pin } from '../telegram/pin.ts';
 import { type ReactResult, react } from '../telegram/react.ts';
 import { createTopic, setTopicIcon, type TopicRefused, type TopicUncertain, topicIcons, topicMode } from '../telegram/topics.ts';
 import { parseStoredUpdate, type StoredUpdate, UPDATE_ATTEMPTS, UPDATE_PREFIX } from '../telegram/updates.ts';
@@ -353,11 +354,26 @@ const send = command({
 	name: 'send',
 	description: 'Sends a message that asks nothing, from Markdown, with its files as replies. Prints its Sent, which edit takes.',
 	tool: 'send_message',
-	params: [FILES, LABELS, VIEW, CHAT, HOME, TOPIC, REPLY_TO, { name: 'silent', type: 'boolean', description: 'Sends without a notification sound.' }, STRICT, DRY_RUN, BODY],
+	params: [
+		FILES,
+		LABELS,
+		VIEW,
+		{ name: 'link', type: 'string', description: 'An https address: the message gets a button that opens it.', cli: { label: 'url' } },
+		{ name: 'linkText', type: 'string', description: 'The link button text, Open by default.', cli: { label: 'text' } },
+		CHAT,
+		HOME,
+		TOPIC,
+		REPLY_TO,
+		{ name: 'silent', type: 'boolean', description: 'Sends without a notification sound.' },
+		STRICT,
+		DRY_RUN,
+		BODY,
+	],
 	async run(input, context) {
+		if (input.linkText !== undefined && input.link === undefined) return failed({ error: 'usage', message: '--link-text needs --link' });
 		const attach = attachOf(input.files, context);
 		const session = await openSession(context, { chat: recipient(input, context, replyIn(input)), ...labelsOf(input.labels, attach.attach) });
-		const spec = message({ markdown: input.body }, { ...attach, ...viewHost(session, input.view), ...(input.silent ? { silent: true } : {}) });
+		const spec = message({ markdown: input.body }, { ...attach, ...viewHost(session, input.view), ...(input.link !== undefined ? { link: { text: input.linkText ?? 'Open', url: input.link } } : {}), ...(input.silent ? { silent: true } : {}) });
 		const outcome = await session.chat.send(spec, { ...placeOf(input), ...(input.strict ? { strict: true } : {}), ...(input.dryRun ? { dryRun: true } : {}) });
 		if (outcome.kind === 'ok' || outcome.kind === 'dry') report(context, outcome.warnings);
 		return fromOutcome(outcome, (result) => (result.kind === 'dry' ? dry(result, session) : { ...result.sent }));
@@ -655,6 +671,22 @@ const reactCommand = command({
 		const session = await openSession(context, { chat: recipient(input, context, `message ${input.message}`) });
 		const set = await react(session.call, session.chatId, input.message, input.emoji);
 		return set.kind === 'ok' ? done({ message: input.message, emoji: input.emoji ?? null }) : telegramFailure(set, 'run react again, which changes nothing if the reaction is set');
+	},
+});
+
+const pinCommand = command({
+	name: 'pin',
+	description: 'Pins a message. In a group the bot needs the admin right to pin.',
+	params: [
+		CHAT,
+		HOME,
+		{ name: 'message', type: 'integer', required: true, description: 'The message id.', cli: { positional: true, label: 'message id' } },
+		{ name: 'off', type: 'boolean', description: 'Unpins it.' },
+	],
+	async run(input, context) {
+		const session = await openSession(context, { chat: recipient(input, context, `message ${input.message}`) });
+		const set = await pin(session.call, session.chatId, input.message, !input.off);
+		return set.kind === 'ok' ? done({ message: input.message, pinned: !input.off }) : telegramFailure(set, 'run pin again');
 	},
 });
 
@@ -1016,6 +1048,7 @@ export const commands: readonly Command[] = [
 	listenCommand,
 	fetchCommand,
 	reactCommand,
+	pinCommand,
 	chatAdd,
 	chatPhoto,
 	chatDescription,
