@@ -178,7 +178,7 @@ describe('choices made in a view', () => {
 		});
 	}
 
-	test('a choice for a question answered in the chat, or for a ref the store lacks, is stale: unknown', () => {
+	test('a choice of an option without a tab, or for a ref the store lacks, is stale: unknown', () => {
 		expect(STATUSES.map((status) => outcome(reduce(states(choiceSpec)[status], pick(0), { now: NOW }).handled))).toEqual(every('unknown'));
 		expect(reduce(undefined, pick(0), { now: NOW })).toEqual({ calls: [], handled: { kind: 'stale', reason: 'unknown' } });
 	});
@@ -348,7 +348,48 @@ describe('edit, close, shown and delivered', () => {
 		const second = step(first, { type: 'close', body: { markdown: 'Rebased and pushed.' } });
 		expect(second).toMatchObject({ resolved: { markdown: 'Rebased and pushed.' }, shown: { want: first.shown.want + 1 } });
 		expect(renderEdit(second).payload.rich_message).toEqual({ markdown: `Rebased and pushed.\n\n<details><summary>${defaultLabels.question}</summary>\n\nWhich way for \`fix/lock\`?\n\n</details>` });
-		expect(renderEdit(second).payload.reply_markup).toBeUndefined();
+		expect(buttons(second)).toEqual([['✓ Rebase']]);
+	});
+
+	describe('a close whose answer somebody receives', () => {
+		const received = (question: Question) => step(question, { type: 'close', body: { markdown: 'Rebased.' }, correctable: true });
+		const { answered } = states(choiceSpec);
+
+		test('keeps every option, and a tap on another one answers again without the result', () => {
+			const closed = received(answered);
+			expect(buttons(closed)).toEqual([['✓ Rebase'], ['Merge'], ['Close']]);
+			expect(outcome(reduce(closed, input(tap({ button: 0, id: 'same' })), { now: NOW }).handled)).toBe('repeat');
+			const again = reduce(closed, input(tap({ button: 1, id: 'b1' })), { now: NOW });
+			expect(again.handled).toMatchObject({ kind: 'answered', seq: 2, answer: { label: 'Merge' }, previous: { label: 'Rebase' } });
+			if (!again.question) throw new Error('no question');
+			expect(again.question.status).toBe('answered');
+			expect(renderEdit(again.question).payload.rich_message).toEqual(choiceSpec.body);
+			expect(buttons(received(again.question))).toEqual([['Rebase'], ['✓ Merge'], ['Close']]);
+		});
+
+		test('is final for a once question, a permission question and a question without a pick', () => {
+			const hook = 'hook-abc';
+			const asking = step(undefined, { type: 'ask', spec: choiceSpec, ref: hook, chat: CHAT, allow: [USER] });
+			const permission = step(step(asking, { type: 'sent', sent: { ...sentFor(asking), ref: hook } }), input(tap({ button: 0, ref: hook })));
+			const { answeredOnce, open } = states(choiceSpec);
+			for (const [question, left] of [[answeredOnce, [['✓ Rebase']]], [permission, [['✓ Rebase']]], [open, []]] as const) {
+				const closed = received(question);
+				expect(buttons(closed)).toEqual(left.map((row) => [...row]));
+				expect(outcome(reduce(closed, input(tap({ button: 1, id: 'late', ref: question.ref })), { now: NOW }).handled)).toBe('closed');
+			}
+		});
+
+		test('is final from expiresAt on, and the message then keeps the pick alone', () => {
+			const expiresAt = NOW + 1_000;
+			const closed = received({ ...answered, expiresAt });
+			expect(buttons(closed)).toHaveLength(3);
+			const late = reduce(closed, input(tap({ button: 1, id: 'late' })), { now: expiresAt });
+			expect(outcome(late.handled)).toBe('closed');
+			if (!late.question) throw new Error('no question');
+			expect(buttons(late.question)).toEqual([['✓ Rebase']]);
+			expect(late.question.shown.want).toBeGreaterThan(closed.shown.want);
+			expect(late.question).toMatchObject({ resolved: { markdown: 'Rebased.' } });
+		});
 	});
 
 	test('a closed question without a resolved body keeps only its marked button, and a tap on it is stale: closed', () => {

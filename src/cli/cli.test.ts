@@ -209,6 +209,52 @@ test.concurrent('a listener killed after an answer was stored shows the mark and
 	await second.result();
 });
 
+test.concurrent('a tap after close corrects the answer when the listener pushes it, and the message shows the new pick until the next close', async () => {
+	await using at = await machine();
+	const listening = await listener(at, ['--on-answer', 'cat >> answers.jsonl']);
+	const asked = await run(at, ['ask', '-o', 'Merge', '-o', 'Wait', file(at, 'q.md', 'Merge now?')]);
+	const ref = String(asked.out.ref);
+	const message = lastMessage(at);
+	const labels = () => JSON.stringify(at.server.messages.get(message)?.reply_markup).match(/"text":"[^"]*"/g);
+	at.server.tap(message, 0);
+	await lines(at, 'answers.jsonl', 1);
+	expect(await run(at, ['close', ref, '-'], { stdin: 'Merged.' })).toMatchObject({ code: 0, out: { status: 'closed' } });
+	expect(labels()).toEqual(['"text":"✓ Merge"', '"text":"Wait"']);
+
+	at.server.tap(message, 1);
+	const [, corrected] = await lines(at, 'answers.jsonl', 2);
+	expect(corrected).toMatchObject({ ref, seq: 2, answer: { label: 'Wait' }, previous: { label: 'Merge' }, delivery: `${ref}:2` });
+	await until(() => labels()?.[1] === '"text":"✓ Wait"', 'the new pick on the message');
+	expect(at.server.messages.get(message)?.rich_message).toEqual({ markdown: 'Merge now?' });
+	expect(await run(at, ['close', ref, '-'], { stdin: 'Reverted.' })).toMatchObject({ code: 0, out: { status: 'closed' } });
+	expect(labels()).toEqual(['"text":"Merge"', '"text":"✓ Wait"']);
+	listening.child.kill('SIGTERM');
+	await listening.result();
+});
+
+test.concurrent('close leaves the picked option alone when no running listener pushes the answer or takes a correction', async () => {
+	await using at = await machine();
+	const body = file(at, 'q.md', 'Merge now?');
+	const push = { metaKeys: ['session'] };
+	const record = { v: 1, heartbeat: Date.now(), corrections: true, push };
+	const closed = async (atClose: Record<string, unknown>, meta: string) => {
+		await at.store.set('listener', record);
+		const { out } = await run(at, ['ask', '-o', 'Merge', '-o', 'Wait', '--meta', meta, body]);
+		await run(at, ['pick', String(out.ref), '-o', 'Merge']);
+		await at.store.set('listener', atClose);
+		await run(at, ['close', String(out.ref)]);
+		return JSON.stringify(at.server.messages.get(lastMessage(at))?.reply_markup).match(/"text":"[^"]*"/g)?.length;
+	};
+	const { push: _push, ...waiting } = record;
+	const { corrections: _corrections, ...older } = record;
+	const own = '{"session":"s1"}';
+	expect(await closed(record, own)).toBe(2);
+	expect(await closed(record, '{"job":"j1"}')).toBe(1);
+	expect(await closed(waiting, own)).toBe(1);
+	expect(await closed(older, own)).toBe(1);
+	expect(await closed({ ...record, stopped: 'signal' }, own)).toBe(1);
+});
+
 test.concurrent('two listen starts leave one lease holder, and the second exits 5', async () => {
 	await using at = await machine();
 	const first = await listener(at);
@@ -327,6 +373,27 @@ test.concurrent('react puts one emoji on a message, takes it off again and names
 	at.server.fail('setMessageReaction', { status: 400, description: 'Bad Request: REACTION_INVALID' });
 	expect(await run(at, ['react', '632', '🦖'])).toMatchObject({ code: EXIT.refused, out: { error: 'refused', message: 'setMessageReaction was refused: Bad Request: REACTION_INVALID' } });
 	expect(await run(at, ['react', '0', '👍'])).toMatchObject({ code: EXIT.refused, out: { code: 'shape' } });
+});
+
+test.concurrent('send --link puts a button that opens the address under the message, an edit keeps it, and pin puts the message on top of the chat', async () => {
+	await using at = await machine();
+	const buttons = (message: number) => at.server.messages.get(message)?.reply_markup;
+	const { code, out: sent } = await run(at, ['send', '--link', 'https://example.com/live', '-'], { stdin: 'The live site' });
+	expect(code).toBe(0);
+	const message = Number(sent.message);
+	expect(buttons(message)).toEqual({ inline_keyboard: [[{ text: 'Open', url: 'https://example.com/live' }]] });
+	expect(await run(at, ['edit', JSON.stringify(sent), '-'], { stdin: 'The new site' })).toMatchObject({ code: 0 });
+	expect(at.server.messages.get(message)?.rich_message).toMatchObject({ markdown: 'The new site' });
+	expect(buttons(message)).toEqual({ inline_keyboard: [[{ text: 'Open', url: 'https://example.com/live' }]] });
+	const named = await run(at, ['send', '--link', 'https://example.com', '--link-text', 'Live site', '-'], { stdin: 'Again' });
+	expect(buttons(Number(named.out.message))).toEqual({ inline_keyboard: [[{ text: 'Live site', url: 'https://example.com' }]] });
+	expect(await run(at, ['send', '--link', 'http://example.com', '-'], { stdin: 'x' })).toMatchObject({ code: EXIT.refused, out: { code: 'shape' } });
+	expect(await run(at, ['send', '--link-text', 'Open', '-'], { stdin: 'x' })).toMatchObject({ code: EXIT.usage });
+	expect(await run(at, ['pin', String(message)])).toMatchObject({ code: 0, out: { message, pinned: true } });
+	expect(await run(at, ['pin', String(message), '--off'])).toMatchObject({ code: 0, out: { message, pinned: false } });
+	expect(at.server.calls('pinChatMessage').map((call) => call.payload)).toEqual([{ chat_id: 111, message_id: message, disable_notification: true }]);
+	expect(at.server.calls('unpinChatMessage').map((call) => call.payload)).toEqual([{ chat_id: 111, message_id: message }]);
+	expect(await run(at, ['pin', '9999'])).toMatchObject({ code: EXIT.refused, out: { code: 'server', message: expect.stringContaining('not found') } });
 });
 
 test.concurrent('delete takes the named files of a message away, can run again, and names what stayed', async () => {
@@ -653,6 +720,7 @@ test.concurrent('ask --answer-in view binds each option to its tab, fake mode an
 	expect(markup(calls[0])).toMatchObject({ inline_keyboard: [[{ text: 'Open view' }]] });
 	expect(markup(calls.at(-1))).toMatchObject({ inline_keyboard: [[{ text: '✓ Compact' }]] });
 	expect((await run(at, ['close', ref], { env })).code).toBe(0);
+	expect(await ask('--view', id, '-o', 'Compact', '-o', 'Wide')).toMatchObject({ code: 0, out: { status: 'pending' } });
 	expect(await replace(['Compact', 'Notes'], 1)).toMatchObject({ code: 0, out: { id } });
 });
 
@@ -1035,6 +1103,24 @@ test.concurrent('chat photo uploads the image to the named group, and refuses an
 	expect(at.server.calls('setChatPhoto')).toHaveLength(1);
 	at.server.fail('setChatPhoto', { status: 400, description: 'Bad Request: not enough rights to change chat photo' });
 	expect(await run(at, ['chat', 'photo', 'web', logo])).toMatchObject({ code: EXIT.refused, out: { code: 'server', message: expect.stringContaining('not enough rights') } });
+});
+
+test.concurrent('chat description sets and removes the text of the named group, and refuses an unknown name, a long text and a group without the right', async () => {
+	await using at = await machine();
+	at.server.setAdmin(-4000);
+	at.server.setAdmin(-4001);
+	for (const [name, id] of [['web', '-4000'], ['docs', '-4001']] as const) await run(at, ['chat', 'add', name, id]);
+	const sent = () => at.server.calls('setChatDescription').map((call) => call.payload);
+	expect(await run(at, ['chat', 'description', 'docs', 'https://example.com'])).toMatchObject({ code: 0, out: { chat: 'docs', description: 'https://example.com' } });
+	expect(await run(at, ['chat', 'description', 'web', ''])).toMatchObject({ code: 0, out: { chat: 'web', description: '' } });
+	const both = [{ chat_id: -4001, description: 'https://example.com' }, { chat_id: -4000, description: '' }];
+	expect(sent()).toEqual(both);
+	expect(await run(at, ['chat', 'description', 'toString', 'x'])).toMatchObject({ code: EXIT.refused, out: { code: 'chat' } });
+	expect(await run(at, ['chat', 'description', 'web', 'x'.repeat(256)])).toMatchObject({ code: EXIT.refused, out: { code: 'shape' } });
+	expect(sent()).toEqual(both);
+	expect(await run(at, ['chat', 'description', 'web', 'x'.repeat(255)])).toMatchObject({ code: 0 });
+	at.server.fail('setChatDescription', { status: 400, description: 'Bad Request: not enough rights to set chat description' });
+	expect(await run(at, ['chat', 'description', 'web', 'x'])).toMatchObject({ code: EXIT.refused, out: { code: 'server', message: expect.stringContaining('not enough rights') } });
 });
 
 test.concurrent('a listener killed after its update command ran and before the receipt was cleared hands the update over again under the same key', async () => {

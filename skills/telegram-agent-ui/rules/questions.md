@@ -109,7 +109,7 @@ telegram-agent-ui ask --text --strict - <<<'What should release 2.4 be called?'
 
 ## Close a question once its answer is acted on
 
-After the answer is acted on, `close <ref>` gets one line that names what was done. The message shows it above the folded question and takes no further answer.
+After the answer is acted on, `close <ref>` gets one line that names what was done. The message shows it above the folded question.
 
 **Incorrect:**
 

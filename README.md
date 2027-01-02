@@ -48,7 +48,7 @@ Ask me on Telegram whether to merge fix/lock now or wait,
 then go on with my answer.
 ```
 
-`view put` publishes a view. `ask --answer-in view` lets you pick inside it:
+`view put` publishes a view. `ask --view` lets you pick on the message or inside the view:
 
 ```text
 Put the three layout mocks into a Telegram view
@@ -94,10 +94,10 @@ telegram-agent-ui view deploy
 telegram-agent-ui view put \
   --tab-json '{"label":"Compact","file":"mocks/compact.html","role":"option"}' \
   --tab-json '{"label":"Wide","file":"mocks/wide.html","role":"option","recommended":true}'
-telegram-agent-ui ask --view <id> --answer-in view -o Compact -o Wide question.md
+telegram-agent-ui ask --view <id> -o Compact -o Wide question.md
 ```
 
-A tab is an `option` or a `comparison`. The view puts A, B, C before the options and marks the recommended one. With `--answer-in view` each option opens its tab. The view shows `Choose A` and `A with changes`, which takes a comment that the answer carries. [Views](docs/reference.md#views) covers themes, routes, expiry and replacement.
+A tab is an `option` or a `comparison`. The view puts A, B, C before the options and marks the recommended one. Each option belongs to the tab of its label. You can pick on the message or in the view. The view shows `Choose A` and `A with changes`, which takes a comment that the answer carries. [Views](docs/reference.md#views) covers themes, routes, expiry and replacement.
 
 ## Decide together in a group
 

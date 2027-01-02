@@ -395,6 +395,18 @@ if (NODE_MAJOR !== undefined && NODE_MAJOR < 22) {
 			await ended(at);
 		});
 
+		test.each(['SIGTERM', 'SIGINT'] as const)('%s ends secret wait at once, and the form stays open', async (signal) => {
+			const at = await waiting();
+			const { child, result } = at.start(['secret', 'wait', at.id, '--seconds', '50']);
+			await at.heardWait();
+			const stopped = performance.now();
+			child.kill(signal);
+			expect(parsed(await result)).toEqual({ exit: 0, status: 'waiting' });
+			expect(performance.now() - stopped).toBeLessThan(10_000);
+			at.relay.submit(newSid(), await at.form.sealed({ password: VALUE }));
+			expect(parsed(await at.secret('wait', at.id, '--seconds', '50'))).toMatchObject({ status: 'received' });
+		});
+
 		test('the end of the minutes ends the holder while a stopped secret wait is still connected', async () => {
 			const at = await waiting();
 			const { child } = at.start(['secret', 'wait', at.id, '--seconds', '50']);
