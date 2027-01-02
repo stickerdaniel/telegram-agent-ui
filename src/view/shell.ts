@@ -1043,13 +1043,15 @@ function bottom() {
 }
 // The answer buttons stand at the end of the tab row where the window is at least as wide as high and
 // the row holds them beside every tab, else below the page. A keyboard only lowers the window, so the
-// greatest height seen at a width counts. The buttons and the line move in the document too, so Tab
+// greatest height seen at a width counts. A phone that turns can report its old height at the new
+// width for a moment, so a window wider than the short side of the screen is wide at once. The buttons and the line move in the document too, so Tab
 // reaches them in the order they show, and a field that moves keeps its text, focus and caret.
 function arrange() {
 	if (window.innerWidth !== seen.width) seen = { width: window.innerWidth, height: 0 };
 	seen.height = Math.max(seen.height, window.innerHeight);
 	if (expired || !actions) return;
-	var beside = seen.height <= seen.width && actions.room <= document.getElementById('stage').clientWidth;
+	var wide = seen.width > Math.min(screen.width, screen.height) || seen.height <= seen.width;
+	var beside = wide && actions.room <= document.getElementById('stage').clientWidth;
 	if (beside === view.classList.contains('beside')) return;
 	var held = document.activeElement;
 	view.classList.toggle('beside', beside);
