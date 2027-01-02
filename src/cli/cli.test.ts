@@ -209,6 +209,52 @@ test.concurrent('a listener killed after an answer was stored shows the mark and
 	await second.result();
 });
 
+test.concurrent('a tap after close corrects the answer when the listener pushes it, and the message shows the new pick until the next close', async () => {
+	await using at = await machine();
+	const listening = await listener(at, ['--on-answer', 'cat >> answers.jsonl']);
+	const asked = await run(at, ['ask', '-o', 'Merge', '-o', 'Wait', file(at, 'q.md', 'Merge now?')]);
+	const ref = String(asked.out.ref);
+	const message = lastMessage(at);
+	const labels = () => JSON.stringify(at.server.messages.get(message)?.reply_markup).match(/"text":"[^"]*"/g);
+	at.server.tap(message, 0);
+	await lines(at, 'answers.jsonl', 1);
+	expect(await run(at, ['close', ref, '-'], { stdin: 'Merged.' })).toMatchObject({ code: 0, out: { status: 'closed' } });
+	expect(labels()).toEqual(['"text":"✓ Merge"', '"text":"Wait"']);
+
+	at.server.tap(message, 1);
+	const [, corrected] = await lines(at, 'answers.jsonl', 2);
+	expect(corrected).toMatchObject({ ref, seq: 2, answer: { label: 'Wait' }, previous: { label: 'Merge' }, delivery: `${ref}:2` });
+	await until(() => labels()?.[1] === '"text":"✓ Wait"', 'the new pick on the message');
+	expect(at.server.messages.get(message)?.rich_message).toEqual({ markdown: 'Merge now?' });
+	expect(await run(at, ['close', ref, '-'], { stdin: 'Reverted.' })).toMatchObject({ code: 0, out: { status: 'closed' } });
+	expect(labels()).toEqual(['"text":"Merge"', '"text":"✓ Wait"']);
+	listening.child.kill('SIGTERM');
+	await listening.result();
+});
+
+test.concurrent('close leaves the picked option alone when no running listener pushes the answer or takes a correction', async () => {
+	await using at = await machine();
+	const body = file(at, 'q.md', 'Merge now?');
+	const push = { metaKeys: ['session'] };
+	const record = { v: 1, heartbeat: Date.now(), corrections: true, push };
+	const closed = async (atClose: Record<string, unknown>, meta: string) => {
+		await at.store.set('listener', record);
+		const { out } = await run(at, ['ask', '-o', 'Merge', '-o', 'Wait', '--meta', meta, body]);
+		await run(at, ['pick', String(out.ref), '-o', 'Merge']);
+		await at.store.set('listener', atClose);
+		await run(at, ['close', String(out.ref)]);
+		return JSON.stringify(at.server.messages.get(lastMessage(at))?.reply_markup).match(/"text":"[^"]*"/g)?.length;
+	};
+	const { push: _push, ...waiting } = record;
+	const { corrections: _corrections, ...older } = record;
+	const own = '{"session":"s1"}';
+	expect(await closed(record, own)).toBe(2);
+	expect(await closed(record, '{"job":"j1"}')).toBe(1);
+	expect(await closed(waiting, own)).toBe(1);
+	expect(await closed(older, own)).toBe(1);
+	expect(await closed({ ...record, stopped: 'signal' }, own)).toBe(1);
+});
+
 test.concurrent('two listen starts leave one lease holder, and the second exits 5', async () => {
 	await using at = await machine();
 	const first = await listener(at);

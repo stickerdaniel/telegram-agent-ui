@@ -121,6 +121,8 @@ Done when: `status` is `answered`, and `answer` holds the user's pick or text.
 
 ## 6. Act, then close
 
-Act on the answer. Then `telegram-agent-ui close <ref> -` with one line on stdin that names what was done. The message shows that line above the folded question and takes no further answer.
+Act on the answer. Then `telegram-agent-ui close <ref> -` with one line on stdin that names what was done. The message shows that line above the folded question.
+
+If the answer arrives again with `previous`, act on it and close again.
 
 Done when: `close` exits 0.

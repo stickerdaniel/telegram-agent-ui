@@ -42,7 +42,7 @@ import {
 } from '../core/types.ts';
 import { type VideoShape, videoShape } from '../core/video.ts';
 import { DEADLINES, dateOf, deadlineOf, messageIds, NAME_WAIT, NO_ANSWER, paced, RETRY_WINDOW, replyingTo, START_WINDOW, sleep, within } from './calls.ts';
-import { parseListener, DELIVERY_ATTEMPTS, LISTENER_KEY, listenerStatus, readRenewed, renew, spent } from './listener.ts';
+import { parseListener, DELIVERY_ATTEMPTS, LISTENER_KEY, listenerStatus, pushes, readRenewed, renew, spent } from './listener.ts';
 import { deleteCall, isGone, ownershipOf, probeCall } from './ownership.ts';
 
 export type Delivered = Extract<Handled, { kind: 'answered' }> & { delivery: string };
@@ -779,6 +779,14 @@ export function createChat(io: ChatIO): Chat {
 		});
 	}
 
+	async function receives(question: Question): Promise<boolean> {
+		if (io.onAnswer) return true;
+		const listener = await store.get(LISTENER_KEY);
+		return parseListener(listener)?.corrections === true && pushes(listener, question.meta, now());
+	}
+
+	const answerable = async (question: Question | undefined) => (question?.correctable && !(await receives(question)) ? apply(question, { type: 'close' }) : question);
+
 	async function close(ref: string, body?: Body): Promise<Outcome> {
 		if (!isString(ref) || !REF.test(ref)) return refused('shape', `the ref "${String(ref)}" is not 1 to 32 characters of [A-Za-z0-9_-]`);
 		if (body !== undefined && !isBody(body)) return refused('shape', 'the body breaks its type');
@@ -789,7 +797,7 @@ export function createChat(io: ChatIO): Chat {
 			if (!question) return refused('unknown-ref', `no question ${ref} is stored`);
 			let next: Question;
 			try {
-				next = apply(question, { type: 'close', ...(body !== undefined ? { body } : {}) });
+				next = apply(question, { type: 'close', ...(body !== undefined ? { body } : {}), ...((await receives(question)) ? { correctable: true } : {}) });
 			} catch (error) {
 				return shapeRefusal(error);
 			}
@@ -866,7 +874,7 @@ export function createChat(io: ChatIO): Chat {
 		const key = questionKey(ref);
 		return store.lock(key, async () => {
 			const { question } = await load(ref);
-			const result = reduce(question, { type: 'input', update }, { now: now(), labels });
+			const result = reduce(await answerable(question), { type: 'input', update }, { now: now(), labels });
 			const current = result.question ? await save(question, result.question) : undefined;
 			if (current) await index(current);
 			for (const call of result.calls) unlessToken(await request(call));
@@ -882,7 +890,7 @@ export function createChat(io: ChatIO): Chat {
 			const { question } = await load(ref);
 			if (question && question.spec.view !== view) return { kind: 'stale', reason: 'unknown' };
 			if (question && asked !== undefined && asked !== (await askedOf(question.spec.body, bindingOf(question)?.options))) return { kind: 'stale', reason: 'unknown' };
-			const result = reduce(question, { type: 'choice', id, user, index, at, ...(comment !== undefined ? { comment } : {}) }, { now: now(), labels });
+			const result = reduce(await answerable(question), { type: 'choice', id, user, index, at, ...(comment !== undefined ? { comment } : {}) }, { now: now(), labels });
 			const current = result.question ? await save(question, result.question) : undefined;
 			if (current) await show(current);
 			return result.handled ?? { kind: 'ignored' };
@@ -962,7 +970,7 @@ export function createChat(io: ChatIO): Chat {
 		const loaded = (await load(ref)).question;
 		if (!loaded) return undefined;
 		let question = loaded;
-		if (question.status !== 'closed' && expired(question)) {
+		if ((question.status !== 'closed' || question.correctable) && expired(question)) {
 			question = await save(question, apply(question, { type: 'delivered', seq: question.delivery.seq }));
 		}
 		await index(question);

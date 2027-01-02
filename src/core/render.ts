@@ -159,6 +159,11 @@ function settledOption(question: Question, choices: Vote[]): number | undefined 
 	return first && (decider !== undefined || choices.every(({ answer }) => answer.index === first.answer.index)) ? first.answer.index : undefined;
 }
 
+export function pickedIn(question: Question): number | undefined {
+	if (question.status === 'closed' && isShared(question)) return settledOption(question, choicesOf(question));
+	return 'answer' in question && question.answer?.kind === 'choice' ? question.answer.index : undefined;
+}
+
 function tableRows(question: Question, labels: Labels): Row[] {
 	const { answer } = question.spec;
 	if (answer.type !== 'choice' || !isShared(question)) return [];
@@ -242,15 +247,13 @@ export function renderEdit(target: { sent: Sent; body: Body } | Question, labels
 	const sent = 'sent' in question ? question.sent : undefined;
 	if (!sent) throw new Error(`question ${question.ref} has no known message yet`);
 	const { spec } = question;
-	const answer = 'answer' in question ? question.answer : undefined;
-	const picked = question.status === 'closed' && isShared(question) ? settledOption(question, choicesOf(question)) : answer?.kind === 'choice' ? answer.index : undefined;
+	const picked = pickedIn(question);
 	const option = picked !== undefined && spec.answer.type === 'choice' ? spec.answer.options[picked] : undefined;
 	const closed = question.status === 'closed';
-	const resolved = question.status === 'closed' ? question.resolved : undefined;
 	const shown = questionBody(question, labels, table);
 	const pickedInView = option !== undefined && inView(spec.answer) && !shown.table;
 	const rows = [
-		...(resolved || (closed && picked === undefined) ? [] : answerRows(question.ref, spec.answer, picked, closed, question.recommended)),
+		...(closed && picked === undefined ? [] : answerRows(question.ref, spec.answer, picked, closed && !question.correctable, question.recommended)),
 		...(sent.view ? [viewRow({ chat: sent.chat, botUsername }, sent.view, labels, question.ref, option?.tab, pickedInView ? `✓ ${option.label}` : labels.view, pickedInView)] : []),
 	];
 	const issue = messageBodyIssue(shown.body);

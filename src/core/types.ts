@@ -46,6 +46,7 @@ export type Question = {
 	recommended?: number;
 	meta?: Json;
 	bindingOwed?: true;
+	correctable?: true;
 	replacedBy?: string;
 	createdAt: number;
 } & (
@@ -63,7 +64,7 @@ export type QuestionEvent =
 	| { type: 'sent'; sent: Sent }
 	| { type: 'input'; update: Update }
 	| { type: 'edit'; body: Body }
-	| { type: 'close'; body?: Body }
+	| { type: 'close'; body?: Body; correctable?: true }
 	| { type: 'shown'; want: number; outcome: CallClass }
 	| { type: 'delivered'; seq: number; error?: string }
 	| { type: 'choice'; id: string; user: User; index: number; at: number; comment?: string; entered?: true }
