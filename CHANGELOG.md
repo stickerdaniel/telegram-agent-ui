@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.5.0 (2027-01-02)
+
+### Features
+
+- A question with tabs takes a pick on its message and in its view. ([#75](https://github.com/stickerdaniel/telegram-agent-ui/pull/75))
+- A closed question keeps its options, and a tap on another one corrects the answer. ([#76](https://github.com/stickerdaniel/telegram-agent-ui/pull/76))
+- close --answer marks an answer that came as text or as a reaction with a green button. ([#77](https://github.com/stickerdaniel/telegram-agent-ui/pull/77))
+- A tap on a desktop picture in a view opens it full screen, a second tap closes it. ([#105](https://github.com/stickerdaniel/telegram-agent-ui/pull/105))
+- chat description sets the text on the info page of a group. ([#106](https://github.com/stickerdaniel/telegram-agent-ui/pull/106))
+- pin keeps a message on top of the chat, and send --link adds a button that opens a link. ([#107](https://github.com/stickerdaniel/telegram-agent-ui/pull/107))
+
+### Bug Fixes
+
+- A sideways scroll right after an arrow key in a text field changes the tab. ([#88](https://github.com/stickerdaniel/telegram-agent-ui/pull/88))
+- A tab that loads after you scroll opens at your place while its images still load. ([#92](https://github.com/stickerdaniel/telegram-agent-ui/pull/92))
+- `view put` refuses a page that cuts off a picture on a phone or desktop screen. ([#100](https://github.com/stickerdaniel/telegram-agent-ui/pull/100))
+- `view put` refuses a page that hides its desktop version on a phone. ([#102](https://github.com/stickerdaniel/telegram-agent-ui/pull/102))
+- A video starts from the beginning each time its tab shows, and stops when it hides. ([#103](https://github.com/stickerdaniel/telegram-agent-ui/pull/103))
+- `secret wait` ends at once on SIGTERM and SIGINT, and the form stays open. ([#104](https://github.com/stickerdaniel/telegram-agent-ui/pull/104))
+- A pick in a view shows in the message at once. Run view deploy to update the view host. ([#108](https://github.com/stickerdaniel/telegram-agent-ui/pull/108))
+- view put refuses a page tab that the view's theme breaks, and names --raw. ([#109](https://github.com/stickerdaniel/telegram-agent-ui/pull/109))
+
+
 ## 0.4.0 (2027-01-01)
 
 ### Features
