@@ -14,9 +14,32 @@ function navigationKey(event, strip) {
 	return event.key;
 }`;
 
+export const TAB_VIDEOS = `function tabVideos(scope) {
+	var shown = true;
+	var running = new Set();
+	scope.addEventListener('play', function (event) {
+		if (shown || !(event.target instanceof HTMLVideoElement)) return;
+		running.add(event.target);
+		event.target.pause();
+	}, true);
+	return function (next) {
+		if (next === shown) return;
+		shown = next;
+		scope.querySelectorAll('video').forEach(function (video) {
+			if (!video.paused) running.add(video);
+			video.pause();
+			if (video.currentTime > 0) video.currentTime = 0;
+			if (shown && (video.autoplay || running.has(video))) video.play().catch(function () {});
+		});
+		if (shown) running.clear();
+	};
+}`;
+
 export const PAGE_BRIDGE = `(function () {
 'use strict';
 ${NAVIGATION_KEY}
+${TAB_VIDEOS}
+var showVideos = tabVideos(document);
 var root = document.scrollingElement;
 var last = new WeakMap();
 var main = null;
@@ -156,6 +179,7 @@ window.addEventListener('message', function (event) {
 		grid = data.rows;
 		measure();
 	}
+	if (data.type === 'view-shown') showVideos(data.shown === true);
 	if (data.type !== 'view-position' || !(data.top >= 0)) return;
 	var scroller = mainScroller();
 	if (!scroller) return;
@@ -178,7 +202,7 @@ document.addEventListener('toggle', soon, true);
 new ResizeObserver(soon).observe(document.documentElement);
 })();`;
 
-export const PAGE_BRIDGE_HASH = 'sha256-nd5EHVTyKu12FafgKfRYNW29EL+EREasP/2vBIeoV2Y=';
+export const PAGE_BRIDGE_HASH = 'sha256-JWcoHP7KpuyglvcM0V/Sa00hFvYcRIiBJtPkiYygKRM=';
 
 export const PAGE_LINKS = `(function () {
 'use strict';

@@ -1098,6 +1098,61 @@ for (const engine of [chromium, webkit])
 			expect(played).toBeGreaterThan(0);
 		});
 
+		const clips = (scope: Frame | Page, selector: string) =>
+			scope.evaluate((selector) => [...document.querySelectorAll<HTMLVideoElement>(selector)].map((video) => (!video.paused ? 'runs' : (video.dataset.target ?? String(video.currentTime)) === '0' ? 'stands at the start' : 'stands midway')), selector);
+		const halfway = (scope: Frame | Page, selector: string) =>
+			scope.locator(selector).evaluate(async (video: HTMLVideoElement) => {
+				await new Promise((resolve) => {
+					video.addEventListener('seeked', resolve, { once: true });
+					video.currentTime = 1;
+				});
+				video.dataset.target = '1';
+				video.addEventListener('seeking', () => (video.dataset.target = String(video.currentTime)));
+			});
+
+		test('the videos of a page go back to the beginning when its tab hides, and the running ones start again when it shows', async () => {
+			const films = page(`<h1>Films</h1><video autoplay muted loop playsinline src="${CLIP}"></video><video id="byhand" muted loop playsinline src="${CLIP}"></video><video id="sought" muted playsinline src="${CLIP}"></video>`);
+			const { page: tab } = await open([{ label: 'Before', content: films }, { label: 'After', content: films }]);
+			const [before, after] = [await preview(tab, 0), await preview(tab, 1)];
+			await halfway(before, '#sought');
+			await before.locator('#byhand').evaluate((video: HTMLVideoElement) => video.play());
+			await retry(async () => expect(await clips(before, 'video')).toEqual(['runs', 'runs', 'stands midway']));
+			await retry(async () => expect(await clips(after, 'video')).toEqual(['stands at the start', 'stands at the start', 'stands at the start']));
+			await tab.getByRole('tab', { name: 'After' }).click();
+			await retry(async () => expect(await clips(after, 'video')).toEqual(['runs', 'stands at the start', 'stands at the start']));
+			await retry(async () => expect(await clips(before, 'video')).toEqual(['stands at the start', 'stands at the start', 'stands at the start']));
+			await tab.getByRole('tab', { name: 'Before' }).click();
+			await retry(async () => expect((await clips(before, 'video')).slice(0, 2)).toEqual(['runs', 'runs']));
+			await retry(async () => expect(await clips(after, 'video')).toEqual(['stands at the start', 'stands at the start', 'stands at the start']));
+		});
+
+		test('a video that a hidden page starts by itself waits for its tab', async () => {
+			const { page: tab } = await open([
+				{ label: 'Still', content: page('<h1>Still</h1>') },
+				{ label: 'Film', content: { page: `<h1>Film</h1><video muted loop playsinline src="${CLIP}"></video><script>const film = document.querySelector('video'); film.addEventListener('pause', () => { document.body.dataset.stopped = ''; }); setTimeout(() => film.play().catch(() => {}), 200);</script>`, script: true } },
+			]);
+			const film = await preview(tab, 1);
+			await film.locator('body[data-stopped]').waitFor({ state: 'attached' });
+			expect(await clips(film, 'video')).not.toEqual(['runs']);
+			await tab.getByRole('tab', { name: 'Film' }).click();
+			await retry(async () => expect(await clips(film, 'video')).toEqual(['runs']));
+		});
+
+		test('a running gallery video goes back to the beginning when its tab hides and starts again when it shows', async () => {
+			const clip = { type: 'video/mp4', bytes: new Uint8Array(readFileSync(new URL('./testdata/clip.mp4', import.meta.url))) };
+			const { page: tab } = await open([{ label: 'Film', content: { gallery: [{ media: 0, type: 'video/mp4' }] } }, { label: 'Notes', content: { markdown: 'Text' } }], { media: [clip] });
+			await halfway(tab, '.gallery video');
+			await tab.locator('.gallery video').evaluate(async (video: HTMLVideoElement) => {
+				video.muted = true;
+				video.playbackRate = 0.1;
+				await video.play();
+			});
+			await tab.getByRole('tab', { name: 'Notes' }).click();
+			await retry(async () => expect(await clips(tab, '.gallery video')).toEqual(['stands at the start']));
+			await tab.getByRole('tab', { name: 'Film' }).click();
+			await retry(async () => expect(await clips(tab, '.gallery video')).toEqual(['runs']));
+		});
+
 		test('images and styles of another host load in a page without scripts and in a Markdown tab', async () => {
 			const { page: tab } = await open([
 				{ label: 'A', content: page(`<link rel="stylesheet" href="${ELSEWHERE}/style.css"><h1>A</h1><img src="${ELSEWHERE}/dot.png">`) },

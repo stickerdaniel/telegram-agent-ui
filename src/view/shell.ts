@@ -1,5 +1,5 @@
 import type { Labels } from '../core/types.ts';
-import { NAVIGATION_KEY, PAGE_BRIDGE, PAGE_BRIDGE_HASH, PAGE_LINKS, PAGE_LINKS_HASH, PAGE_STORAGE } from './bridge.ts';
+import { NAVIGATION_KEY, PAGE_BRIDGE, PAGE_BRIDGE_HASH, PAGE_LINKS, PAGE_LINKS_HASH, PAGE_STORAGE, TAB_VIDEOS } from './bridge.ts';
 import { PAGE_SANDBOX } from './frame.ts';
 import { MEDIA_URL_LIFE, PLACEHOLDER_SVG } from './media.ts';
 import { CHOICE_LIMITS } from './stored.ts';
@@ -175,6 +175,7 @@ var LINKS_HASH = '${PAGE_LINKS_HASH}';
 var STORAGE = ${JSON.stringify(PAGE_STORAGE)};
 
 ${NAVIGATION_KEY}
+${TAB_VIDEOS}
 
 // Fetches url and asks again every RETRY.pause ms while the answer is 404, until RETRY.window ms
 // have passed since the first ask. A storage may show a new key late; the last answer counts.
@@ -1192,6 +1193,10 @@ function resolved() {
 }
 function sendPage(entry) {
 	entry.frame.contentWindow.postMessage({ type: 'view-page', html: pagePrefix(resolved(), dark(), entry.raw, tabs.length > 1, entry.script) + resolveMedia(entry.page, entry.urls) }, '*');
+	sendShown(entry);
+}
+function sendShown(entry) {
+	if (entry.frame.contentWindow) entry.frame.contentWindow.postMessage({ type: 'view-shown', shown: entry.index === current }, '*');
 }
 function sendTheme(entry) {
 	if (!entry.raw) entry.frame.contentWindow.postMessage({ type: 'view-theme', css: themeCss(resolved(), dark()) }, '*');
@@ -1645,11 +1650,14 @@ function draw(answer) {
 	current = initial === undefined ? 0 : initial;
 	var strip = element('div');
 	strip.id = 'panels';
+	var videos = [];
 	function mark(index) {
 		current = index;
 		buttons.forEach(function (button, position) { button.setAttribute('aria-selected', String(position === index)); });
 		if (buttons[index]) buttons[index].scrollIntoView({ block: 'nearest', inline: 'nearest' });
 		place(shownEntry());
+		frames.forEach(sendShown);
+		videos.forEach(function (show, position) { show(position === index); });
 		showNotice();
 		bottom();
 	}
@@ -1701,6 +1709,7 @@ function draw(answer) {
 	tabs.forEach(function (tab, index) {
 		var panel = element('section', 'panel');
 		strip.append(panel);
+		videos.push(tabVideos(panel));
 		fill(panel, tab.content, index);
 	});
 	hint = element('p', 'hint');
