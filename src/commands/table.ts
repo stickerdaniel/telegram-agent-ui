@@ -23,7 +23,7 @@ import { parseStoredUpdate, type StoredUpdate, UPDATE_ATTEMPTS, UPDATE_PREFIX } 
 import { VIEW_TTL } from '../view/client.ts';
 import { prepareView, type TabInput } from '../view/prepare.ts';
 import { findBrowser, shotsOf } from '../view/shots.ts';
-import { boundTabs as contextTabs, isBinding, isMediaType, isTabRole, optionTabs, sameTabs } from '../view/stored.ts';
+import { boundTabs as contextTabs, isBinding, isMediaType, isPicks, isTabRole, optionTabs, sameTabs } from '../view/stored.ts';
 import { projectOf } from '../files/project.ts';
 import { apiUrlOf, changeConfig, type Config, KEY_NAMES, localFilesOf, readConfig } from './config.ts';
 import { viewDeploy } from './deploy.ts';
@@ -899,7 +899,7 @@ const viewDelete = command({
 const viewContext = command({
 	name: 'view context',
 	description: 'Shows a question in Markdown above the tabs of a view, for the ref that its message opens the view with. Writing it again replaces it.',
-	params: [VIEW_ID_PARAM, { name: 'ref', type: 'string', required: true, description: 'The ref of the question: 1 to 32 characters of [A-Za-z0-9_-].' }, { ...BODY, description: 'The question in Markdown.' }, { name: 'deskChoices', type: 'json', description: 'The Desk answer options, as JSON objects with index, label and tab.' }],
+	params: [VIEW_ID_PARAM, { name: 'ref', type: 'string', required: true, description: 'The ref of the question: 1 to 32 characters of [A-Za-z0-9_-].' }, { ...BODY, description: 'The question in Markdown.' }, { name: 'deskChoices', type: 'json', description: 'The Desk answer options, as JSON objects with index, label and tab.' }, { name: 'picks', type: 'json', description: 'The picks on --desk-choices so far, as JSON objects with label, optional comment, and user, the id of the person who picked: only that person sees the pick, as their own vote. by, a name, shows it to the others too.' }],
 	async run(input, context) {
 		if (!VIEW_ID.test(input.id)) return failed({ error: 'usage', message: `the view id "${input.id}" is not 22 base64url characters` });
 		if (!REF.test(input.ref)) return failed({ error: 'usage', message: `the ref "${input.ref}" is not 1 to 32 characters of [A-Za-z0-9_-]` });
@@ -907,11 +907,13 @@ const viewContext = command({
 		const views = viewsOf(session);
 		const binding = input.deskChoices === undefined ? undefined : { options: input.deskChoices, once: false, desk: true };
 		if (binding && !isBinding(binding, contextTabs(binding))) return failed({ error: 'usage', message: '--desk-choices needs valid options with index, label and tab' });
+		const picks = input.picks ?? [];
+		if (!isPicks(picks) || !picks.every(({ label }) => binding?.options.some((option) => option.label === label))) return failed({ error: 'usage', message: '--picks needs objects with user or by, a label of --desk-choices, and an optional comment' });
 		const written = await session.store.lock(questionKey(input.ref), async () => {
 			const question = parseQuestion(await session.store.get(questionKey(input.ref)));
 			if (question && question.status !== 'closed' && question.spec.view === input.id && bindingOf(question)) return 'bound' as const;
 			try {
-				return await views.context(input.id, input.ref, { markdown: input.body }, binding);
+				return await views.context(input.id, input.ref, { markdown: input.body }, binding, picks);
 			} catch (error) {
 				return { kind: 'failed' as const, reason: error instanceof Error ? error.message : String(error) };
 			}

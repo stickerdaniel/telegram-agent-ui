@@ -854,6 +854,22 @@ test.concurrent('view context writes a Markdown question for a ref and view stat
 	expect(await run(at, ['view', 'context', id, '--ref', 'no space', 'q.md'], { env })).toMatchObject({ code: EXIT.usage });
 });
 
+test.concurrent('view context --picks hands the view host who picked which of the desk choices, and refuses a pick of another label', async () => {
+	await using at = await machine();
+	const env = { TELEGRAM_AGENT_UI_FAKE: join(at.work, 'fake') };
+	file(at, 'mock.html', '<h1>Mock</h1>');
+	file(at, 'q.md', 'Which one?');
+	const { id } = (await run(at, ['view', 'put', '--tab', 'Compact', 'mock.html', '--tab', 'Wide', 'mock.html'], { env })).out as { id: string };
+	const options = ['Compact', 'Wide'].map((tab, index) => ({ index, label: `${index + 1}: ${tab}`, tab }));
+	const picks = [{ user: 7, label: '2: Wide', comment: 'with a border' }];
+	const write = (made: unknown, choices: string[] = ['--desk-choices', JSON.stringify(options)]) => run(at, ['view', 'context', id, '--ref', 'desk1', ...choices, '--picks', JSON.stringify(made), 'q.md'], { env });
+	expect(await write(picks)).toMatchObject({ code: 0, out: { id, ref: 'desk1' } });
+	const written = (await lines(at, 'fake/views.jsonl', 2)).at(-1);
+	expect(written).toMatchObject({ path: `/api/view/${id}/context/desk1`, status: 200, body: { choice: { options }, picks } });
+	for (const wrong of [[{ user: 7, label: 'Wide' }], [{ label: '2: Wide' }], { user: 7 }]) expect(await write(wrong)).toMatchObject({ code: EXIT.usage });
+	expect(await write(picks, [])).toMatchObject({ code: EXIT.usage });
+});
+
 test.concurrent('an identical ask with its ref returns the stored question after its view lost the tab labels, and a changed body still conflicts', async () => {
 	await using at = await machine();
 	const fake = join(at.root, 'fake');

@@ -143,6 +143,13 @@ export function viewClient(config: ViewClientConfig): ViewClient {
 		return formats ? { kind: 'ok', formats } : { kind: 'refused', reason: 'the view host named no formats', status: response.status };
 	}
 
+	async function takenByHost(picks: ShownPick[]): Promise<ShownPick[]> {
+		if (picks.every((pick) => pick.user === undefined)) return picks;
+		const host = await version();
+		if (host.kind === 'ok' && host.formats.includes('own')) return picks;
+		return picks.flatMap(({ by, label, comment }) => (by === undefined ? [] : [{ by, label, ...(comment !== undefined ? { comment } : {}) }]));
+	}
+
 	return {
 		async put(prepared: PreparedView, options = {}) {
 			const id = options.id ?? newViewId();
@@ -182,7 +189,8 @@ export function viewClient(config: ViewClientConfig): ViewClient {
 			return { kind: 'ok', id, url: viewUrl({ id, origin }), expiresAt };
 		},
 
-		async context(id: string, ref: string, body: Body, choice?: ChoiceBinding, picks: ShownPick[] = []) {
+		async context(id: string, ref: string, body: Body, choice?: ChoiceBinding, made: ShownPick[] = []) {
+			const picks = await takenByHost(made);
 			const sent = JSON.stringify(choice || picks.length > 0 ? { body, ...(choice ? { choice } : {}), ...(picks.length > 0 ? { picks } : {}) } : body);
 			const response = await late(() => request('PUT', `${viewPath(id)}/context/${encodeURIComponent(ref)}`, { body: sent, type: 'application/json' }));
 			if (response.status === 404) return { kind: 'missing' };

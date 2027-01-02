@@ -227,7 +227,7 @@ telegram-agent-ui info
 # {..., "viewHost":{"origin":"https://telegram-agent-ui-222.<you>.workers.dev","miniApp":false,"next":"Views open from the group once a person sets the Mini App in @BotFather: ..."}}
 ```
 
-The view host must list the `start` and `picks` formats. `send` and `ask` refuse `--view` in a group and exit 7 with an older view host. The view host uses `users` from its last `view deploy`.
+The view host must list the `start` and `picks` formats. `send` and `ask` refuse `--view` in a group and exit 7 with an older view host. A view host that does not list `own` marks nobody's own pick until `view deploy` updates it. The view host uses `users` from its last `view deploy`.
 
 `ask --decider <user id>` names one of `users` whose choice answers the question. Each choice answers without a decider. Library `choice` and `yesNo` and MCP `ask_question` take `decider`. Text questions take none.
 
