@@ -121,7 +121,10 @@ export type ViewClient = {
 	version(): Promise<{ kind: 'ok'; formats: string[] } | HostRefusal>;
 	choices(): Promise<{ kind: 'ok'; choices: StoredChoice[] } | HostRefusal>;
 	removeChoice(key: string): Promise<{ kind: 'ok' } | HostRefusal>;
+	watch?(onChoice: () => void): ChoiceWatch;
 };
+
+export type ChoiceWatch = { open(): boolean; close(): void };
 
 export class ShapeError extends Error {
 	override name = 'ShapeError';

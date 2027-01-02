@@ -2,8 +2,10 @@ import { arrayOf, isInt, isNat, isRecord, isString } from '../core/check.ts';
 import { parseLabels } from '../core/labels.ts';
 import type { SecretRelays } from '../secret/host.ts';
 import { createViewHandler, parseTheme, type ViewStorage } from '../view/handler.ts';
+import { inboxStorage } from './inbox.ts';
 
 export { SecretRelay } from '../secret/relay.ts';
+export { ChoiceInbox } from './inbox.ts';
 
 declare class FixedLengthStream extends TransformStream<Uint8Array, Uint8Array> {
 	constructor(length: number);
@@ -18,7 +20,7 @@ type Kv = {
 
 type Relays = { idFromName(name: string): unknown; get(id: unknown): { fetch(request: Request): Promise<Response> } };
 
-export type Env = { VIEWS: Kv; SECRETS?: Relays; BOT_ID: string; ALLOWED_USERS: string; UPLOAD_KEY: string; MEDIA_KEY: string; LABELS?: string; THEME?: string; PUBLIC_KEY?: string };
+export type Env = { VIEWS: Kv; SECRETS?: Relays; CHOICES?: Relays; BOT_ID: string; ALLOWED_USERS: string; UPLOAD_KEY: string; MEDIA_KEY: string; LABELS?: string; THEME?: string; PUBLIC_KEY?: string };
 
 export function sliced(body: ReadableStream<Uint8Array>, start: number, end: number): ReadableStream<Uint8Array> {
 	const reader = body.getReader();
@@ -91,8 +93,12 @@ function variable<T>(env: Env, name: 'ALLOWED_USERS' | 'LABELS' | 'THEME', parse
 
 function handlerOf(env: Env) {
 	const theme = variable(env, 'THEME', parseTheme);
+	const { CHOICES: choices } = env;
+	const inbox = choices && ((request: Request) => choices.get(choices.idFromName('choices')).fetch(request));
+	const kv = kvStorage(env.VIEWS);
 	return createViewHandler({
-		storage: kvStorage(env.VIEWS),
+		storage: inbox ? inboxStorage(kv, inbox) : kv,
+		...(inbox ? { watchChoices: () => inbox(new Request('https://inbox/watch', { headers: { Upgrade: 'websocket' } })) } : {}),
 		botId: env.BOT_ID,
 		allowedUsers: variable(env, 'ALLOWED_USERS', (value) => (arrayOf(isInt)(value) ? value : undefined), []) ?? [],
 		uploadKey: env.UPLOAD_KEY ?? '',

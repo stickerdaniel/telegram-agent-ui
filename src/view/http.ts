@@ -1,3 +1,13 @@
+export function upgraded(response: Response, protocol: string): Response {
+	const upgrade: ResponseInit & { webSocket: unknown } = { status: 101, webSocket: 'webSocket' in response ? response.webSocket : undefined, headers: { 'Sec-WebSocket-Protocol': protocol } };
+	return new Response(null, upgrade);
+}
+
+export function offered(request: Request, protocol: string): string | undefined {
+	const [name, token, ...rest] = (request.headers.get('Sec-WebSocket-Protocol') ?? '').split(',').map((part) => part.trim());
+	return request.headers.get('Upgrade')?.toLowerCase() === 'websocket' && name === protocol && rest.length === 0 ? token : undefined;
+}
+
 export async function sameSecret(given: string, expected: string): Promise<boolean> {
 	const digest = async (text: string) => new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)));
 	const [a, b] = await Promise.all([digest(given), digest(expected)]);
