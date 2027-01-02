@@ -1709,6 +1709,17 @@ document.getElementById('late').addEventListener('click', function (event) { eve
 		const CARDS = options('Cards', 'Banner', 'Links');
 		const asking = { question: 'Which mock?', choice: MOCKS };
 
+		test('a phone that turns shows the answer buttons beside the tabs, also when the window is high for a moment', async () => {
+			const { page: tab } = await open(CARDS, { ...asking, device: 'phone' });
+			expect(await answerPlace(tab)).toBe('below the page');
+			for (const height of [1000, 390]) {
+				await tab.setViewportSize({ width: 844, height });
+				await tab.waitForFunction((size) => window.innerHeight === size, height);
+				await tab.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+			}
+			await retry(async () => expect(await answerPlace(tab)).toBe('beside the tabs'));
+		});
+
 		test.each([[1194, 834], [1366, 1024], [844, 390]])('at %dx%d the answer buttons end the row of the tabs, and the page reaches the bottom of the window', async (width, height) => {
 			const { page: tab } = await open(CARDS, { ...asking, viewport: { width, height } });
 			await preview(tab, 0);
