@@ -2,8 +2,8 @@ import type { InlineKeyboardButton, InputRichBlock } from '@grammyjs/types';
 import { isRecord } from './check.ts';
 import { checkLabels } from './labels.ts';
 import { chooserOf, choicesOf, deciderOf, isGroup, isShared, nameOf, PICK_LIMITS, placed, plainText, waitingOf } from './people.ts';
-import { checkSpec, messageBodyIssue, specWarnings } from './shape.ts';
-import { type AnswerSpec, type Attachment, type Body, type Call, type ChoiceBinding, defaultLabels, type Labels, type Question, type Sent, ShapeError, type Spec, type Step, type Vote, type Warning } from './types.ts';
+import { checkSpec, linkIssue, messageBodyIssue, specWarnings } from './shape.ts';
+import { type AnswerSpec, type Attachment, type Body, type Call, type ChoiceBinding, defaultLabels, type Labels, type Link, type Question, type Sent, ShapeError, type Spec, type Step, type Vote, type Warning } from './types.ts';
 import type { VideoShape } from './video.ts';
 
 export const callbackData = (ref: string, index: number) => `q:${ref}:${index}`;
@@ -33,8 +33,9 @@ export const inView = (answer: AnswerSpec | undefined) => answer?.type === 'choi
 
 export function bindingOf(question: Pick<Question, 'spec' | 'expiresAt' | 'status'>): ChoiceBinding | undefined {
 	const { answer } = question.spec;
-	if (answer.type !== 'choice' || answer.in !== 'view') return undefined;
+	if (answer.type !== 'choice' || question.spec.view === undefined) return undefined;
 	const options = answer.options.flatMap((option, index) => (option.tab !== undefined ? [{ index, label: option.label, tab: option.tab }] : []));
+	if (options.length === 0 || new Set(options.map(({ tab }) => tab)).size < options.length) return undefined;
 	return {
 		options,
 		once: answer.once === true,
@@ -66,6 +67,8 @@ function viewRow(place: Place, view: { id: string; origin: string }, labels: Lab
 	const opens = isGroup(place.chat) ? { url: groupViewUrl(place.botUsername, view.id, ref, tab) } : { web_app: { url: viewUrl(view, ref, tab) } };
 	return [{ text, ...opens, ...(picked ? { style: 'success' as const } : {}) }];
 }
+
+const linkRow = (link: Link | undefined): InlineKeyboardButton[][] => (link ? [[{ text: link.text, url: link.url }]] : []);
 
 const markup = (rows: InlineKeyboardButton[][]) => (rows.length > 0 ? { reply_markup: { inline_keyboard: rows } } : {});
 
@@ -113,6 +116,7 @@ export function render(spec: Spec, at: { chat: number; topic?: number; replyTo?:
 	const rows = [
 		...(spec.answer && at.ref !== undefined ? answerRows(at.ref, spec.answer, undefined, false) : []),
 		...(spec.view !== undefined && at.viewOrigin !== undefined ? [viewRow(at, { id: spec.view, origin: at.viewOrigin }, labels, at.ref)] : []),
+		...linkRow(spec.link),
 	];
 	const steps: Step[] = [{ role: 'body', call: { method: 'sendRichMessage', payload: { ...base, ...(at.replyTo !== undefined ? { reply_parameters: { message_id: at.replyTo } } : {}), rich_message: spec.body, ...markup(rows) } } }];
 	const files = (spec.attach ?? []).map((file) => ({ file, kind: kindOf(file) }));
@@ -229,9 +233,9 @@ export function renderEdit(target: { sent: Sent; body: Body } | Question, labels
 	if (labels !== defaultLabels) checkLabels(labels);
 	if (!('v' in target)) {
 		const { sent, body } = target;
-		const issue = messageBodyIssue(body);
+		const issue = messageBodyIssue(body) ?? (sent.link && linkIssue(sent.link));
 		if (issue) throw new ShapeError(issue);
-		const rows = sent.view ? [viewRow({ chat: sent.chat, botUsername }, sent.view, labels, sent.ref)] : [];
+		const rows = [...(sent.view ? [viewRow({ chat: sent.chat, botUsername }, sent.view, labels, sent.ref)] : []), ...linkRow(sent.link)];
 		return { method: 'editMessageText', payload: { chat_id: sent.chat, message_id: sent.message, rich_message: body, ...markup(rows) } };
 	}
 	const question = target;

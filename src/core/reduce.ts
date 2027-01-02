@@ -2,7 +2,7 @@ import type { CallbackQuery, InlineKeyboardMarkup, Message, Update } from '@gram
 import { arrayOf, isInt, isNat, isRecord, isString, optional, storable } from './check.ts';
 import { isBody, isCallClass, isSent, isSpec, isUser } from './guards.ts';
 import { checkLabels } from './labels.ts';
-import { deciderOf, identity, isShared, placed, votesOf } from './people.ts';
+import { choicesOf, deciderOf, identity, isShared, placed, votesOf } from './people.ts';
 import { bodyLike, inView } from './render.ts';
 import { CHOICE_ID, checkQuestionBody, checkSpec, metaIssue, sameForm } from './shape.ts';
 import { type Answer, type Body, type Call, type CallClass, defaultLabels, type Handled, type Labels, type Question, type QuestionEvent, type Sent, ShapeError, type StoredVote, type User, type Vote } from './types.ts';
@@ -185,14 +185,15 @@ function reply(question: Question, message: Message, now: number, labels: Labels
 
 function choose(question: Question, event: Extract<QuestionEvent, { type: 'choice' }>): Result {
 	const { answer } = question.spec;
-	const option = answer.type === 'choice' && (answer.in === 'view' || event.entered) ? answer.options[event.index] : undefined;
-	if (!option) return stale(question, 'unknown', []);
+	const option = answer.type === 'choice' ? answer.options[event.index] : undefined;
+	if (!option || (option.tab === undefined && !event.entered)) return stale(question, 'unknown', []);
 	if (!question.allow.includes(event.user.id)) return stale(question, 'forbidden', []);
 	if (question.status === 'closed' || question.status === 'sending') return stale(question, 'closed', []);
 	const key = `view:${event.id}`;
 	if (question.applied.includes(key)) return stale(question, 'repeat', []);
 	const last = lastOf(question, event.user);
-	if ((question.status === 'answered' && answer.once) || (last?.kind === 'choice' && last.index === event.index && last.comment === event.comment && (event.entered || !last.entered))) return stale(question, 'repeat', []);
+	const later = choicesOf(question).some(({ by, at }) => by.id === event.user.id && at > event.at);
+	if (later || (question.status === 'answered' && answer.once) || (last?.kind === 'choice' && last.index === event.index && last.comment === event.comment && (event.entered || !last.entered))) return stale(question, 'repeat', []);
 	const picked: Choice = { kind: 'choice', index: event.index, label: option.label, ...(option.value !== undefined ? { value: option.value } : {}), ...(event.comment !== undefined ? { comment: event.comment } : {}), ...(event.entered ? { entered: true } : {}) };
 	const user: User = { id: event.user.id, ...(event.user.name !== undefined ? { name: event.user.name } : {}) };
 	return { ...take(question, picked, user, event.at, key), calls: [] };

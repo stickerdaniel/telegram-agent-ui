@@ -357,7 +357,9 @@ export function createChat(io: ChatIO): Chat {
 			return { kind: 'refused', code: 'server', reason: `the view button opens ${question.viewOrigin ?? 'no origin'}, and the view client writes to ${io.viewOrigin ?? 'no origin'}: the context there stays as it was` };
 		}
 		const binding = bindingOf(question);
-		const answer = await hosted(() => views.context(view, question.ref, question.spec.body, binding, picksOf(question, labels)));
+		const write = (choice: typeof binding) => hosted(() => views.context(view, question.ref, question.spec.body, choice, picksOf(question, labels)));
+		const bound = await write(binding);
+		const answer = bound?.kind === 'refused' && binding && !inView(question.spec.answer) ? await write(undefined) : bound;
 		if (!answer) return { kind: 'uncertain' };
 		if (answer.kind === 'ok') return OK;
 		return { kind: 'refused', code: 'server', reason: answer.kind === 'missing' ? `the view ${view} is missing on the view host` : answer.reason };
@@ -401,7 +403,7 @@ export function createChat(io: ChatIO): Chat {
 	}
 
 	function owing(question: Question): Question {
-		return question.status === 'closed' && bindingOf(question) !== undefined ? { ...question, bindingOwed: true } : question;
+		return question.status === 'closed' && inView(question.spec.answer) ? { ...question, bindingOwed: true } : question;
 	}
 
 	function settled(question: Question): Question {
@@ -520,7 +522,7 @@ export function createChat(io: ChatIO): Chat {
 			const result = await requestRetrying(body.call);
 			const message = result.kind === 'ok' ? messageIds(result.result)?.[0] : undefined;
 			if (message === undefined) return result.kind === 'ok' || result.kind === 'uncertain' ? { kind: 'uncertain', reason: 'the body got no answer, it may have arrived' } : unsent(result);
-			const sent: Sent = { chat, ...(topic !== undefined ? { topic } : {}), message, ...(result.kind === 'ok' ? dateOf(result.result) : {}), files: [], ...viewOf(spec) };
+			const sent: Sent = { chat, ...(topic !== undefined ? { topic } : {}), message, ...(result.kind === 'ok' ? dateOf(result.result) : {}), files: [], ...viewOf(spec), ...(spec.link ? { link: spec.link } : {}) };
 			const done = await sendFiles(opened.steps, opened.files, sent, async () => {});
 			return done.failed ? { kind: 'partial', sent: done.sent, failed: done.failed, warnings } : { kind: 'ok', sent: done.sent, warnings };
 		} finally {

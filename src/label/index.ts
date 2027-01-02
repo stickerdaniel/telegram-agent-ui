@@ -3,6 +3,8 @@ import { createRequire } from 'node:module';
 import { ShapeError } from '../core/types.ts';
 import { formatOf } from './format.ts';
 
+export { pictureOrderIssue } from '../view/sizes.ts';
+
 export type Label = { tag: string; title: string };
 
 const TAG_MAX = 12;

@@ -349,7 +349,7 @@ test("a view without a choice shows no choice actions and closes through Telegra
 	expect(shown(shell.document)).toEqual([]);
 
 	const posted = answered(shell, frame);
-	expect(posted.at(-1)?.html).toContain('color-scheme: light;');
+	expect(posted.find(({ type }) => type === 'view-page')?.html).toContain('color-scheme: light;');
 	shell.app.colorScheme = 'dark';
 	shell.app.handlers.get('themeChanged')?.();
 	expect(shell.document.documentElement.classList.contains('dark')).toBe(true);
