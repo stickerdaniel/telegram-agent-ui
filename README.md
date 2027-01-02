@@ -97,7 +97,7 @@ telegram-agent-ui view put \
 telegram-agent-ui ask --view <id> -o Compact -o Wide question.md
 ```
 
-A tab is an `option` or a `comparison`. The view puts A, B, C before the options and marks the recommended one. Each option belongs to the tab of its label. You can pick on the message or in the view. The bottom of the view shows `Choose A` and `A with changes`, which takes a comment that the answer carries. [Views](docs/reference.md#views) covers themes, routes, expiry and replacement.
+A tab is an `option` or a `comparison`. The view puts A, B, C before the options and marks the recommended one. Each option belongs to the tab of its label. You can pick on the message or in the view. The view shows `Choose A` and `A with changes`, which takes a comment that the answer carries. [Views](docs/reference.md#views) covers themes, routes, expiry and replacement.
 
 ## Decide together in a group
 

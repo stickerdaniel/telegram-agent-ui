@@ -85,7 +85,7 @@ const VIEW = {
 const ANSWER_IN = {
 	name: 'answerIn',
 	type: ['chat', 'view'],
-	description: 'Where the user picks: chat (the default), by buttons on the message and, for options whose labels are tabs of --view, also by the button at the bottom of the view, or view, by that button alone. view needs --view and a tab for each option.',
+	description: 'Where the user picks: chat (the default), by buttons on the message and, for options whose labels are tabs of --view, also by the button in the view, or view, by that button alone. view needs --view and a tab for each option.',
 	cli: { label: 'chat|view' },
 } as const;
 const TABS = {
