@@ -1299,6 +1299,7 @@ function pageMessage(event) {
 	if (event.data.type === 'view-ready') {
 		entry.ready = true;
 		sendPage(entry);
+		if (scrolled > 0) place(entry);
 	}
 	if (event.data.type === 'view-form') note(entry.index, [labels.viewFormBlocked]);
 	if (event.data.type === 'view-unsaved') noteBlocked(entry.index, String(event.data.name));
