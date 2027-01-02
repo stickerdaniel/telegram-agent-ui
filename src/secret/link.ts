@@ -1,9 +1,10 @@
 import { isRecord, isString } from '../core/check.ts';
+import { keepSocket } from '../core/socket.ts';
 import { deferred } from './deferred.ts';
 import { openForm, type SecretForm, type SecretValues } from './form.ts';
 import { HOLD_PROTOCOL } from './host.ts';
 
-export const LINK = { connect: 15_000, confirm: 5_000, pause: 1_000, longestPause: 30_000, ping: 10_000, silent: 25_000 };
+export const LINK = { connect: 15_000, confirm: 5_000 };
 
 export type Ending = { status: 'received'; values: SecretValues; at: number } | { status: 'expired' | 'cancelled' } | { status: 'failed'; reason: string };
 
@@ -23,10 +24,10 @@ export async function registerForm(form: SecretForm, host: { origin: string; upl
 	}
 }
 
-function frameOf(data: unknown): { type: 'submission'; sid: string; sealed: string } | { type: 'confirmed' } | undefined {
+function frameOf(text: string): { type: 'submission'; sid: string; sealed: string } | { type: 'confirmed' } | undefined {
 	let frame: unknown;
 	try {
-		frame = JSON.parse(String(data));
+		frame = JSON.parse(text);
 	} catch {
 		return undefined;
 	}
@@ -40,34 +41,20 @@ export type SecretLink = { connected: Promise<undefined>; ending: Promise<Ending
 export function openLink(form: SecretForm, origin: string): SecretLink {
 	const connected = deferred<undefined>();
 	const ending = deferred<Ending>();
-	const url = `${origin.replace(/^http/, 'ws')}/secret/hold`;
 	const started = Date.now();
-	let socket: WebSocket | undefined;
 	let reached = false;
-	let pause = LINK.pause;
-	let heard = started;
-	let pinged = started;
 	let taken: { sid: string; ending: Ending } | undefined;
 	let over = false;
 
 	const expired = () => Date.now() >= form.exp * 1000;
-	const drop = () => {
-		const old = socket;
-		socket = undefined;
-		if (!old) return;
-		old.onopen = old.onmessage = old.onclose = old.onerror = null;
-		old.close();
-	};
 	const end = (value: Ending) => {
 		if (over) return;
 		over = true;
 		clearInterval(beat);
-		drop();
+		socket.close();
 		ending.resolve(value);
 	};
-	const answer = (type: 'received' | 'expired' | 'failed', sid: string) => {
-		if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type, sid }));
-	};
+	const answer = (type: 'received' | 'expired' | 'failed', sid: string) => socket.send(JSON.stringify({ type, sid }));
 
 	async function submitted(sid: string, sealed: string): Promise<void> {
 		const values = await openForm(form, sealed);
@@ -81,44 +68,24 @@ export function openLink(form: SecretForm, origin: string): SecretLink {
 		setTimeout(() => end(received), LINK.confirm);
 	}
 
-	function connect(): void {
-		if (over) return;
-		heard = pinged = Date.now();
-		const current = new WebSocket(url, [HOLD_PROTOCOL, form.token]);
-		socket = current;
-		current.onopen = () => {
+	const socket = keepSocket({
+		url: `${origin.replace(/^http/, 'ws')}/secret/hold`,
+		protocols: [HOLD_PROTOCOL, form.token],
+		onOpen() {
 			reached = true;
-			pause = LINK.pause;
 			connected.resolve(undefined);
 			if (taken) answer('received', taken.sid);
-		};
-		current.onmessage = ({ data }) => {
-			heard = Date.now();
-			const frame = frameOf(data);
+		},
+		onMessage(text) {
+			const frame = frameOf(text);
 			if (frame?.type === 'submission') void submitted(frame.sid, frame.sealed);
 			if (frame?.type === 'confirmed' && taken) end(taken.ending);
-		};
-		current.onclose = reconnect;
-	}
-
-	function reconnect(): void {
-		drop();
-		setTimeout(connect, pause);
-		pause = Math.min(pause * 2, LINK.longestPause);
-	}
-
+		},
+	});
 	const beat = setInterval(() => {
-		const now = Date.now();
 		if (!taken && expired()) return end({ status: 'expired' });
-		if (!reached && now - started > LINK.connect) return end({ status: 'failed', reason: `no connection to ${origin} within ${LINK.connect / 1000} s` });
-		if (!socket) return;
-		if (now - heard > LINK.silent) reconnect();
-		else if (now - pinged > LINK.ping && socket.readyState === WebSocket.OPEN) {
-			pinged = now;
-			socket.send('ping');
-		}
+		if (!reached && Date.now() - started > LINK.connect) end({ status: 'failed', reason: `no connection to ${origin} within ${LINK.connect / 1000} s` });
 	}, 1_000);
-	connect();
 
 	return {
 		connected: connected.promise,
