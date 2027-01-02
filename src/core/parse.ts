@@ -1,6 +1,6 @@
 import { arrayOf, isInt, isJson, isNat, isRecord, isString, optional, storable } from './check.ts';
 import { isAnswer, isBody, isDelivery, isSent, isShown, isSpec, isUser, isVote } from './guards.ts';
-import { deciderOf } from './people.ts';
+import { deciderOf, isMark } from './people.ts';
 import { APPLIED_WINDOW } from './reduce.ts';
 import { isOrigin, metaIssue, questionBodyIssue, REF, sameForm, specIssue } from './shape.ts';
 import type { Answer, Body, Question, Sent, StoredVote, User } from './types.ts';
@@ -13,7 +13,7 @@ function defined<T extends object>(from: T): Defined<T> {
 
 export function parseQuestion(value: unknown): Question | undefined {
 	if (!storable(value) || !isRecord(value) || value.v !== 1) return undefined;
-	const { ref, spec, chat, topic, viewOrigin, allow, expiresAt, seq, applied, shown, delivery, meta, createdAt, status, bindingOwed, correctable, votes, people, recommended, replacedBy } = value;
+	const { ref, spec, chat, topic, viewOrigin, allow, expiresAt, seq, applied, shown, delivery, meta, createdAt, status, bindingOwed, correctable, mark, votes, people, recommended, replacedBy } = value;
 	if (!isString(ref) || !REF.test(ref) || !isSpec(spec) || !isInt(chat) || !optional(isInt)(topic) || !optional(isString)(viewOrigin)) return undefined;
 	if (!arrayOf(isInt)(allow) || !optional(isNat)(expiresAt) || !isNat(seq) || !isNat(createdAt) || !optional(isJson)(meta) || (meta !== undefined && metaIssue(meta) !== undefined)) return undefined;
 	if (!arrayOf(isString)(applied) || applied.length > APPLIED_WINDOW) return undefined;
@@ -47,6 +47,7 @@ export function parseQuestion(value: unknown): Question | undefined {
 	if (bindingOwed !== undefined && (bindingOwed !== true || status !== 'closed')) return undefined;
 	if (correctable !== undefined && (correctable !== true || status !== 'closed' || answer === undefined)) return undefined;
 
+	if (!optional(isString)(mark) || (mark !== undefined && (!isMark(mark) || status !== 'closed' || correctable))) return undefined;
 	if (!optional(isString)(replacedBy) || (replacedBy !== undefined && (!REF.test(replacedBy) || replacedBy === ref))) return undefined;
 
 	const common = { v: 1 as const, ref, spec: { ...spec, answer: answerSpec }, chat, allow, seq, applied, shown, delivery, createdAt, ...defined({ topic, viewOrigin, expiresAt, meta, votes, people, recommended, replacedBy }) };
@@ -60,7 +61,7 @@ export function parseQuestion(value: unknown): Question | undefined {
 				? { ...common, status, sent, answer, by, answeredAt, ...defined({ previous }) }
 				: undefined;
 		case 'closed':
-			return (answer !== undefined ? seq >= 1 : delivery.seq === seq) ? { ...common, status, ...defined({ sent, resolved, answer, by, answeredAt, previous }), ...(bindingOwed === true ? { bindingOwed } : {}), ...(correctable === true ? { correctable } : {}) } : undefined;
+			return (answer !== undefined ? seq >= 1 : delivery.seq === seq) ? { ...common, status, ...defined({ sent, resolved, answer, by, answeredAt, previous }), ...(bindingOwed === true ? { bindingOwed } : {}), ...(correctable === true ? { correctable } : {}), ...(mark !== undefined ? { mark } : {}) } : undefined;
 		default:
 			return undefined;
 	}

@@ -232,6 +232,27 @@ test.concurrent('a tap after close corrects the answer when the listener pushes 
 	await listening.result();
 });
 
+test.each([['--on-message', 'Answered in the chat. Reply to change it.'], ['--on-answer', 'Already answered']])('close --answer marks a text answer green, and with %s a tap says what a reply does', async (hook, toast) => {
+	await using at = await machine();
+	const listening = await listener(at, [hook, 'cat >> got.jsonl']);
+	const asked = await run(at, ['ask', '--text', '-'], { stdin: 'How often should it run?' });
+	const ref = String(asked.out.ref);
+	const message = lastMessage(at);
+	at.server.reply(message, 'twice a week please');
+	expect(await run(at, ['wait', ref, '--seconds', '50'])).toMatchObject({ out: { status: 'answered' } });
+	expect(await run(at, ['close', ref, '--answer', 'Twice a week', '-'], { stdin: 'Set.' })).toMatchObject({ code: 0, out: { status: 'closed' } });
+	expect(at.server.messages.get(message)?.reply_markup).toMatchObject({ inline_keyboard: [[{ text: '✓ Twice a week', style: 'success' }]] });
+	at.server.tap(message, 0);
+	await until(() => at.server.calls('answerCallbackQuery').length > 0, 'the toast', 20_000);
+	expect(at.server.calls('answerCallbackQuery').at(-1)?.payload.text).toBe(toast);
+	if (hook === '--on-message') {
+		at.server.reply(message, 'rather daily');
+		expect((await lines(at, 'got.jsonl', 1)).at(-1)).toMatchObject({ kind: 'message', text: 'rather daily', ref });
+	}
+	listening.child.kill('SIGTERM');
+	await listening.result();
+});
+
 test.concurrent('close leaves the picked option alone when no running listener pushes the answer or takes a correction', async () => {
 	await using at = await machine();
 	const body = file(at, 'q.md', 'Merge now?');

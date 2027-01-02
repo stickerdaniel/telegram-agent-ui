@@ -47,7 +47,7 @@ describe('the inputs of 4.6 in every status', () => {
 		['a reply to another message', reply({ id: 701, replyTo: 999, markupRef: null }), every('ignored')],
 		['a reply in another chat', reply({ id: 701, chat: 333, markupRef: null }), every('ignored')],
 		['a reply by a user outside allow', reply({ id: 701, user: 999, markupRef: null }), ['ignored', 'forbidden', 'forbidden', 'forbidden', 'forbidden', 'ignored', 'forbidden']],
-		['a tap', tap({ button: 0 }), every('unknown')],
+		['a tap', tap({ button: 0 }), [...every('unknown').slice(0, -1), 'closed']],
 		['a message that replies to nothing', plain(), every('ignored')],
 	];
 	const texts = states(textSpec);
@@ -349,6 +349,47 @@ describe('edit, close, shown and delivered', () => {
 		expect(second).toMatchObject({ resolved: { markdown: 'Rebased and pushed.' }, shown: { want: first.shown.want + 1 } });
 		expect(renderEdit(second).payload.rich_message).toEqual({ markdown: `Rebased and pushed.\n\n<details><summary>${defaultLabels.question}</summary>\n\nWhich way for \`fix/lock\`?\n\n</details>` });
 		expect(buttons(second)).toEqual([['✓ Rebase']]);
+	});
+
+	describe('a close of a question answered in the chat', () => {
+		const choices = states(choiceSpec);
+		const texts = states(textSpec);
+		const toastOf = (question: Question, button: number, replies: boolean) => reduce(question, input(tap({ button, id: 'green' })), { now: NOW, replies }).calls[0]?.payload.text;
+
+		test('shows the given label as one green button, and Answered for a text answer without one', () => {
+			const green = (text: string, button: number) => ({ inline_keyboard: [[{ text, callback_data: `q:${REF}:${button}`, style: 'success' }]] });
+			expect(renderEdit(step(texts.answered, { type: 'close', mark: 'Twice a week' })).payload.reply_markup).toEqual(green('✓ Twice a week', 0));
+			expect(renderEdit(step(texts.answered, { type: 'close' })).payload.reply_markup).toEqual(green('✓ Answered', 0));
+			expect(renderEdit(step(texts.answered, { type: 'close' }), { ...defaultLabels, answered: 'Beantwortet' }).payload.reply_markup).toEqual(green('✓ Beantwortet', 0));
+			expect(renderEdit(step(choices.open, { type: 'close', mark: 'Squash' })).payload.reply_markup).toEqual(green('✓ Squash', 3));
+			expect(renderEdit(step(choices.open, { type: 'close', mark: 'Merge' })).payload.reply_markup).toEqual(green('✓ Merge', 1));
+			expect(renderEdit(step(choices.answered, { type: 'close', mark: 'Merge', correctable: true })).payload.reply_markup).toEqual(green('✓ Merge', 1));
+			expect(buttons(texts.closed)).toEqual([]);
+			expect(buttons(choices.closed)).toEqual([]);
+		});
+
+		test('keeps the options when the label is the tapped one, and a later close can still name the answer', () => {
+			const tapped = step(choices.answered, { type: 'close', mark: 'Rebase', correctable: true });
+			expect(buttons(tapped)).toEqual([['✓ Rebase'], ['Merge'], ['Close']]);
+			expect(buttons(step(tapped, { type: 'close', mark: 'Squash', correctable: true }))).toEqual([['✓ Squash']]);
+			expect(buttons(step(step(choices.open, { type: 'close', mark: 'Squash' }), { type: 'close', body: { markdown: 'Squashed.' } }))).toEqual([['✓ Squash']]);
+		});
+
+		test('a tap on the green button changes nothing, and asks for a reply only where a reply is read', () => {
+			for (const [question, button] of [[step(texts.answered, { type: 'close' }), 0], [step(choices.open, { type: 'close', mark: 'Squash' }), 3], [step(choices.open, { type: 'close', mark: 'Merge' }), 1]] as const) {
+				const result = reduce(question, input(tap({ button })), { now: NOW, replies: true });
+				expect(result.handled).toEqual({ kind: 'stale', reason: 'closed' });
+				expect(result.question).toEqual(question);
+				expect(toastOf(question, button, true)).toBe('Answered in the chat. Reply to change it.');
+				expect(toastOf(question, button, false)).toBe('Already answered');
+			}
+			expect(toastOf(texts.answered, 0, true)).toBe(defaultLabels.unknown);
+		});
+
+		test('refuses an empty label, one over 46 characters and one with a line break', () => {
+			for (const mark of ['', ' ', 'x'.repeat(47), 'Twice\na week']) expect(() => step(texts.answered, { type: 'close', mark })).toThrow(ShapeError);
+			expect(buttons(step(texts.answered, { type: 'close', mark: 'x'.repeat(46) }))).toEqual([[`✓ ${'x'.repeat(46)}`]]);
+		});
 	});
 
 	describe('a close whose answer somebody receives', () => {

@@ -47,6 +47,7 @@ export type Question = {
 	meta?: Json;
 	bindingOwed?: true;
 	correctable?: true;
+	mark?: string;
 	replacedBy?: string;
 	createdAt: number;
 } & (
@@ -64,7 +65,7 @@ export type QuestionEvent =
 	| { type: 'sent'; sent: Sent }
 	| { type: 'input'; update: Update }
 	| { type: 'edit'; body: Body }
-	| { type: 'close'; body?: Body; correctable?: true }
+	| { type: 'close'; body?: Body; correctable?: true; mark?: string }
 	| { type: 'shown'; want: number; outcome: CallClass }
 	| { type: 'delivered'; seq: number; error?: string }
 	| { type: 'choice'; id: string; user: User; index: number; at: number; comment?: string; entered?: true }
@@ -151,6 +152,8 @@ export type Labels = {
 	yes: string;
 	no: string;
 	repeat: string;
+	answered: string;
+	answeredInChat: string;
 	closed: string;
 	unknown: string;
 	waiting: string;
@@ -248,6 +251,8 @@ export const defaultLabels: Readonly<Labels> = Object.freeze({
 	yes: 'Yes',
 	no: 'No',
 	repeat: 'Already answered',
+	answered: 'Answered',
+	answeredInChat: 'Answered in the chat. Reply to change it.',
 	closed: 'This question is closed',
 	unknown: 'This question is unknown',
 	waiting: 'Not yet',
